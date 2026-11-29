@@ -755,12 +755,20 @@ class LeaguesController < ApplicationController
   end
 
   # GET /leagues/1/scorer
+  #
+  # Ohne öffentliche Scorerliste (League#enable_scorer, in U13 und jünger per
+  # Vorgabe aus) kommt eine leere Liste. Bisher blendete nur das Frontend die
+  # Liste aus, der Endpunkt lieferte sie jedem API-Key vollständig mit Namen,
+  # und Drittanbieter zeigten so die Jugend-Scorer, die der Verband nicht
+  # veröffentlicht. 200 statt 403, damit bestehende Abnehmer nicht brechen.
   def scorer
-    id = params[:id]
+    league = League.find(params[:id])
 
-    scorer = Rails.cache.fetch("leagues/#{id}/scorer", expires_in: 5.minutes) do
-      League.find(id).scorer
-    end
+    scorer = if league.enable_scorer
+               Rails.cache.fetch("leagues/#{league.id}/scorer", expires_in: 5.minutes) { league.scorer }
+             else
+               []
+             end
 
     # Scorer/Tabellen zählen nur beendete Spiele – 30s Browser-Cache macht
     # das Durchklicken (Tabelle ↔ Scorer ↔ Spielplan) requestfrei.
@@ -772,11 +780,18 @@ class LeaguesController < ApplicationController
   #
   # Zusatzpaket `league_shot_stats` (ApiKey::FEATURES), Aufbau an
   # LeagueShotStats. Nur beendete Spiele, deshalb ohne Verzögerung.
+  #
+  # `players` ist nach Toren sortiert, also eine Torjägerliste mit Namen. Ohne
+  # öffentliche Scorerliste (wie #scorer) bleibt sie leer; nach dem Cache, damit
+  # ein Umschalten sofort wirkt. Das Paket schützt hier nicht: Die anonyme
+  # Website-Sitzung erhält jedes Zusatzpaket.
   def shot_stats
     league = League.find(params[:id])
+    stats = LeagueShotStats.cached(league)
+    stats = stats.merge(players: []) unless league.enable_scorer
 
     expires_in 30.seconds
-    render json: LeagueShotStats.cached(league)
+    render json: stats
   end
 
   # GET /leagues/1/table
