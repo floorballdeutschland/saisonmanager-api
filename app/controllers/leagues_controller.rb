@@ -783,11 +783,18 @@ class LeaguesController < ApplicationController
   #
   # Zusatzpaket `league_shot_stats` (ApiKey::FEATURES), Aufbau an
   # LeagueShotStats. Nur beendete Spiele, deshalb ohne Verzögerung.
+  #
+  # `players` ist nach Toren sortiert, also eine Torjägerliste mit Namen. Ohne
+  # öffentliche Scorerliste (wie #scorer) bleibt sie leer; nach dem Cache, damit
+  # ein Umschalten sofort wirkt. Das Paket schützt hier nicht: Die anonyme
+  # Website-Sitzung erhält jedes Zusatzpaket.
   def shot_stats
     league = League.find(params[:id])
+    stats = LeagueShotStats.cached(league)
+    stats = stats.merge(players: []) unless league.enable_scorer
 
     expires_in 30.seconds
-    render json: LeagueShotStats.cached(league)
+    render json: stats
   end
 
   # GET /leagues/1/table

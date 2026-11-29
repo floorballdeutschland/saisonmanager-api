@@ -709,16 +709,21 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
   # jünger) kommt auch im Stream keine.
   test 'Scorerliste im Overlay folgt enable_scorer der Liga' do
     @game.update!(ended: true)
+    with_real_cache do
+      @league.update!(enable_scorer: true)
+      get '/api/v2/public/overlay/scorer', params: { token: @token }
+      assert_response :success
+      refute_empty JSON.parse(response.body)['scorer']
 
-    @league.update!(enable_scorer: true)
-    get '/api/v2/public/overlay/scorer', params: { token: @token }
-    assert_response :success
-    refute_empty JSON.parse(response.body)['scorer']
+      @league.update!(enable_scorer: false)
+      get '/api/v2/public/overlay/scorer', params: { token: @token }
+      assert_response :success
+      assert_equal [], JSON.parse(response.body)['scorer']
 
-    @league.update!(enable_scorer: false)
-    get '/api/v2/public/overlay/scorer', params: { token: @token }
-    assert_response :success
-    assert_equal [], JSON.parse(response.body)['scorer']
+      @league.update!(enable_scorer: true)
+      get '/api/v2/public/overlay/scorer', params: { token: @token }
+      refute_empty JSON.parse(response.body)['scorer']
+    end
   end
 
   test 'ohne gueltiges Token gibt es auch die Ligadaten nicht' do

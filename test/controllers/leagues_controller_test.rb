@@ -69,19 +69,26 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
 
   # Bisher blendete nur das Frontend die Scorerliste aus, der Endpunkt lieferte
   # sie jedem API-Key vollständig (Jugend U13 und jünger).
+  # Mit echtem Cache: Die Prüfung muss außerhalb des gecachten Blocks liegen,
+  # sonst wirkt das Umschalten erst nach fünf Minuten (in beide Richtungen).
   test 'GET /leagues/:id/scorer – ohne öffentliche Scorerliste leer' do
     scorer_game
+    with_real_cache do
+      @league.update!(enable_scorer: true)
+      get "/api/v2/leagues/#{@league.id}/scorer", headers: { 'X-Api-Key' => API_KEY }
+      assert_response :success
+      assert_equal 1, JSON.parse(response.body).size
 
-    @league.update!(enable_scorer: true)
-    get "/api/v2/leagues/#{@league.id}/scorer", headers: { 'X-Api-Key' => API_KEY }
-    assert_response :success
-    assert_equal 1, JSON.parse(response.body).size
+      @league.update!(enable_scorer: false)
+      get "/api/v2/leagues/#{@league.id}/scorer", headers: { 'X-Api-Key' => API_KEY }
+      assert_response :success
+      assert_equal [], JSON.parse(response.body)
+      assert_schema_conform 200
 
-    @league.update!(enable_scorer: false)
-    get "/api/v2/leagues/#{@league.id}/scorer", headers: { 'X-Api-Key' => API_KEY }
-    assert_response :success
-    assert_equal [], JSON.parse(response.body)
-    assert_schema_conform 200
+      @league.update!(enable_scorer: true)
+      get "/api/v2/leagues/#{@league.id}/scorer", headers: { 'X-Api-Key' => API_KEY }
+      assert_equal 1, JSON.parse(response.body).size
+    end
   end
 
   # --- copy_preround_licenses (Phase 2) ---

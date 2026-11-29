@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Behoben
 
-- **Ausgeblendete Scorerliste kam weiter über die API**: Zeigt eine Liga keine öffentliche Scorerliste (`enable_scorer` aus, im Jugendbereich U13 und jünger per Vorgabe), blendete das bisher nur die Website aus. `GET leagues/:id/scorer` lieferte die Liste jedem API-Key vollständig mit Namen, sodass Drittanbieter sie trotzdem anzeigen konnten. Der Endpunkt gibt dann jetzt eine leere Liste zurück (weiter 200), ebenso die Scorerliste der Livestream-Overlays. `GET players/:id/stats` lässt bei solchen Ligen Tore und Vorlagen weg (`null`), Spiele und Strafminuten bleiben; Summen und Punkteschnitt zählen nur noch Ligen mit öffentlicher Scorerliste. Die Torschützen im einzelnen Spielbericht bleiben unverändert.
+- **Ausgeblendete Scorerliste kam weiter über die API**: Zeigt eine Liga keine öffentliche Scorerliste (`enable_scorer` aus, im Jugendbereich U13 und jünger per Vorgabe), blendete das bisher nur die Website aus. `GET leagues/:id/scorer` lieferte die Liste jedem API-Key vollständig mit Namen, sodass Drittanbieter sie trotzdem anzeigen konnten. Der Endpunkt gibt dann jetzt eine leere Liste zurück (weiter 200), ebenso die Scorerliste der Livestream-Overlays und die nach Toren sortierte Schützenliste (`players`) in `GET leagues/:id/shot_stats` (Mannschaften und Torhüter bleiben). Diese war auch für anonyme Website-Sitzungen abrufbar, weil die Sitzung jedes Zusatzpaket erhält. `GET players/:id/stats` lässt bei solchen Ligen Tore und Vorlagen weg (`null`), Spiele und Strafminuten bleiben; Summen und Punkteschnitt zählen nur noch Ligen mit öffentlicher Scorerliste. Die Torschützen im einzelnen Spielbericht bleiben unverändert.
 
 ## [2.9.0] - 2026-11-23
 

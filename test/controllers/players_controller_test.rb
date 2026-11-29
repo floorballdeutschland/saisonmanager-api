@@ -628,6 +628,43 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     assert_in_delta 1.0, body['totals']['scorer_per_game']
   end
 
+  # Gefiltert wird NACH dem Cache: Eine abgeschlossene Saison liegt eine Woche
+  # im Cache, ein Umschalten der Liga muss trotzdem sofort wirken.
+  test 'GET players/:id/stats folgt enable_scorer trotz gecachter Vorsaison' do
+    old_league = create(:league, :previous_season, game_operation: @game_operation, enable_scorer: true)
+    create_stats_game(old_league, create(:team, league: old_league, club: @club),
+                      [{ 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 }])
+    fetch_goals = lambda do
+      get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+      body = JSON.parse(response.body)
+      [body['seasons'][0]['leagues'][0]['goals'], body['totals']['goals']]
+    end
+
+    with_real_cache do
+      assert_equal [1, 1], fetch_goals.call
+      old_league.update!(enable_scorer: false)
+      assert_equal [nil, 0], fetch_goals.call
+      old_league.update!(enable_scorer: true)
+      assert_equal [1, 1], fetch_goals.call
+    end
+  end
+
+  # Nur Ligen ohne Scorerliste: Summen 0, Schnitt 0 statt Division durch null.
+  test 'GET players/:id/stats nur mit Ligen ohne öffentliche Scorerliste' do
+    @league.update!(enable_scorer: false)
+    create_stats_game(@league, @team,
+                      [{ 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 }])
+
+    get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+    assert_response :success
+
+    totals = JSON.parse(response.body)['totals']
+    assert_equal 1, totals['games']
+    assert_equal 0, totals['goals']
+    assert_equal 0, totals['assists']
+    assert_equal 0, totals['scorer_per_game']
+  end
+
   # Der Endpunkt ist per X-Api-Key erreichbar und die Spieler-ID frei
   # durchzählbar. Geburtsdatum und Geschlecht dürfen deshalb nicht mitgehen.
   test 'GET players/:id/stats liefert weder Geburtsdatum noch Geschlecht' do
