@@ -705,6 +705,22 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
     assert JSON.parse(response.body)['scorer'].is_a?(Array)
   end
 
+  # Dieselbe Regel wie leagues#scorer: ohne öffentliche Scorerliste (U13 und
+  # jünger) kommt auch im Stream keine.
+  test 'Scorerliste im Overlay folgt enable_scorer der Liga' do
+    @game.update!(ended: true)
+
+    @league.update!(enable_scorer: true)
+    get '/api/v2/public/overlay/scorer', params: { token: @token }
+    assert_response :success
+    refute_empty JSON.parse(response.body)['scorer']
+
+    @league.update!(enable_scorer: false)
+    get '/api/v2/public/overlay/scorer', params: { token: @token }
+    assert_response :success
+    assert_equal [], JSON.parse(response.body)['scorer']
+  end
+
   test 'ohne gueltiges Token gibt es auch die Ligadaten nicht' do
     get '/api/v2/public/overlay/table'
     assert_response :bad_request

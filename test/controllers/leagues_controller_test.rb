@@ -67,6 +67,23 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     assert_schema_conform 200
   end
 
+  # Bisher blendete nur das Frontend die Scorerliste aus, der Endpunkt lieferte
+  # sie jedem API-Key vollständig (Jugend U13 und jünger).
+  test 'GET /leagues/:id/scorer – ohne öffentliche Scorerliste leer' do
+    scorer_game
+
+    @league.update!(enable_scorer: true)
+    get "/api/v2/leagues/#{@league.id}/scorer", headers: { 'X-Api-Key' => API_KEY }
+    assert_response :success
+    assert_equal 1, JSON.parse(response.body).size
+
+    @league.update!(enable_scorer: false)
+    get "/api/v2/leagues/#{@league.id}/scorer", headers: { 'X-Api-Key' => API_KEY }
+    assert_response :success
+    assert_equal [], JSON.parse(response.body)
+    assert_schema_conform 200
+  end
+
   # --- copy_preround_licenses (Phase 2) ---
 
   test 'copy_preround_licenses: Admin mit Berechtigung kopiert genehmigte Lizenzen und gibt {copied: N} zurück' do
@@ -550,4 +567,15 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     post "/api/v2/admin/leagues/#{source.id}/copy", as: :json
     assert_response :forbidden
   end
+
+  def scorer_game
+    Game.create!(
+      game_day: @game_day, home_team: @home, guest_team: @guest,
+      started: true, ended: true, forfait: 0, overtime: false, legacy: false,
+      events: [{ 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 }],
+      players: { 'home' => [{ 'trikot_number' => 7, 'player_id' => 4711,
+                              'player_firstname' => 'Max', 'player_name' => 'Muster' }], 'guest' => [] }
+    )
+  end
+  private :scorer_game
 end
