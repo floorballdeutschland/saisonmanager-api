@@ -6,6 +6,7 @@ require 'test_helper'
 # deshalb auf B, und A wurde geschlossen. Eine Freigabe geht aber immer an einen fremden
 # Verein: B kann nicht der Heimatverein sein.
 class PlayerMergeReleaseTest < ActiveSupport::TestCase
+  include ActiveRecord::Assertions::QueryAssertions
   setup do
     create(:setting, current_season_id: '18')
     @user = create(:user)
@@ -115,5 +116,38 @@ class PlayerMergeReleaseTest < ActiveSupport::TestCase
     dublette.merge_into!(master, @user.id)
 
     assert_equal([@b.id], offene_heimat(master).map { |c| c['club_id'] })
+  end
+
+  # Aus dem Review: Ein geplanter Transfer wird vor der Freigabe beantragt und erst danach
+  # vollzogen. Massgeblich ist der Vollzug, nicht das Anlagedatum.
+  test 'ein vor der Freigabe beantragter, danach vollzogener Transfer ueberholt die Freigabe' do
+    master, dublette = profile
+    freigabe_antrag(master, created_at: 3.weeks.ago, lv_approved_at: 3.weeks.ago)
+    transfer = TransferRequest.create!(player_id: master.id, requesting_club_id: @b.id, former_club_id: @a.id,
+                                       status: 'approved', request_type: 'transfer', season_id: 18,
+                                       created_by: @user.id, created_at: 5.weeks.ago, lv_approved_at: 5.weeks.ago)
+    transfer.update_columns(updated_at: 1.week.ago)
+
+    dublette.merge_into!(master, @user.id)
+
+    assert_equal([@b.id], offene_heimat(master).map { |c| c['club_id'] })
+  end
+
+  test 'ein genehmigter Antrag wirkt nicht, wenn sein Freigabe-Eintrag abgelaufen ist' do
+    master, dublette = profile(master_extra_clubs: [freigabe_eintrag(@b, valid_until: 1.week.ago.to_date.iso8601)])
+    freigabe_antrag(master)
+
+    dublette.merge_into!(master, @user.id)
+
+    assert_equal([@b.id], offene_heimat(master).map { |c| c['club_id'] })
+  end
+
+  test 'ohne zwei offene Heimatvereine fragt der Merge keine Freigabe-Antraege ab' do
+    master = create(:player, clubs: [{ 'club_id' => @a.id, 'home_club' => true }])
+    dublette = create(:player, clubs: [{ 'club_id' => @a.id, 'home_club' => true }])
+
+    assert_no_queries_match(/FROM "transfer_requests" WHERE "transfer_requests"."player_id" IN/) do
+      dublette.merge_into!(master, @user.id)
+    end
   end
 end
