@@ -196,6 +196,18 @@ class GameDaySecretaryLinksController < ApplicationController
   # hall_day_groups für nicht gruppierbare Spieltage vorsieht.
   DATE_PATTERN = '^\d{4}-\d{2}-\d{2}$'.freeze
 
+  # Schiri-Kontakte nur an Spieltagen mit lesbarem Datum im Listenfenster.
+  # seed_game_days lässt Spieltage ohne oder mit kaputtem Datum bewusst durch,
+  # damit der Verein den Link erreicht. Die Namen und Adressen eines Gespanns
+  # gehören dagegen nicht dauerhaft an einen Altspieltag (Review zu #935).
+  def im_listenfenster?(game_day)
+    return false unless game_day.date.to_s.match?(/\A\d{4}-\d{2}-\d{2}\z/)
+
+    Date.iso8601(game_day.date.to_s).between?(LIST_PAST_DAYS.days.ago.to_date, LIST_FUTURE_DAYS.days.from_now.to_date)
+  rescue Date::Error
+    false
+  end
+
   def seed_game_days
     ids = candidate_game_day_ids
     return [] if ids.empty?
@@ -383,7 +395,7 @@ class GameDaySecretaryLinksController < ApplicationController
       # Frontend es benennen können statt stillschweigend weniger zu liefern.
       game_days: covered.map do |gd|
         stub = game_day_stub(gd).merge(overlay_link: overlay_link_json(overlays_by_game_day[gd.id]))
-        host_manager_of?(gd) ? stub.merge(games: game_day_games_json(gd)) : stub
+        host_manager_of?(gd) && im_listenfenster?(gd) ? stub.merge(games: game_day_games_json(gd)) : stub
       end,
       other_game_days_in_hall: (game_days - covered).map { |gd| game_day_stub(gd) },
       link: link && {

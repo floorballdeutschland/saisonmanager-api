@@ -812,6 +812,19 @@ class GameDaySecretaryLinksControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, '0170 123', 'die Telefonnummer bleibt bei der Ansetzung'
   end
 
+  # Aus dem Review: Spieltage ohne lesbares Datum umgehen das Listenfenster (damit der
+  # Verein den Link erreicht). Die Kontakte des Gespanns hängen dort nicht dran.
+  test 'Spieltag ohne lesbares Datum liefert keine Schiedsrichter-Kontakte' do
+    publish_assignment(@game, referee1: create(:referee, email: 'alt@example.org'))
+    @game_day.update_columns(date: 'TBD')
+    login(create(:user, :vm, club_id: @host_club.id))
+
+    get '/api/v2/user/secretary_game_days'
+
+    assert_response :success
+    assert_not_includes response.body, 'alt@example.org'
+  end
+
   test 'Teammanager des Ausrichters sieht die Schiedsrichter ebenfalls' do
     publish_assignment(@game, referee1: create(:referee, email: 'r1@example.org'))
     login(create(:user, :tm, team_id: @home.id))
