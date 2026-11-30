@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
-- **Bestätigungsmail eines Transfer- oder Freigabeantrags erneut senden** (#916): Scheiterte der Versand der Mail an die Person endgültig (wie beim Microsoft-Ausfall im November 2026), stand der Antrag auf „wartet auf Spieler*in“, ohne dass die Person einen Link hatte. Behoben werden konnte das nur per Skript. Neu ist `POST admin/transfer_requests/:id/resend_player_confirmation` für Admin, die zuständige SBK und die VM beider Vereine, nur im Status „wartet auf Spieler*in“ und mit hinterlegter Adresse. Der Link bleibt derselbe. Versendet wird sofort, ein Fehler steht deshalb direkt in der Antwort (502).
+- **Bestätigungsmail eines Transfer- oder Freigabeantrags erneut senden** (#916): Scheiterte der Versand der Mail an die Person endgültig (wie beim Microsoft-Ausfall im November 2026), stand der Antrag auf „wartet auf Spieler*in“, ohne dass die Person einen Link hatte. Behoben werden konnte das nur per Skript. Neu ist `POST admin/transfer_requests/:id/resend_player_confirmation` für Admin, die zuständige SBK und die VM beider Vereine, nur im Status „wartet auf Spieler*in“ und mit hinterlegter Adresse. Der Link bleibt derselbe. Versendet wird sofort, ein Fehler steht deshalb direkt in der Antwort (502). Höchstens einmal in 10 Minuten je Antrag (sonst 429), nicht mehr nach Ablauf der 14-Tage-Frist, und wer wann erneut gesendet hat, steht am Antrag (`player_confirmation_resent_at`/`_by`, Migration). Der Antrag liefert außerdem `player_confirmation_expires_at`.
 
 ## [2.9.0] - 2026-11-23
 

@@ -38,6 +38,7 @@ module Admin
 
     test 'VM beider Vereine und Admin duerfen, eine fremde SBK nicht' do
       [@vm_former, @vm_requesting, @admin].each do |user|
+        @tr.update_columns(player_confirmation_resent_at: nil) # Drossel je Antrag
         login(user)
         resend
         assert_response :success, user.user_name
@@ -79,6 +80,40 @@ module Admin
       assert_response :bad_gateway
       assert_match(/nicht versendet/, response.parsed_body['error'])
       assert_equal 'pending_player', @tr.reload.status
+    end
+
+    test 'haelt fest, wer erneut gesendet hat, und drosselt den naechsten Versuch' do
+      login(@vm_requesting)
+      assert_emails(1) { resend }
+      assert_response :success
+      assert_equal @vm_requesting.id, @tr.reload.player_confirmation_resent_by
+      assert_not_nil response.parsed_body['player_confirmation_resent_at']
+
+      assert_no_emails { resend }
+      assert_response :too_many_requests
+
+      @tr.update_columns(player_confirmation_resent_at: 11.minutes.ago)
+      assert_emails(1) { resend }
+      assert_response :success
+    end
+
+    test 'ein abgelaufener Antrag bekommt keine neue Mail' do
+      @tr.update_columns(created_at: (TransferRequest::EXPIRE_AFTER_DAYS + 1).days.ago)
+      login(@sbk)
+
+      assert_no_emails { resend }
+
+      assert_response :unprocessable_entity
+      assert_match(/abgelaufen/, response.parsed_body['error'])
+    end
+
+    test 'ohne Bestaetigungslink wird nichts versendet' do
+      @tr.update_columns(player_confirmation_token: nil)
+      login(@sbk)
+
+      assert_no_emails { resend }
+
+      assert_response :unprocessable_entity
     end
   end
 end

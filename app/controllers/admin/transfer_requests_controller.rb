@@ -1,5 +1,8 @@
 module Admin
   class TransferRequestsController < ApplicationController
+    # Mindestabstand zwischen zwei erneut gesendeten Bestaetigungsmails je Antrag (#916).
+    RESEND_COOLDOWN = 10.minutes
+
     before_action :authenticate_user
     before_action :authorize_transfer_access!
     skip_before_action :authenticate_user, only: %i[player_approve player_reject]
@@ -358,6 +361,14 @@ module Admin
       error = resend_player_confirmation_error(tr)
       return render json: { error: }, status: :unprocessable_entity if error
 
+      # Drossel je Antrag: Der Knopf ist sonst nach jeder Antwort sofort wieder frei,
+      # und jeder Klick schickt der Person eine Mail.
+      if tr.player_confirmation_resent_at && tr.player_confirmation_resent_at > RESEND_COOLDOWN.ago
+        return render json: { error: 'Die Bestätigungsmail wurde gerade erst erneut gesendet. ' \
+                                     "Bitte frühestens nach #{RESEND_COOLDOWN.in_minutes.to_i} Minuten noch einmal." },
+                      status: :too_many_requests
+      end
+
       begin
         TransferRequestMailer.player_confirmation_request(tr).deliver_now
       rescue StandardError => e
@@ -366,6 +377,7 @@ module Admin
                       status: :bad_gateway
       end
 
+      tr.update!(player_confirmation_resent_at: Time.current, player_confirmation_resent_by: current_user.id)
       render_transfer_request(tr)
     end
 
@@ -1107,6 +1119,11 @@ module Admin
       return 'Der Antrag wartet nicht auf die Zustimmung der Person.' unless transfer_request.status == 'pending_player'
       return 'Für den Antrag gibt es keinen Bestätigungslink.' if transfer_request.player_confirmation_token.blank?
       return 'Für das Spielerprofil ist keine E-Mailadresse hinterlegt.' if transfer_request.player.email.blank?
+      # Erneutes Senden verlaengert die Frist nicht. Nach Ablauf entwertet der naechste
+      # Lauf von transfers:expire den Link -- die Person bekaeme einen toten Link.
+      if transfer_request.created_at < TransferRequest::EXPIRE_AFTER_DAYS.days.ago
+        return 'Der Antrag ist abgelaufen. Bitte einen neuen Antrag stellen.'
+      end
 
       nil
     end
