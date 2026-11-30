@@ -901,7 +901,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_30_100000) do
     t.index ["desired_license_level_id"], name: "index_referee_course_registrations_on_desired_license_level_id"
     t.index ["email_confirmation_token_digest"], name: "idx_on_email_confirmation_token_digest_ab16d1dcc9", unique: true
     t.index ["guardian_token_digest"], name: "index_referee_course_registrations_on_guardian_token_digest", unique: true
-    t.index ["referee_course_id", "referee_id"], name: "idx_course_registrations_unique_referee", unique: true, where: "((referee_id IS NOT NULL) AND ((status)::text <> ALL (ARRAY[('cancelled_by_participant'::character varying)::text, ('cancelled_by_organizer'::character varying)::text, ('pending_email'::character varying)::text, ('declined_by_club'::character varying)::text])))"
+    t.index ["referee_course_id", "referee_id"], name: "idx_course_registrations_unique_referee", unique: true, where: "((referee_id IS NOT NULL) AND ((status)::text <> ALL ((ARRAY['cancelled_by_participant'::character varying, 'cancelled_by_organizer'::character varying, 'pending_email'::character varying, 'declined_by_club'::character varying])::text[])))"
     t.index ["referee_course_id"], name: "index_referee_course_registrations_on_referee_course_id"
     t.index ["referee_id"], name: "index_referee_course_registrations_on_referee_id"
     t.index ["registered_by_user_id"], name: "index_referee_course_registrations_on_registered_by_user_id"

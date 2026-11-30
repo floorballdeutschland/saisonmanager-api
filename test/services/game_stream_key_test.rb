@@ -121,6 +121,28 @@ class GameStreamKeyTest < ActiveSupport::TestCase
     assert_equal 'host_without_key', ergebnis.reason
   end
 
+  test 'Pokalliga mit eigenem Pokalteam des Ausrichters: Spiel seiner Ligamannschaft nutzt deren Schluessel' do
+    bonn_pokal = create(:team, league: @pokal, club: @bonn, name: 'Bonn Pokalteam')
+    pokalgast = create(:team, league: @pokal, club: create(:club))
+
+    assert_equal 'key-bonn-1', GameStreamKey.for(spiel(@pokaltag, @bonn1, pokalgast)).key
+    reines_pokalspiel = GameStreamKey.for(spiel(@pokaltag, bonn_pokal, pokalgast, '16:00'))
+    assert_nil reines_pokalspiel.key, 'zwei reine Pokalteams: Ligapfad, das Pokalteam hat keinen Schluessel'
+    assert_equal 'host_without_key', reines_pokalspiel.reason
+  end
+
+  test 'Ligaspieltag mit neutralem Ausrichter bleibt ohne Schluessel' do
+    ligatag = spieltag(@fbl2, @bonn)
+    @bonn2.update!(league: @fbl)
+    heim = create(:team, league: @fbl2, club: create(:club))
+    gast = create(:team, league: @fbl2, club: create(:club))
+
+    ergebnis = GameStreamKey.for(spiel(ligatag, heim, gast))
+
+    assert_nil ergebnis.key
+    assert_equal 'host_without_key', ergebnis.reason
+  end
+
   test 'games_using findet die Pokalspiele eines Schlüssels, nicht die des anderen' do
     spiel38 = spiel(@pokaltag, @bonn1, @gast, '14:00')
     spiel(@pokaltag, @gast, @bonn2, '17:00')

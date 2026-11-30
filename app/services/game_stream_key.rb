@@ -9,12 +9,12 @@
 #
 # Reihenfolge:
 #
-#   1. Ligaspieltag: Der Ausrichter hat in der Liga des Spieltags eine Mannschaft.
-#      Dann gilt allein GameDay#hosting_team, wie vor #877: deren Schlüssel, oder
-#      keiner. Auch bei mehreren Mannschaften des Vereins in der Liga bleibt es bei
-#      "unbekannt" -- ein Ligaspiel läuft nie über einen geratenen oder fremden
-#      Schlüssel des Vereins.
-#   2. Sonst (Pokal, ligaübergreifende Wettbewerbe): Das spielende Team des
+#   1. Spiel ohne Mannschaft aus einer anderen Liga (jedes Ligaspiel, auch ein
+#      Spiel zweier reiner Pokalteams): Es gilt allein GameDay#hosting_team, wie
+#      vor #877, also deren Schlüssel oder keiner. Bei mehreren oder keiner
+#      Mannschaft des Ausrichters in der Liga bleibt es bei "kein Schlüssel" --
+#      ein solches Spiel läuft nie über einen geratenen oder fremden Schlüssel.
+#   2. Ligaübergreifendes Spiel (Pokal mit Ligamannschaften u. a.): Das spielende Team des
 #      Ausrichters hat einen eigenen Schlüssel → dieser. Es ist dieselbe Mannschaft
 #      wie in der Liga, einen eigenen Pokalschlüssel gibt es nicht.
 #   3. Sonst die Schlüssel der übrigen Mannschaften des Vereins derselben Saison,
@@ -74,7 +74,7 @@ class GameStreamKey
     host_club_id = @game_day&.club_id
     return none('no_host') if host_club_id.blank?
 
-    return liga_ergebnis if ligaspieltag?(host_club_id)
+    return liga_ergebnis(host_club_id) unless ligauebergreifend?
 
     playing = host_teams_in_game(host_club_id)
     eigene = playing.select { |team| team.stream_key.present? }
@@ -92,13 +92,22 @@ class GameStreamKey
 
   private
 
-  def ligaspieltag?(host_club_id)
-    Team.by_club_id(host_club_id).where(league_id: @game_day.league_id).exists?
+  # Spielt in DIESEM Spiel eine Mannschaft aus einer anderen Liga als der des
+  # Spieltags? Das ist der Pokal (die Ligamannschaften spielen dort mit ihrem
+  # Datensatz aus der Liga) und jeder andere ligaübergreifende Wettbewerb. Nur dann
+  # gelten die Schritte 2 bis 4. Je Spiel und nicht je Spieltag (Review zu #877):
+  # Eine Pokalliga hat auch eigene Pokalteams, und ein Ligaspieltag mit neutralem
+  # Ausrichter (Hallengeber, Finalturnier) bleibt so, wie er vor #877 war.
+  def ligauebergreifend?
+    [@game.home_team, @game.guest_team].compact.any? { |team| team.league_id != @game_day.league_id }
   end
 
-  def liga_ergebnis
+  def liga_ergebnis(host_club_id)
     liga_team = @game_day.hosting_team
-    return none('ambiguous_host') if liga_team.nil?
+    if liga_team.nil?
+      eigene = Team.by_club_id(host_club_id).where(league_id: @game_day.league_id).exists?
+      return none(eigene ? 'ambiguous_host' : 'host_without_key')
+    end
     return none('host_without_key') if liga_team.stream_key.blank?
 
     found(liga_team, [liga_team], 'liga')

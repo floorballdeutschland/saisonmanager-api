@@ -123,6 +123,31 @@ module Admin
       assert_equal 'key-bonn-1', response.parsed_body['stream_key']
     end
 
+    test 'GEGENPROBE: bei laufender Uebertragung laesst sich der Schluessel nicht mehr wechseln' do
+      bonn3 = create(:team, league: @fbl2, club: @bonn, name: 'Dragons Bonn III')
+      partie = spiel(bonn3, @gast, '14:00')
+      partie.update_columns(stream_key_team_id: @bonn1.id)
+      StreamBroadcast.create!(broadcast_id: 'bc-laeuft', game_id: partie.id)
+
+      patch "/api/v2/admin/streaming/games/#{partie.id}/stream_key_team", params: { team_id: @bonn2.id }
+
+      assert_response :conflict
+      assert_equal @bonn1.id, partie.reload.stream_key_team_id
+    end
+
+    test 'festgehalten wird der Schluessel, an den der Browser gebunden hat' do
+      bonn3 = create(:team, league: @fbl2, club: @bonn, name: 'Dragons Bonn III')
+      partie = spiel(bonn3, @gast, '14:00')
+      # Inzwischen hat jemand in einer anderen Sitzung auf Bonn II umgestellt.
+      partie.update_columns(stream_key_team_id: @bonn2.id)
+
+      post "/api/v2/admin/streaming/games/#{partie.id}/broadcast",
+           params: { broadcast_id: 'bc-79', stream_key_team_id: @bonn1.id }
+
+      assert_response :created
+      assert_equal @bonn1.id, partie.reload.stream_key_team_id
+    end
+
     test 'Ligaspieltage bleiben unverändert und speichern keine Auswahl' do
       ligatag = GameDay.create!(league: @fbl2, arena: @arena, club: @bonn, number: 1, date: '2026-10-31')
       partie = spiel(@bonn2, @gast, '18:00', game_day: ligatag)

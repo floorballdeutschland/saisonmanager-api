@@ -133,10 +133,17 @@ module Admin
       ergebnis = GameStreamKey.for(spiel)
       # Den genutzten Schlüssel am Spiel festhalten (#877): Der Wächter muss auch
       # nach einer Änderung im Verein wissen, über welchen Schlüssel dieses Spiel
-      # läuft. Nur setzen, nie überschreiben, und nur außerhalb eines
-      # Ligaspieltags (dort ist der Schlüssel ohnehin eindeutig).
-      if ergebnis.team && ergebnis.source != 'liga' && spiel.stream_key_team_id.nil?
-        spiel.update_columns(stream_key_team_id: ergebnis.team.id)
+      # läuft. Maßgeblich ist der Schlüssel, an den der Browser die Übertragung
+      # GEBUNDEN hat (`stream_key_team_id`), nicht eine neue Ermittlung beim Melden:
+      # Dazwischen kann jemand die Auswahl geändert haben. Nur außerhalb reiner
+      # Ligaspiele, dort ist der Schlüssel ohnehin eindeutig.
+      if ergebnis.source != 'liga'
+        gebunden = params[:stream_key_team_id].presence&.to_i
+        team_id = if gebunden && ergebnis.options.any? { |team| team.id == gebunden } then gebunden
+                  else ergebnis.team&.id
+                  end
+        spiel.update_columns(stream_key_team_id: team_id) if team_id && spiel.stream_key_team_id != team_id
+        ergebnis = GameStreamKey.for(spiel)
       end
       antwort = entry(spiel.reload, spieltag, ergebnis, satz)
       # Ob der Link geschrieben wurde, und wenn nicht, warum. Ohne diese Angabe
@@ -161,6 +168,15 @@ module Admin
     def update_stream_key_team
       spiel = Game.find_by(id: params[:id])
       return render json: { error: 'Spiel nicht gefunden' }, status: :not_found unless spiel
+
+      # Solange eine Übertragung des Spiels läuft, bleibt der Schlüssel. Sonst führte
+      # der Wächter das laufende Spiel ab sofort unter einem anderen Schlüssel und
+      # könnte dort eine fremde Übertragung per Übergabe beenden.
+      if StreamBroadcast.where(game_id: spiel.id, ended_at: nil).exists?
+        return render json: { error: 'Für das Spiel ist bereits eine Übertragung angelegt. ' \
+                                     'Der Schlüssel lässt sich nicht mehr ändern.' },
+                      status: :conflict
+      end
 
       team_id = params[:team_id].presence&.to_i
       if team_id
@@ -555,7 +571,7 @@ module Admin
     # Gast ohne Schlüssel beim Ausrichter zählt mit -- das Spiel erscheint dann mit
     # dem Hinweis, dass keine Übertragung nötig ist, statt zu verschwinden.
     def ligauebergreifende_spieltage(tage)
-      vereine = Team.where.not(stream_key: nil).flat_map(&:all_club_ids).compact.uniq
+      vereine = Team.where.not(stream_key: [nil, '']).current_season.flat_map(&:all_club_ids).compact.uniq
       return [] if vereine.empty?
 
       teams = Team.where('teams.club_id IN (:ids) OR (teams.syndicate AND teams.syndicate_clubs && ARRAY[:ids]::integer[])',

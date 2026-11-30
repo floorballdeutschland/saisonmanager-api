@@ -378,11 +378,15 @@ class StreamWatchdog
   #      steht das im Problembericht, statt dass mitten im Spiel abgeschaltet
   #      wird.
   def uebergabe_faellig?(teams, satz, spiel, signal_aktiv)
-    spiele = GameStreamKey.games_using(teams, [tag_heute])
+    spiele = GameStreamKey.games_using(teams, [tag_heute]).select do |kandidat|
+      kandidat.id == spiel&.id || kandidat.id == satz.game_id || nachfolger?(kandidat)
+    end
     return false if spiele.empty?
 
     if spiele.map(&:game_day_id).uniq.size > 1
-      notiz('Streamschlüssel trifft mehrere Spieltage -- keine Übergabe')
+      # Als Problem, nicht als Notiz: Der Schlüssel bleibt dann belegt, und die
+      # Übergabe auf dem zweiten Spieltag fällt aus (#877, Review).
+      problem('Streamschlüssel trifft mehrere Spieltage -- keine Übergabe')
       return false
     end
 
@@ -431,6 +435,21 @@ class StreamWatchdog
 
     naechster.start_date > @now - HANDOVER_LEAD &&
       naechster.start_date <= @now + HANDOVER_LEAD
+  end
+
+  # Darf ein Spiel als „nächste Partie“ eine laufende Übertragung beenden?
+  #
+  # Auf reinen Ligaspieltagen ja, wie vor #877: Dort laufen alle Partien des
+  # Ausrichters über seinen Schlüssel, und die Abstände sind geplant. Im Pokal ordnet
+  # GameStreamKey Spiele auch automatisch einem Vereinsschlüssel zu ('team',
+  # 'verein'), die niemand senden will. Ein solches Spiel darf eine noch sendende
+  # Übertragung nicht kappen, nur weil es anwirft (Review zu #877). Nachfolger ist
+  # es deshalb nur, wenn für es eine Übertragung angelegt oder der Schlüssel
+  # ausdrücklich gewählt bzw. beim Anlegen festgehalten wurde.
+  def nachfolger?(kandidat)
+    return true if GameStreamKey.for(kandidat).source == 'liga'
+
+    kandidat.stream_key_team_id.present? || StreamBroadcast.exists?(game_id: kandidat.id)
   end
 
   # Übertragungen, die YouTube nicht mehr als laufend führt: von Hand beendet,

@@ -71,11 +71,26 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
     assert_empty api.completed
   end
 
-  test 'die nächste Partie über DENSELBEN Schlüssel löst die Übergabe aus' do
+  test 'eine automatisch zugeordnete, nie angelegte Partie loest keine Uebergabe aus' do
     laufend = spiel(@bonn1, @gast, '14:00')
     bonn3 = create(:team, league: @bonn2.league, club: @bonn)
     @bonn2.update!(stream_key: nil)
     spiel(bonn3, @gast, '16:05')
+    StreamBroadcast.create!(broadcast_id: 'bc-1', stream_id: 'stream-1', title: 'Pokal', game_id: laufend.id)
+    laufend.update!(game_status: 'match_record_closed')
+
+    api = FakeApi.new('key-bonn-1')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+  end
+
+  test 'die nächste angelegte Partie über DENSELBEN Schlüssel löst die Übergabe aus' do
+    laufend = spiel(@bonn1, @gast, '14:00')
+    bonn3 = create(:team, league: @bonn2.league, club: @bonn)
+    @bonn2.update!(stream_key: nil)
+    naechste = spiel(bonn3, @gast, '16:05')
+    naechste.update_columns(stream_key_team_id: @bonn1.id)
     StreamBroadcast.create!(broadcast_id: 'bc-1', stream_id: 'stream-1', title: 'Pokal', game_id: laufend.id)
     laufend.update!(game_status: 'match_record_closed')
 
