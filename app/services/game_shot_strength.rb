@@ -103,27 +103,30 @@ class GameShotStrength
   end
 
   # '6v5' usw., nil ohne `extra_attacker` oder bei unbekanntem Zeitpunkt.
+  # Bisheriger Vertrag (fe#610): Der Gegner zählt hier immer mit Torhüter,
+  # auch bei `empty_net`, damit `extra_attacker_strength` und die Gruppen
+  # '6v5'/'6v4' für ältere Abnehmer gleich bleiben.
   def for(shot)
-    return nil unless shot.extra_attacker
-
-    assess(shot)[:strength]
+    assess(shot)[:extra_attacker_strength]
   end
 
-  # `{ strength: '5v4', situation: 'powerplay' }` für jeden Schuss. Ohne
-  # bekannten Zeitpunkt `strength` nil und `situation` 'unknown', beim
-  # Strafschuss beides nil (siehe Klassenkommentar).
+  # `{ strength: '5v4', situation: 'powerplay', extra_attacker_strength: nil }`
+  # für jeden Schuss. Ohne bekannten Zeitpunkt die Stärken nil und
+  # `situation` 'unknown', beim Strafschuss alles nil (siehe
+  # Klassenkommentar). `extra_attacker_strength` siehe #for.
   def assess(shot)
-    return { strength: nil, situation: nil } if shot.from_penalty_shot
+    return { strength: nil, situation: nil, extra_attacker_strength: nil } if shot.from_penalty_shot
 
     at = shot_time(shot)
-    return { strength: nil, situation: UNKNOWN } if at.nil?
+    return { strength: nil, situation: UNKNOWN, extra_attacker_strength: nil } if at.nil?
 
     running = running_at(at)
     own = [running.count { |strafe| strafe[:team] == shot.team }, MAX_SHORT].min
     opponent = [running.count { |strafe| strafe[:team] != shot.team }, MAX_SHORT].min
     {
       strength: "#{(shot.extra_attacker ? 6 : 5) - own}v#{(shot.empty_net ? 6 : 5) - opponent}",
-      situation: situation(own, opponent)
+      situation: situation(own, opponent),
+      extra_attacker_strength: shot.extra_attacker ? "#{6 - own}v#{5 - opponent}" : nil
     }
   end
 

@@ -113,7 +113,7 @@ class GameShotStats
       situation: lage(shot)[:situation],
       # Wie `strength`, aber nur bei `extra_attacker` (fe#610, für ältere
       # Abnehmer beibehalten).
-      extra_attacker_strength: shot.extra_attacker ? lage(shot)[:strength] : nil,
+      extra_attacker_strength: lage(shot)[:extra_attacker_strength],
       shooter: @names.ref(shot.team, shot.shooter_player_id)
     }
   end
@@ -160,7 +160,7 @@ class GameShotStats
   end
 
   def extra_attacker_buckets(tore)
-    gruppen = tore.map { |shot| GameShotStrength.bucket(lage(shot)[:strength]) }.tally
+    gruppen = tore.map { |shot| GameShotStrength.bucket(lage(shot)[:extra_attacker_strength]) }.tally
     EXTRA_ATTACKER_BUCKETS.to_h { |gruppe| [:"goals_extra_attacker_#{gruppe}", gruppen.fetch(gruppe, 0)] }
   end
 

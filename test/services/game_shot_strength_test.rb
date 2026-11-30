@@ -198,6 +198,25 @@ class GameShotStrengthTest < ActiveSupport::TestCase
     assert_equal({ strength: nil, situation: nil }, lage([strafe('guest', '4:00')], strafschuss))
   end
 
+  test 'beide Torhüter raus: Stärke 6v6, extra_attacker_strength und Gruppe bleiben 6v5' do
+    beide = schuss('5:00', empty_net: true)
+
+    assert_equal({ strength: '6v6', situation: 'even' }, lage([], beide))
+    assert_equal '6v5', staerke([], beide), 'bisheriger Vertrag für ältere Abnehmer (fe#610)'
+    assert_equal '6v4', staerke([strafe('guest', '4:00')], beide)
+  end
+
+  test 'Situation nach vorzeitig beendeter Strafe' do
+    kleine = [strafe('guest', '4:00'), tor('home', '5:00')]
+    assert_equal 'even', lage(kleine, schuss('5:30', extra_attacker: false))[:situation],
+                 'Überzahltor beendet die kleine Strafe'
+
+    doppelte = [strafe('guest', '4:00', 'penalty_2and2'), tor('home', '5:00')]
+    assert_equal 'powerplay', lage(doppelte, schuss('6:30', extra_attacker: false))[:situation],
+                 'zweite Hälfte der 2+2 läuft ab dem Tor zwei Minuten'
+    assert_equal 'even', lage(doppelte, schuss('7:30', extra_attacker: false))[:situation]
+  end
+
   test 'Gruppen für die Summen' do
     assert_equal '6v5', GameShotStrength.bucket('6v5')
     assert_equal '6v4', GameShotStrength.bucket('6v4')
@@ -216,7 +235,7 @@ class GameShotStrengthTest < ActiveSupport::TestCase
 
   def lage(ereignisse, shot)
     @game.update!(events: ereignisse)
-    GameShotStrength.new(@game.reload).assess(shot)
+    GameShotStrength.new(@game.reload).assess(shot).slice(:strength, :situation)
   end
 
   def schuss(game_time, team: 'home', period: 1, extra_attacker: true, empty_net: false, event_id: nil)

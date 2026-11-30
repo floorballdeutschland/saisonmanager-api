@@ -54,6 +54,21 @@ class LeagueShotStatsTest < ActionDispatch::IntegrationTest
     assert_equal([[12, 2, 2, 2, 0, 1.0], [22, 1, 1, 2, 1, 0.5]], stats['goalkeepers'].map { |g| g.values_at(*werte) })
   end
 
+  test 'summiert Schüsse und Tore je Situation aus den Strafen des Spielberichts' do
+    @g1.update!(events: [{ 'id' => 1, 'period' => 1, 'time' => '9:00', 'event_team' => 'guest', 'guest_number' => 8,
+                           'penalty_id' => '1', 'penalty_code_id' => '1', 'penalty_mapping' => 'penalty_2' }])
+
+    adler = abruf['teams'].find { |t| t['team_id'] == @a.id }
+    assert_equal({ 'shots_powerplay' => 2, 'goals_powerplay' => 1, 'shots_even_strength' => 1,
+                   'goals_even_strength' => 1, 'shots_shorthanded' => 0, 'goals_shorthanded' => 0,
+                   'shots_unknown_strength' => 0, 'goals_unknown_strength' => 0 },
+                 adler.slice('shots_powerplay', 'goals_powerplay', 'shots_even_strength', 'goals_even_strength',
+                             'shots_shorthanded', 'goals_shorthanded', 'shots_unknown_strength',
+                             'goals_unknown_strength'))
+    baeren = abruf['teams'].find { |t| t['team_id'] == @b.id }
+    assert_equal [2, 1], baeren.values_at('shots_shorthanded', 'shots_even_strength')
+  end
+
   test 'Namen in öffentlicher Anzeigeform' do
     versteckt = create(:player, first_name: 'Anna', last_name: 'Geheim', public_last_name_hidden_at: Time.current)
     @g1.update!(players: lineup(home: [[versteckt.id, 9, 'Anna', 'Geheim']], guest: []))
