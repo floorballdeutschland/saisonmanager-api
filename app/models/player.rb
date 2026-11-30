@@ -467,6 +467,7 @@ class Player < ApplicationRecord
   HOME_CLUB_DECIDED_BY = 'home_club_decided_by'.freeze
   DECIDED_BY_LICENSE = 'lizenzbeleg'.freeze
   DECIDED_BY_DATE = 'anlagedatum'.freeze
+  DECIDED_BY_RELEASE = 'freigabe'.freeze
 
   # Führt die Secondary (self) in den Master zusammen und deaktiviert self.
   # Gibt die Liste der Verknüpfungen zurück, die wegen Unique-Index-Kollision
@@ -499,7 +500,8 @@ class Player < ApplicationRecord
       # Profile schon stehen -- die entscheidende Lizenz kann von jedem der beiden
       # kommen.
       master.licenses = _merge_licenses(licenses, master.licenses)
-      master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses)
+      master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
+                                     release_club_ids: -> { _approved_release_club_ids(master) })
       master.save!(validate: false)
 
       _rewrite_player_game_references(master.id)
@@ -1604,7 +1606,7 @@ class Player < ApplicationRecord
   # aufgeloest wird. Ihn mitzunehmen dreht die Aussage um und macht die Ablage zum
   # aktuellen Verein des echten Profils. Auf Produktion war das am 26.08.2026 bei acht
   # Merge-Zielen so, darunter Spieler 4876 mit 148 Spielen und Lizenz in S17.
-  def _merge_clubs(secondary_clubs, master_clubs, user_id = nil, merged_licenses = nil)
+  def _merge_clubs(secondary_clubs, master_clubs, user_id = nil, merged_licenses = nil, release_club_ids: Set.new)
     ablage_ids   = Club.ablage_ids.to_set
     master_clubs = (master_clubs || []).map(&:deep_dup)
     secondary_clubs = (secondary_clubs || []).map(&:deep_dup).reject do |c|
@@ -1624,7 +1626,37 @@ class Player < ApplicationRecord
     # Tiebreaker haenge die Auswahl an der Implementierung.
     sortiert = (master_clubs + additional).sort_by { |c| [c['created_at'].to_s, c['club_id'].to_i] }
     _close_surplus_home_clubs(sortiert, user_id, ablage_ids, Club.widerspruch_ids.to_set,
-                              merged_licenses)
+                              merged_licenses, release_club_ids:)
+  end
+
+  # Vereine, an die fuer eines der beiden Profile eine genehmigte Freigabe der laufenden
+  # Saison besteht (#919, Beleg aus dem Antrag). Gelesen werden die Antraege BEIDER
+  # Profile: `_repoint_player_associations` haengt die der Dublette erst nach
+  # `_merge_clubs` um, und haengt der Antrag noch an der Dublette, fehlt am Master
+  # auch der `clubs`-Eintrag.
+  #
+  # Ein genehmigter Antrag allein ist kein verlaesslicher Beleg: Folgte spaeter ein
+  # regulaerer Transfer zu demselben Verein, bleibt die Freigabe auf `approved` stehen,
+  # obwohl der Verein inzwischen der echte Heimatverein ist (Bestandspruefung vom
+  # 16.11.2026: vier solche Faelle). Solche Vereine fallen heraus.
+  #
+  # Verglichen wird der VOLLZUG des Transfers mit der Erteilung der Freigabe, nicht das
+  # Anlagedatum der Antraege: Ein geplanter Transfer kann vor der Freigabe beantragt und
+  # erst Wochen danach vollzogen werden. `lv_approved_at` taugt beim Transfer nicht, weil
+  # `execute_transfer!` es bei einem geplanten Antrag auf der Genehmigung stehen laesst;
+  # `updated_at` traegt den Moment, in dem der Status auf `approved` ging (oder spaeter).
+  def _approved_release_club_ids(master)
+    player_ids = [id, master.id]
+    scope = TransferRequest.where(player_id: player_ids, status: 'approved')
+    releases = scope.where(request_type: 'release', season_id: Setting.current_season_id.to_i)
+                    .pluck(:requesting_club_id, Arel.sql('COALESCE(lv_approved_at, created_at)'))
+    return Set.new if releases.empty?
+
+    transfers = scope.where(request_type: 'transfer').pluck(:requesting_club_id, :updated_at)
+    superseded = releases.select do |club_id, released_at|
+      transfers.any? { |target, transferred_at| target == club_id && transferred_at >= released_at }
+    end
+    (releases - superseded).to_set(&:first)
   end
 
   # Nach dem Zusammenfuehren darf hoechstens ein Heimatverein offen sein -- und mindestens
@@ -1688,7 +1720,19 @@ class Player < ApplicationRecord
   # Riegel unten aufgeloest und nicht vom Aufrufer mitgegeben: Die weit ueberwiegende
   # Zusammenlegung hat gar keine zwei offenen Heimatvereine, und die Team-Abfrage waere dort
   # eine Abfrage je Merge fuer nichts.
-  def _close_surplus_home_clubs(entries, user_id, ablage_ids, widerspruch_ids, merged_licenses = nil)
+  #
+  # Innerhalb der Stufe "echter Verein" geht dem Lizenzbeleg noch die Freigabe vor (#919):
+  # Ein Verein, an den eine laufende Freigabe besteht, ist nicht der Heimatverein -- eine
+  # Freigabe geht immer an einen fremden Verein. Typischer Fall: Verein B legt die Person
+  # als Dublette neu an, bekommt eine Lizenz, und der Heimatverein A erteilt danach die
+  # Freigabe an B. Die Lizenz bei B ist dann die juengste Erteilung und belegt doch nur
+  # die Spielberechtigung ueber die Freigabe. Ohne diese Regel wurde B Heimatverein und A
+  # geschlossen. Belegt wird die Freigabe durch einen heute laufenden `clubs`-Eintrag mit
+  # `home_club: false` (aus beiden Profilen) oder durch einen genehmigten Antrag
+  # (`release_club_ids`, siehe `_approved_release_club_ids`). Bleibt danach genau ein
+  # Kandidat, gewinnt er; bleibt keiner, gilt das Verhalten von vorher.
+  def _close_surplus_home_clubs(entries, user_id, ablage_ids, widerspruch_ids, merged_licenses = nil,
+                                release_club_ids: Set.new)
     offen = self.class.open_home_club_entries(entries)
     return entries if offen.size < 2
 
@@ -1700,7 +1744,15 @@ class Player < ApplicationRecord
       ablage_ids.include?(c['club_id'].to_i) || widerspruch_ids.include?(c['club_id'].to_i)
     end
     kandidaten = widerspruch.presence || echte.presence || laufend
-    belegt = _belegter_eintrag(kandidaten, _last_approved_license_club_id(merged_licenses))
+    # Die Freigabe-Regel wirkt wie der Lizenzbeleg nur in der Stufe "echter Verein".
+    if widerspruch.empty? && echte.present?
+      # Erst hier aufgeloest (Aufrufer reicht ein Lambda): Die weit ueberwiegende
+      # Zusammenlegung kommt gar nicht bis hierher und braucht die Abfragen nicht.
+      antraege = release_club_ids.respond_to?(:call) ? release_club_ids.call : release_club_ids
+      kandidaten, durch_freigabe = _ohne_freigabe_vereine(kandidaten, entries, antraege)
+    end
+
+    belegt = durch_freigabe ? nil : _belegter_eintrag(kandidaten, _last_approved_license_club_id(merged_licenses))
     # equal? statt Array-Differenz: Zwei Eintraege desselben Vereins koennen als Hash
     # gleich sein, und dann wuerde `-` beide entfernen.
     behalten = belegt || kandidaten.last
@@ -1709,7 +1761,11 @@ class Player < ApplicationRecord
     # nach welcher Regel ihr Verein feststand. Genau diese Frage stand am Anfang dieser
     # Aenderung (Spieler 4876) und war nur ueber die Rekonstruktion aus der Dublette zu
     # beantworten. Der Vermerk ist reine Nachvollziehbarkeit, kein Leser wertet ihn aus.
-    behalten[HOME_CLUB_DECIDED_BY] = belegt ? DECIDED_BY_LICENSE : DECIDED_BY_DATE
+    behalten[HOME_CLUB_DECIDED_BY] =
+      if durch_freigabe then DECIDED_BY_RELEASE
+      elsif belegt then DECIDED_BY_LICENSE
+      else DECIDED_BY_DATE
+      end
 
     laufend.each do |c|
       next if c.equal?(behalten)
@@ -1769,6 +1825,44 @@ class Player < ApplicationRecord
     Date.parse(valid_until.to_s) <= deadline.to_date
   rescue ArgumentError, TypeError
     false
+  end
+
+  # Die Kandidaten ohne die Vereine mit laufender Freigabe, und ob das allein entschieden
+  # hat (genau einer bleibt). Bleibt keiner -- Freigaben an alle --, bleibt die Auswahl
+  # unveraendert und es gilt das Verhalten von vorher.
+  #
+  # Ein genehmigter Antrag zaehlt nicht, wenn sein Freigabe-Eintrag in `clubs` schon
+  # abgelaufen ist: Der Eintrag ist der massgebliche Beleg, der Antrag nur Ersatz, wo der
+  # Eintrag fehlt. Sonst wirkte eine am 15.07. ausgelaufene Freigabe bis zur Umstellung
+  # der Saison weiter.
+  def _ohne_freigabe_vereine(kandidaten, entries, release_club_ids)
+    antraege = release_club_ids.to_set(&:to_i) - _abgelaufene_freigabe_club_ids(entries)
+    freigegeben = _freigabe_club_ids(entries) | antraege
+    uebrig = kandidaten.reject { |c| freigegeben.include?(c['club_id'].to_i) }
+    return [kandidaten, false] if uebrig.empty? || uebrig.size == kandidaten.size
+
+    [uebrig, uebrig.size == 1]
+  end
+
+  # Vereine mit einer heute laufenden Freigabe: `clubs`-Eintrag mit ausdruecklichem
+  # `home_club: false`, ohne Ende oder mit Ende heute oder spaeter. Eine abgelaufene
+  # Freigabe belegt nichts mehr.
+  def _freigabe_club_ids(entries)
+    Array(entries).filter_map do |c|
+      next unless c.is_a?(Hash) && c.key?('home_club')
+      next unless ActiveModel::Type::Boolean.new.cast(c['home_club']) == false
+      next unless c['valid_until'].blank? || self.class._ende_in_der_zukunft?(c['valid_until'])
+
+      c['club_id'].to_i
+    end.to_set
+  end
+
+  # Vereine, fuer die es nur abgelaufene Freigabe-Eintraege gibt (keinen laufenden).
+  def _abgelaufene_freigabe_club_ids(entries)
+    freigaben = Array(entries).select do |c|
+      c.is_a?(Hash) && c.key?('home_club') && ActiveModel::Type::Boolean.new.cast(c['home_club']) == false
+    end
+    freigaben.map { |c| c['club_id'].to_i }.to_set - _freigabe_club_ids(entries)
   end
 
   def _belegter_eintrag(kandidaten, beleg_club_id)
