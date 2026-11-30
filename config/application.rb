@@ -37,7 +37,9 @@ module SaisonmanagerApi
     # use_yaml_unsafe_load: Das liesse beliebige Klassen aus der Datenbank zu.
     # Die Liste deckt die Spaltentypen der versionierten Modelle ab (Player, ApiKey,
     # ApiKeyApplication, BlockedIp: date, datetime, jsonb). Kommt an einem davon ein
-    # neuer Spaltentyp dazu, faellt test/models/paper_trail_reify_test.rb auf.
+    # neuer Spaltentyp dazu (etwa decimal -> BigDecimal), faellt das
+    # test/models/paper_trail_reify_test.rb nur auf, wenn die Factory die Spalte
+    # auch befuellt.
     config.active_record.yaml_column_permitted_classes = [
       Symbol, Date, Time, ActiveSupport::TimeWithZone, ActiveSupport::TimeZone
     ]
