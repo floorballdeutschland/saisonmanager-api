@@ -33,6 +33,12 @@ module Admin
     # Wappen-URLs je Mannschaft.
     MAX_RANGE_DAYS = 31
 
+    # Wie lange ein Schlüssel nach dem Anwurf als belegt gilt. Ein Schlüssel trägt
+    # immer nur ein Signal (#877): Zwei Spiele über denselben Schlüssel, deren
+    # Anwürfe näher beieinander liegen, überschneiden sich. Ein Spiel dauert mit
+    # Vorlauf und Pausen gut zwei Stunden.
+    STREAM_SLOT = 2.hours
+
     # GET admin/streaming/games
     def games
       spieltage = scoped_game_days
@@ -49,12 +55,17 @@ module Admin
       spiele = spieltage.flat_map(&:games)
       saetze = StreamBroadcast.where(game_id: spiele.map(&:id)).order(:created_at).index_by(&:game_id)
 
+      # Der Schlüssel je SPIEL und nicht je Spieltag (#877): Im Pokal spielt ein
+      # Ausrichter nacheinander mit verschiedenen Mannschaften, jede über ihren
+      # eigenen Schlüssel. Ermittelt wird an genau einer Stelle (GameStreamKey),
+      # dieselbe fragt der Wächter. Die Liste ist durch MAX_RANGE_DAYS klein.
+      ergebnisse = spiele.to_h { |spiel| [spiel.id, GameStreamKey.for(spiel)] }
+      konflikte = schluessel_konflikte(spiele, ergebnisse)
+
       eintraege = spieltage.flat_map do |spieltag|
-        # Ein Abruf je Spieltag (GameDay#hosting_team), bewusst statt einer
-        # gebündelten Abfrage: Wer ausrichtet, wird an genau einer Stelle
-        # beantwortet, und die Liste ist durch MAX_RANGE_DAYS klein gehalten.
-        schluessel = spieltag.stream_key
-        spieltag.games.map { |spiel| entry(spiel, spieltag, schluessel, saetze[spiel.id]) }
+        spieltag.games.map do |spiel|
+          entry(spiel, spieltag, ergebnisse[spiel.id], saetze[spiel.id], konflikte)
+        end
       end
 
       # Nach Anwurf, wie die Vorlage: Wer Streams einrichtet, arbeitet den Tag
@@ -119,7 +130,19 @@ module Admin
       link_hinweis = link_setzen(spiel, broadcast_id)
 
       spieltag = spiel.game_day
-      antwort = entry(spiel.reload, spieltag, spieltag&.stream_key, satz)
+      ergebnis = GameStreamKey.for(spiel)
+      # Den genutzten Schlüssel am Spiel festhalten (#877): Der Wächter muss auch
+      # nach einer Änderung im Verein wissen, über welchen Schlüssel dieses Spiel
+      # läuft. Maßgeblich ist der Schlüssel, an den der Browser die Übertragung
+      # GEBUNDEN hat (`stream_key_team_id`), nicht eine neue Ermittlung beim Melden:
+      # Dazwischen kann jemand die Auswahl geändert haben. Nur außerhalb reiner
+      # Ligaspiele, dort ist der Schlüssel ohnehin eindeutig.
+      if ergebnis.source != 'liga' && !andere_laufende_uebertragung?(spiel, broadcast_id)
+        team_id = gebundenes_team_id(ergebnis)
+        spiel.update_columns(stream_key_team_id: team_id) if team_id && spiel.stream_key_team_id != team_id
+        ergebnis = GameStreamKey.for(spiel)
+      end
+      antwort = entry(spiel.reload, spieltag, ergebnis, satz)
       # Ob der Link geschrieben wurde, und wenn nicht, warum. Ohne diese Angabe
       # ist "warum steht im Spielplan nichts" von außen nicht zu beantworten.
       antwort[:link_written] = link_hinweis.nil?
@@ -132,6 +155,38 @@ module Admin
       # laut.
       antwort[:zusage_uebergangen] = zusage_uebergangen?(spiel, params[:privacy_status])
       render json: antwort, status: :created
+    end
+
+    # PATCH admin/streaming/games/:id/stream_key_team
+    #
+    # Welcher Schlüssel genutzt wird, wenn der Verein des Ausrichters (oder die
+    # Vereine einer Spielgemeinschaft) mehrere hat (#877). Nur eine Mannschaft aus
+    # der Auswahl ist zulässig; `team_id` leer nimmt die Wahl zurück.
+    def update_stream_key_team
+      spiel = Game.find_by(id: params[:id])
+      return render json: { error: 'Spiel nicht gefunden' }, status: :not_found unless spiel
+
+      # Solange eine Übertragung des Spiels läuft, bleibt der Schlüssel. Sonst führte
+      # der Wächter das laufende Spiel ab sofort unter einem anderen Schlüssel und
+      # könnte dort eine fremde Übertragung per Übergabe beenden.
+      if StreamBroadcast.where(game_id: spiel.id, ended_at: nil).exists?
+        return render json: { error: 'Für das Spiel ist bereits eine Übertragung angelegt. ' \
+                                     'Der Schlüssel lässt sich nicht mehr ändern.' },
+                      status: :conflict
+      end
+
+      team_id = params[:team_id].presence&.to_i
+      if team_id
+        optionen = GameStreamKey.for(spiel).options
+        unless optionen.any? { |team| team.id == team_id }
+          return render json: { error: 'Diese Mannschaft steht für das Spiel nicht zur Auswahl.' },
+                        status: :unprocessable_entity
+        end
+      end
+
+      spiel.update_columns(stream_key_team_id: team_id)
+      satz = StreamBroadcast.where(game_id: spiel.id).order(:created_at).last
+      render json: entry(spiel, spiel.game_day, GameStreamKey.for(spiel), satz)
     end
 
     # GET admin/streaming/settings
@@ -491,7 +546,10 @@ module Admin
       # diese Grenze stünden an einem Bundesliga-Wochenende sämtliche Spiele
       # sämtlicher Landesverbände in der Liste, von denen kein einziges auf den
       # Verbandskanal geht.
-      GameDay.where(date: (von..bis).map(&:to_s), league_id: streamed_league_ids)
+      tage = (von..bis).map(&:to_s)
+      GameDay.where(date: tage)
+             .where('game_days.league_id IN (:ligen) OR game_days.id IN (:fremd)',
+                    ligen: streamed_league_ids, fremd: ligauebergreifende_spieltage(tage))
     rescue Date::Error
       # `from` und `to` kommen als Freitext aus der Adresszeile. Ohne diesen
       # Riegel käme ein Tippfehler als 500 zurück, obwohl er ein Eingabefehler ist.
@@ -501,6 +559,56 @@ module Admin
 
     def streamed_league_ids
       Team.where.not(stream_key: nil).select(:league_id)
+    end
+
+    # Spieltage, an denen eine Mannschaft aus einer ANDEREN Liga spielt und deren
+    # Verein (oder einer der Vereine ihrer Spielgemeinschaft) einen Schlüssel hat
+    # (#877). Das ist der Pokal: Dort spielen die Mannschaftsdatensätze der Ligen,
+    # die Pokalliga selbst hat kaum eigene Teams und fiel deshalb aus der Auswahl.
+    # Gast ohne Schlüssel beim Ausrichter zählt mit -- das Spiel erscheint dann mit
+    # dem Hinweis, dass keine Übertragung nötig ist, statt zu verschwinden.
+    def ligauebergreifende_spieltage(tage)
+      vereine = Team.where.not(stream_key: [nil, '']).current_season.flat_map(&:all_club_ids).compact.uniq
+      return [] if vereine.empty?
+
+      teams = Team.where('teams.club_id IN (:ids) OR (teams.syndicate AND teams.syndicate_clubs && ARRAY[:ids]::integer[])',
+                         ids: vereine).select(:id)
+      Game.joins(:game_day)
+          .joins('JOIN teams spielend ON spielend.id IN (games.home_team_id, games.guest_team_id)')
+          .where(game_days: { date: tage })
+          .where(spielend: { id: teams })
+          .where('spielend.league_id IS DISTINCT FROM game_days.league_id')
+          .distinct
+          .pluck(:game_day_id)
+    end
+
+    # Spiele derselben Liste, die über denselben Schlüssel laufen und sich zeitlich
+    # überschneiden (#877). Ein Schlüssel trägt nur ein Signal; der Streaming-Bereich
+    # warnt deshalb beim Anlegen und an der Auswahl. Je Spiel die Kennungen der
+    # kollidierenden Spiele, je Auswahlmöglichkeit dasselbe für den Fall ihrer Wahl.
+    #
+    # Nicht zwischen zwei reinen Ligaspielen: Dort laufen die Partien des
+    # Ausrichters geplant nacheinander über seinen Schlüssel, und der Wächter
+    # übergibt. Eine Warnung bei jedem Turnierspieltag gewöhnte nur an sie.
+    def schluessel_konflikte(spiele, ergebnisse)
+      belegt = spiele.filter_map do |spiel|
+        ergebnis = ergebnisse[spiel.id]
+        team = ergebnis&.team
+        [spiel.id, team.id, spiel.start_date, ergebnis.source == 'liga'] if team && spiel.start_date
+      end
+
+      lambda do |spiel, team_id|
+        anwurf = spiel.start_date
+        next [] if anwurf.nil? || team_id.nil?
+
+        eigenes_liga = ergebnisse[spiel.id]&.source == 'liga' && ergebnisse[spiel.id]&.team&.id == team_id
+        belegt.filter_map do |andere_id, andere_team_id, anderer_anwurf, anderes_liga|
+          next if andere_id == spiel.id || andere_team_id != team_id
+          next if eigenes_liga && anderes_liga
+
+          andere_id if (anderer_anwurf - anwurf).abs < STREAM_SLOT
+        end
+      end
     end
 
     # Der Link ins öffentliche Spielplanbild. Geschrieben wird er nur, wenn die
@@ -552,7 +660,8 @@ module Admin
       ActiveModel::Type::Boolean.new.cast(params[:bound]).present?
     end
 
-    def entry(spiel, spieltag, schluessel, satz)
+    def entry(spiel, spieltag, ergebnis, satz, konflikte = nil)
+      schluessel = ergebnis.key
       spiel.meta_hash.merge(
         start_at: spiel.start_date&.iso8601,
         # Die öffentliche Spielseite baut `Game#url` -- das Verbandssegment ist
@@ -562,6 +671,14 @@ module Admin
         public_url: spiel.url,
         stream_key: schluessel,
         streamable: schluessel.present?,
+        # Woher der Schlüssel kommt und was zur Wahl steht (#877). Die Auswahl
+        # erscheint nur, wenn es mehr als einen Kandidaten gibt.
+        stream_key_team: ergebnis.team && stream_key_team_hash(ergebnis.team),
+        stream_key_source: ergebnis.source,
+        stream_key_choice_required: ergebnis.choice_required?,
+        stream_key_missing_reason: ergebnis.reason_text,
+        stream_key_options: stream_key_options_hash(spiel, ergebnis, konflikte),
+        stream_key_conflicts: konflikte ? konflikte.call(spiel, ergebnis.team&.id) : [],
         # Was dieses Spiel bekommt, wenn niemand etwas anderes einstellt. Je
         # Spiel und nicht einmal je Lauf: Die Zusage haengt am Ausrichter, und
         # ein Wochenende enthaelt beides. Die Oberflaeche zeigt es an der Zeile
@@ -572,6 +689,47 @@ module Admin
         league: league_hash(spieltag&.league),
         broadcast: broadcast_hash(satz)
       )
+    end
+
+    # Gemeldet wird die Mannschaft, an deren Schlüssel der Browser gebunden hat. Ist
+    # sie nicht (mehr) in der Auswahl, wird nichts anderes festgehalten: Ein Ersatz
+    # wäre ein Schlüssel, auf dem gar nicht gesendet wird, und der Wächter führte
+    # das Spiel dort als Nachfolger. Ohne Angabe (älterer Aufrufer) gilt die
+    # Ermittlung.
+    def gebundenes_team_id(ergebnis)
+      return ergebnis.team&.id unless params.key?(:stream_key_team_id)
+
+      gebunden = params[:stream_key_team_id].presence&.to_i
+      return gebunden if gebunden && ergebnis.options.any? { |team| team.id == gebunden }
+
+      Rails.logger.warn("[streaming] gebundenes Team #{gebunden.inspect} nicht in der Auswahl -- nichts festgehalten")
+      nil
+    end
+
+    # Läuft für das Spiel schon eine andere Übertragung, bleibt ihr Schlüssel
+    # festgehalten (wie beim Ändern der Auswahl, update_stream_key_team).
+    def andere_laufende_uebertragung?(spiel, broadcast_id)
+      StreamBroadcast.where(game_id: spiel.id, ended_at: nil).where.not(broadcast_id:).exists?
+    end
+
+    def stream_key_team_hash(team)
+      {
+        team_id: team.id,
+        team_name: team.name,
+        league_name: team.league&.short_name.presence || team.league&.name,
+        stream_key_hint: team.stream_key&.last(4)
+      }
+    end
+
+    def stream_key_options_hash(spiel, ergebnis, konflikte)
+      return [] if ergebnis.options.size < 2
+
+      ergebnis.options.map do |team|
+        stream_key_team_hash(team).merge(
+          selected: ergebnis.team&.id == team.id,
+          conflicts: konflikte ? konflikte.call(spiel, team.id) : []
+        )
+      end
     end
 
     def game_day_hash(spieltag)
