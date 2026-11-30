@@ -299,6 +299,7 @@ Rails.application.routes.draw do
         # quer über die Ligen, und die Rückmeldung einer angelegten Übertragung.
         get  'streaming/games', to: 'streaming#games'
         post 'streaming/games/:id/broadcast', to: 'streaming#record_broadcast'
+        patch 'streaming/games/:id/stream_key_team', to: 'streaming#update_stream_key_team'
         get  'streaming/teams', to: 'streaming#teams'
         put  'streaming/teams/:id', to: 'streaming#update_team'
         get    'streaming/youtube', to: 'streaming#youtube'

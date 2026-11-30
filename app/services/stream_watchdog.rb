@@ -314,9 +314,10 @@ class StreamWatchdog
   # liegt.
   #
   # DER SCHLÜSSEL GEHÖRT DEM AUSRICHTER, NICHT DER HEIMMANNSCHAFT. Gesendet wird
-  # aus der Halle, und wer die Halle stellt, stellt die Technik. Wer ausrichtet,
-  # beantwortet GameDay#hosting_team -- die eine Stelle, an der diese Frage
-  # beantwortet wird.
+  # aus der Halle, und wer die Halle stellt, stellt die Technik. Über welchen
+  # Schlüssel ein Spiel läuft, beantwortet GameStreamKey -- dieselbe Stelle, die
+  # der Streaming-Bereich beim Anlegen fragt. Seit #877 je SPIEL: Im Pokal spielt
+  # ein Ausrichter nacheinander mit verschiedenen Mannschaften und Schlüsseln.
   #
   # Drei Lagen führen bewusst zu "keine Zuordnung", weil in ihnen nichts bekannt
   # ist und ein geratenes Spiel schlimmer wäre als gar keines:
@@ -326,15 +327,15 @@ class StreamWatchdog
   #     Bericht, während die Übertragung des laufenden sendet),
   #   * kein Spiel liegt im Rückblick.
   def spiel_fuer(teams)
-    spieltage = spieltage_der_ausrichter(teams, [tag_heute, tag_heute - 1])
-    return nil if spieltage.empty?
+    spiele = GameStreamKey.games_using(teams, [tag_heute, tag_heute - 1])
+    return nil if spiele.empty?
 
     # ERST der Zeitfilter, DANN die Mehrdeutigkeit. Andersherum sperrte ein
     # Ausrichter mit Heimspieltag am Samstag UND am Sonntag die Zuordnung den
     # ganzen Sonntag -- in der Bundesliga der Regelfall, nicht die Ausnahme. Der
     # Vortag wird nur wegen der Übertragungen nach Mitternacht mitgeführt; nach
     # dem Zeitfilter ist er tagsüber ohnehin leer.
-    kandidaten = spiele_von(spieltage).select do |spiel|
+    kandidaten = spiele.select do |spiel|
       anwurf = spiel.start_date
       anwurf && anwurf <= @now && (@now - anwurf) < GAME_LOOKBACK
     end
@@ -348,7 +349,7 @@ class StreamWatchdog
     # Eine Partie ohne Anwurfzeit auf DEMSELBEN Spieltag macht "das jüngste
     # Spiel" unbrauchbar: Das wäre womöglich das vorherige -- mit geschlossenem
     # Bericht, während die Übertragung des laufenden sendet.
-    geschwister = spiele_von(spieltage).select { |spiel| spiel.game_day_id == kandidaten.first.game_day_id }
+    geschwister = spiele.select { |spiel| spiel.game_day_id == kandidaten.first.game_day_id }
     if geschwister.any? { |spiel| spiel.start_date.nil? }
       notiz('Spieltag enthält eine Partie ohne Anwurfzeit -- keine Zuordnung')
       return nil
@@ -377,10 +378,10 @@ class StreamWatchdog
   #      steht das im Problembericht, statt dass mitten im Spiel abgeschaltet
   #      wird.
   def uebergabe_faellig?(teams, satz, spiel, signal_aktiv)
-    spieltage = spieltage_der_ausrichter(teams, [tag_heute])
-    return false if spieltage.empty?
+    spiele = GameStreamKey.games_using(teams, [tag_heute])
+    return false if spiele.empty?
 
-    if spieltage.size > 1
+    if spiele.map(&:game_day_id).uniq.size > 1
       notiz('Streamschlüssel trifft mehrere Spieltage -- keine Übergabe')
       return false
     end
@@ -393,7 +394,7 @@ class StreamWatchdog
       return false
     end
 
-    andere = spiele_von(spieltage).reject do |kandidat|
+    andere = spiele.reject do |kandidat|
       kandidat.id == spiel&.id || kandidat.id == satz.game_id
     end
 
@@ -430,25 +431,6 @@ class StreamWatchdog
 
     naechster.start_date > @now - HANDOVER_LEAD &&
       naechster.start_date <= @now + HANDOVER_LEAD
-  end
-
-  def spiele_von(spieltage)
-    return [] if spieltage.empty?
-
-    Game.where(game_day_id: spieltage.map(&:id)).preload(:game_day).to_a
-  end
-
-  # Wer ausrichtet, beantwortet GameDay#hosting_team -- und nur die. Die Regel
-  # hier ein zweites Mal hinzuschreiben (Verein gleich, Spielverbund mitzählen)
-  # liefe irgendwann auseinander, und der Unterschied fiele erst auf, wenn der
-  # Wächter die falsche Übertragung beendet.
-  def spieltage_der_ausrichter(teams, tage)
-    return [] if teams.blank?
-
-    team_ids = teams.map(&:id)
-    GameDay.where(date: tage.map(&:to_s), league_id: teams.map(&:league_id).uniq)
-           .to_a
-           .select { |spieltag| team_ids.include?(spieltag.hosting_team&.id) }
   end
 
   # Übertragungen, die YouTube nicht mehr als laufend führt: von Hand beendet,

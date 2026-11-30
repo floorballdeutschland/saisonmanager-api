@@ -9,6 +9,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- **Streaming für Pokalspiele und ligaübergreifende Spiele** (#877): Im FD-Pokal ließen sich keine Übertragungen anlegen. Die Pokalspieltage fehlten in der Wochenendliste, und es wurde kein Schlüssel gefunden, weil der Ausrichter in der Pokalliga keine eigene Mannschaft hat. Jetzt wird der Schlüssel je Spiel ermittelt, an einer Stelle (`GameStreamKey`), die Streaming-Bereich und Wächter gemeinsam nutzen:
+  - Ligaspieltage wie bisher: der Schlüssel der ausrichtenden Mannschaft der Liga, sonst keiner.
+  - Pokal und ligaübergreifende Spiele: der Schlüssel des spielenden Teams des Ausrichters; sonst der einzige Schlüssel im Verein bzw. in den Vereinen einer Spielgemeinschaft; bei mehreren ein Auswahlfeld im Streaming-Bereich. Die Wahl steht am Spiel (`games.stream_key_team_id`, Migration), ebenso der beim Anlegen genutzte Schlüssel.
+  - Hat nur der Gast einen Schlüssel, erscheint das Spiel mit dem Hinweis „Ausrichter ohne Streamschlüssel – keine Übertragung nötig“ und lässt sich nicht anlegen.
+  - Überschneiden sich zwei Spiele zeitlich über denselben Schlüssel, warnt der Streaming-Bereich an der Zeile, an der Auswahl und vor dem Anlegen.
+  - Der Wächter ordnet Übertragungen und Übergaben je Schlüssel zu: Eine Partie über einen anderen Schlüssel desselben Ausrichters beendet keine laufende Übertragung mehr.
+
 ## [2.9.0] - 2026-11-23
 
 ### Neu

@@ -1,0 +1,87 @@
+require 'test_helper'
+
+# StreamWatchdog im Pokal (#877): Über welchen Schlüssel ein Spiel läuft, entscheidet
+# GameStreamKey je Spiel. Ein Ausrichter spielt im Pokal nacheinander mit
+# verschiedenen Mannschaften; jede Partie hat dann ihren eigenen Schlüssel, und die
+# Übergabe betrifft nur Partien über DENSELBEN Schlüssel.
+class StreamWatchdogCupTest < ActiveSupport::TestCase
+  class FakeApi
+    attr_reader :completed
+
+    def initialize(key)
+      @key = key
+      @completed = []
+    end
+
+    def active_broadcasts = [{ id: 'bc-1', title: 'Pokal', stream_id: 'stream-1' }]
+    def streams(_ids) = { 'stream-1' => { status: 'active', key: @key } }
+
+    def streams_mit_luecken(ids)
+      [streams(ids), []]
+    end
+
+    def complete!(id)
+      @completed << id
+      {}
+    end
+
+    def publish!(_id) = :veroeffentlicht
+    def videos(_ids) = {}
+    def update_description!(_id) = :unveraendert
+  end
+
+  setup do
+    create(:setting)
+    go = create(:game_operation)
+    @bonn = create(:club)
+    fbl = create(:league, :current_season, game_operation: go)
+    fbl2 = create(:league, :current_season, game_operation: go, league_class_id: '2fbl')
+    pokal = create(:league, :current_season, game_operation: go, league_modus: 'cup', league_class_id: nil)
+    @bonn1 = create(:team, league: fbl, club: @bonn, stream_key: 'key-bonn-1')
+    @bonn2 = create(:team, league: fbl2, club: @bonn, stream_key: 'key-bonn-2')
+    @gast = create(:team, league: fbl2, club: create(:club))
+    @tag = GameDay.create!(league: pokal, arena: create(:arena), club: @bonn, number: 1, date: '2026-10-31')
+    @now = Time.zone.parse('2026-10-31 16:00:00 +01:00')
+  end
+
+  def spiel(home, guest, start_time)
+    Game.create!(game_day: @tag, home_team: home, guest_team: guest, start_time:, forfait: 0,
+                 overtime: false, legacy: false, events: [], players: { 'home' => [], 'guest' => [] })
+  end
+
+  test 'ordnet die Übertragung dem Pokalspiel ihres Schlüssels zu' do
+    spiel38 = spiel(@bonn1, @gast, '14:00')
+    spiel(@gast, @bonn2, '15:00')
+    StreamBroadcast.create!(broadcast_id: 'bc-1', stream_id: 'stream-1', title: 'Pokal')
+
+    StreamWatchdog.new(api: FakeApi.new('key-bonn-1'), now: @now).run
+
+    assert_equal spiel38.id, StreamBroadcast.find_by(broadcast_id: 'bc-1').game_id
+  end
+
+  test 'GEGENPROBE: die nächste Partie über einen ANDEREN Schlüssel löst keine Übergabe aus' do
+    laufend = spiel(@bonn1, @gast, '14:00')
+    spiel(@gast, @bonn2, '16:05')
+    StreamBroadcast.create!(broadcast_id: 'bc-1', stream_id: 'stream-1', title: 'Pokal', game_id: laufend.id)
+    laufend.update!(game_status: 'match_record_closed')
+
+    api = FakeApi.new('key-bonn-1')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+  end
+
+  test 'die nächste Partie über DENSELBEN Schlüssel löst die Übergabe aus' do
+    laufend = spiel(@bonn1, @gast, '14:00')
+    bonn3 = create(:team, league: @bonn2.league, club: @bonn)
+    @bonn2.update!(stream_key: nil)
+    spiel(bonn3, @gast, '16:05')
+    StreamBroadcast.create!(broadcast_id: 'bc-1', stream_id: 'stream-1', title: 'Pokal', game_id: laufend.id)
+    laufend.update!(game_status: 'match_record_closed')
+
+    api = FakeApi.new('key-bonn-1')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_equal ['bc-1'], api.completed
+  end
+end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_11_18_100000) do
+ActiveRecord::Schema[7.2].define(version: 2026_11_30_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -449,6 +449,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_18_100000) do
     t.integer "report_reviewed_by_user_id"
     t.text "report_review_comment"
     t.jsonb "protest_parties", default: [], null: false, comment: "Protestparteien: host, home, guest, referees, other"
+    t.bigint "stream_key_team_id"
     t.index ["checklist_veto_token_digest"], name: "index_games_on_checklist_veto_token_digest", unique: true, where: "(checklist_veto_token_digest IS NOT NULL)"
     t.index ["game_day_id"], name: "index_games_on_game_day_id"
     t.index ["guest_team_id"], name: "index_games_on_guest_team_id"
@@ -900,7 +901,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_18_100000) do
     t.index ["desired_license_level_id"], name: "index_referee_course_registrations_on_desired_license_level_id"
     t.index ["email_confirmation_token_digest"], name: "idx_on_email_confirmation_token_digest_ab16d1dcc9", unique: true
     t.index ["guardian_token_digest"], name: "index_referee_course_registrations_on_guardian_token_digest", unique: true
-    t.index ["referee_course_id", "referee_id"], name: "idx_course_registrations_unique_referee", unique: true, where: "((referee_id IS NOT NULL) AND ((status)::text <> ALL ((ARRAY['cancelled_by_participant'::character varying, 'cancelled_by_organizer'::character varying, 'pending_email'::character varying, 'declined_by_club'::character varying])::text[])))"
+    t.index ["referee_course_id", "referee_id"], name: "idx_course_registrations_unique_referee", unique: true, where: "((referee_id IS NOT NULL) AND ((status)::text <> ALL (ARRAY[('cancelled_by_participant'::character varying)::text, ('cancelled_by_organizer'::character varying)::text, ('pending_email'::character varying)::text, ('declined_by_club'::character varying)::text])))"
     t.index ["referee_course_id"], name: "index_referee_course_registrations_on_referee_course_id"
     t.index ["referee_id"], name: "index_referee_course_registrations_on_referee_id"
     t.index ["registered_by_user_id"], name: "index_referee_course_registrations_on_registered_by_user_id"
