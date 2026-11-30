@@ -9,10 +9,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
-### Behoben
-
-- **Zusammenführung: Der Verein mit Freigabe wird nicht mehr Heimatverein** (#919): Hatte ein Verein B die Person als Dublette angelegt und eine Lizenz bekommen, und erteilte der Heimatverein A danach die Freigabe an B, wurde beim Zusammenführen B zum Heimatverein und A geschlossen. Grund: B hatte die jüngste erteilte Lizenz, und die entschied. Eine Freigabe geht aber immer an einen fremden Verein. Jetzt scheiden Vereine mit laufender Freigabe als Heimatverein aus, bevor die Lizenz entscheidet. Belegt wird die Freigabe durch einen laufenden Freigabe-Eintrag (aus beiden Profilen) oder durch einen genehmigten Freigabe-Antrag der laufenden Saison, sofern danach kein Transfer zu diesem Verein vollzogen wurde. Bleibt genau ein Verein übrig, wird er Heimatverein (Vermerk `home_club_decided_by: freigabe`); bestehen Freigaben an alle, gilt das bisherige Verhalten.
-
 ## [2.9.0] - 2026-11-23
 
 ### Neu
