@@ -29,6 +29,21 @@ module SaisonmanagerApi
     # nicht installiert ist – die kleine Logo-Variante schlug dadurch fehl.
     config.active_storage.variant_processor = :vips
 
+    # PaperTrail speichert `versions.object` als YAML und liest es mit YAML.safe_load.
+    # Erlaubt sind nur diese Klassen; im Rails-Standard ist das allein Symbol. Damit
+    # scheiterte `reify` an jeder Spielerversion mit Psych::DisallowedClass (Date aus
+    # dem Geburtsdatum, TimeWithZone samt TimeZone aus den Zeitstempeln), aeltere
+    # Staende waren nur roh lesbar (#924). Gezielt erweitert, bewusst NICHT
+    # use_yaml_unsafe_load: Das liesse beliebige Klassen aus der Datenbank zu.
+    # Die Liste deckt die Spaltentypen der versionierten Modelle ab (Player, ApiKey,
+    # ApiKeyApplication, BlockedIp: date, datetime, jsonb). Kommt an einem davon ein
+    # neuer Spaltentyp dazu (etwa decimal -> BigDecimal), faellt das
+    # test/models/paper_trail_reify_test.rb nur auf, wenn die Factory die Spalte
+    # auch befuellt.
+    config.active_record.yaml_column_permitted_classes = [
+      Symbol, Date, Time, ActiveSupport::TimeWithZone, ActiveSupport::TimeZone
+    ]
+
     # Datum und Uhrzeit deutsch ausgeben (config/locales/de.yml). Ohne das lief
     # I18n.l gegen die Default-Locale :en und schrieb „January 10, 2026" in
     # durchgehend deutsche E-Mails.

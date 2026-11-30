@@ -7,7 +7,8 @@ class LeagueShotStatsTest < ActionDispatch::IntegrationTest
   setup do
     create(:setting)
     sa = create(:state_association)
-    @league = create(:league, game_operation: create(:game_operation, state_association_id: sa.id))
+    @league = create(:league, game_operation: create(:game_operation, state_association_id: sa.id),
+                              enable_scorer: true)
     @club = create(:club, state_association_id: sa.id)
     @arena = create(:arena)
     @a = create(:team, league: @league, club: @club, name: 'Adler')
@@ -52,6 +53,38 @@ class LeagueShotStatsTest < ActionDispatch::IntegrationTest
 
     werte = %w[player_id games saves shots_against goals_against save_pct]
     assert_equal([[12, 2, 2, 2, 0, 1.0], [22, 1, 1, 2, 1, 0.5]], stats['goalkeepers'].map { |g| g.values_at(*werte) })
+  end
+
+  # `players` ist eine Torjägerliste mit Namen; ohne öffentliche Scorerliste
+  # (U13 und jünger) bleibt sie leer, auch mit gecachter Statistik.
+  test 'ohne öffentliche Scorerliste keine Schützenliste' do
+    with_real_cache do
+      get "/api/v2/leagues/#{@league.id}/shot_stats.json", headers: { 'X-Api-Key' => API_KEY }
+      refute_empty response.parsed_body['players']
+
+      @league.update!(enable_scorer: false)
+      get "/api/v2/leagues/#{@league.id}/shot_stats.json", headers: { 'X-Api-Key' => API_KEY }
+      assert_response :success
+      stats = response.parsed_body
+      assert_equal [], stats['players']
+      refute_empty stats['teams']
+      refute_empty stats['goalkeepers']
+    end
+  end
+
+  test 'summiert Schüsse und Tore je Situation aus den Strafen des Spielberichts' do
+    @g1.update!(events: [{ 'id' => 1, 'period' => 1, 'time' => '9:00', 'event_team' => 'guest', 'guest_number' => 8,
+                           'penalty_id' => '1', 'penalty_code_id' => '1', 'penalty_mapping' => 'penalty_2' }])
+
+    adler = abruf['teams'].find { |t| t['team_id'] == @a.id }
+    assert_equal({ 'shots_powerplay' => 2, 'goals_powerplay' => 1, 'shots_even_strength' => 1,
+                   'goals_even_strength' => 1, 'shots_shorthanded' => 0, 'goals_shorthanded' => 0,
+                   'shots_unknown_strength' => 0, 'goals_unknown_strength' => 0 },
+                 adler.slice('shots_powerplay', 'goals_powerplay', 'shots_even_strength', 'goals_even_strength',
+                             'shots_shorthanded', 'goals_shorthanded', 'shots_unknown_strength',
+                             'goals_unknown_strength'))
+    baeren = abruf['teams'].find { |t| t['team_id'] == @b.id }
+    assert_equal [2, 1], baeren.values_at('shots_shorthanded', 'shots_even_strength')
   end
 
   test 'Namen in öffentlicher Anzeigeform' do
