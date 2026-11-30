@@ -128,6 +128,22 @@ class LegacyImport::TransformerTest < ActiveSupport::TestCase # rubocop:disable 
     assert_equal [2, 2], game.result.values_at(:home_goals, :guest_goals)
   end
 
+  test 'eine Strafe mit veraltetem Stand bekommt den laufenden' do
+    rows = STRAFE_ZWISCHEN_TOREN.first(3) + [self.class.e(9, 4, 5, 0, 2, '31:00', 1, 0, 1, 0, 0, 0)]
+    strafe = LegacyImport::Transformer.build_events(rows).last
+
+    assert_equal [2, 1], [strafe['home_goals'], strafe['guest_goals']]
+  end
+
+  test 'eine Torzeile mit 0:0 nach Toren setzt den Stand nicht zurueck' do
+    rows = STRAFE_ZWISCHEN_TOREN.first(3) + [self.class.e(9, 4, 0, 0, 3, '59:00', 0, 0, 0, 0, 0, 0),
+                                             self.class.e(10, 5, 0, 0, 3, '59:30', 2, 2, 0, 0, 9, 0)]
+    events = LegacyImport::Transformer.build_events(rows)
+
+    assert_equal [2, 1], [events[3]['home_goals'], events[3]['guest_goals']]
+    assert_equal 'guest', events.last['event_team']
+  end
+
   test 'eine 0:0-Strafe vor dem ersten Tor bleibt 0:0' do
     events = LegacyImport::Transformer.build_events([self.class.e(1, 1, 5, 0, 1, '01:00', 0, 0, 1, 0, 0, 0)])
 

@@ -144,10 +144,12 @@ module LegacyImport
     #   * `row` = Position in `zeile`-Reihenfolge. Game#result sortiert nach `row`;
     #     fehlte es, stand jedes Ereignis auf 0, und das Ergebnis hing an der
     #     zufällig erhaltenen Reihenfolge von sort_by.
-    #   * Das Altsystem schrieb an Strafen oft den Stand 0:0, obwohl schon Tore
-    #     gefallen waren. Game#result nimmt den Stand des letzten Ereignisses:
-    #     52 Spiele zeigten 0:0 als Endergebnis, 102 falsche Drittel. Eine Strafe
-    #     mit 0:0 bei laufendem Stand ≠ 0:0 bekommt deshalb den laufenden Stand.
+    #   * Das Altsystem schrieb an Strafen oft den Stand 0:0 (1.143 Fälle), seltener
+    #     einen veralteten anderen Stand (33), obwohl schon Tore gefallen waren.
+    #     Game#result nimmt den Stand des letzten Ereignisses: 52 Spiele zeigten 0:0
+    #     als Endergebnis, 102 falsche Drittel. Eine Strafe ändert den Stand nie,
+    #     sie bekommt deshalb immer den laufenden. Ebenso eine Torzeile mit 0:0
+    #     nach Toren (14 Fälle in den Dumps); sie schreibt den Stand nicht zurück.
     #   * Der laufende Stand wird nur von TOREN fortgeschrieben. Vorher setzte auch
     #     die 0:0-Strafe ihn zurück, und danach galt jeder Heimstand > 0 als Heimtor:
     #     398 Tore der falschen Mannschaft zugeordnet, die Nummer aus der leeren
@@ -156,12 +158,16 @@ module LegacyImport
       cur_home = 0
       cur_guest = 0
 
-      ereignis_rows.sort_by { |e| e['zeile'].to_i }.each_with_index.map do |e, index|
+      # id_ereignis als zweiter Schlüssel: sort_by ist nicht stabil, und bei
+      # gleicher `zeile` hinge `row` sonst vom Zufall ab.
+      sorted = ereignis_rows.sort_by { |e| [e['zeile'].to_i, e['id_ereignis'].to_i] }
+      sorted.each_with_index.map do |e, index|
         home_goals = e['tore_team1'].to_i
         guest_goals = e['tore_team2'].to_i
         penalty = e['id_strafe'].to_i.positive?
+        leer_nach_toren = home_goals.zero? && guest_goals.zero? && (cur_home + cur_guest).positive?
 
-        if penalty && home_goals.zero? && guest_goals.zero? && (cur_home + cur_guest).positive?
+        if penalty || leer_nach_toren
           home_goals = cur_home
           guest_goals = cur_guest
         end
@@ -190,7 +196,7 @@ module LegacyImport
           event['penalty_code_id'] = e['id_strafcode'].to_i if e['id_strafcode'].to_i.positive?
         end
 
-        unless penalty
+        unless penalty || leer_nach_toren
           cur_home = home_goals
           cur_guest = guest_goals
         end

@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Behoben
 
-- **Altdaten 2010–2014: falsche Endergebnisse und falsch zugeordnete Tore** (#936): Der Altdaten-Import schrieb keine Reihenfolge (`row`) an die Ereignisse, übernahm an Strafen den Stand 0:0 aus dem Altsystem und ordnete nach einer solchen Strafe Tore der falschen Mannschaft zu. Folge: 52 Spiele mit Endergebnis 0:0, rund 100 mit falschen Dritteln, knapp 400 Tore der falschen Mannschaft, die meisten davon ohne Torschützen in der Scorerliste. Der Transformer ist korrigiert. Der neue Task `legacy:rebuild_events` baut für die Saisons 2–5 nur die Ereignisse aus den Quelldumps neu auf (Probelauf, `WRITE=1` schreibt), ohne Aufstellungen oder andere Daten anzufassen.
+- **Altdaten 2010–2014: falsche Endergebnisse und falsch zugeordnete Tore** (#936): Der Altdaten-Import schrieb keine Reihenfolge (`row`) an die Ereignisse, übernahm an Strafen den Stand 0:0 aus dem Altsystem und ordnete nach einer solchen Strafe Tore der falschen Mannschaft zu. Folge: 52 Spiele mit Endergebnis 0:0, rund 100 mit falschen Dritteln, knapp 400 Tore der falschen Mannschaft, die meisten davon ohne Torschützen in der Scorerliste. Der Transformer ist korrigiert. Der neue Task `legacy:rebuild_events` korrigiert für die Saisons 2–5 an den Ereignissen nur Spielstand, Team, Nummern und Reihenfolge aus den Quelldumps (Probelauf, `WRITE=1` schreibt). Aufstellungen und alle übrigen Ereignisangaben, auch die eingefrorenen historischen Strafbezeichnungen, bleiben unberührt. Spiele, die seit dem Import im Saisonmanager bearbeitet wurden, überspringt er und listet sie auf.
 
 ## [2.9.0] - 2026-11-23
 

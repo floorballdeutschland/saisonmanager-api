@@ -45,6 +45,8 @@ namespace :legacy do
          "unverändert: #{stats[:unchanged]}, #{write ? 'geändert' : 'würden geändert'}: #{stats[:changed]}"
     puts "  davon Endergebnis anders: #{stats[:result_changed]}, Drittel anders: #{stats[:periods_changed]}, " \
          "Tore anders zugeordnet: #{stats[:goals_reassigned]} in #{stats[:games_reassigned]} Spielen"
+    puts "Übersprungen: seit Import bearbeitet #{stats[:edited]}, außerhalb Saison 2–5 #{stats[:out_of_scope]}, " \
+         "Fehler beim Speichern #{stats[:errors]}"
   end
 end
 
@@ -74,22 +76,113 @@ class LegacyRebuildEvents
 
   private
 
+  # Nur diese Schlüssel korrigiert der Lauf. Alles andere am Ereignis bleibt, wie es ist,
+  # vor allem die historischen Strafbezeichnungen, die events:freeze_imported_penalty_labels
+  # (#155) nachträglich eingefroren hat (penalty_mapping, penalty_name, …). Ein
+  # Ersetzen des ganzen Arrays hätte sie gelöscht, und die Strafen der Altsaisons
+  # stünden wieder mit dem heutigen Katalog da.
+  CORRECTED_KEYS = %w[row home_goals guest_goals event_team home_number guest_number
+                      home_assist guest_assist].freeze
+  # Was aus der Quelle stammt und der Fehler nicht betraf. Weicht es ab, wurde das
+  # Spiel seit dem Import im Saisonmanager bearbeitet.
+  ORIGIN_KEYS = %w[id period time event_type penalty_id penalty_code_id].freeze
+  # Der fehlerhafte Import betraf nur die Saisons 2010/11–2013/14 (season_id 2–5,
+  # als Text gespeichert, deshalb aufgezählt).
+  LEGACY_SEASONS = %w[2 3 4 5].freeze
+
   def rebuild(id_begegnung, rows)
     @stats[:checked] += 1
     game = Game.find_by(legacy_ref: "G:#{@verband}:#{@season}:#{id_begegnung}")
     return @stats[:missing] += 1 unless game
+    return skip(game, :out_of_scope, 'nicht Saison 2–5 oder kein Altspiel') unless in_scope?(game)
 
-    neu = LegacyImport::Transformer.build_events(rows)
-    return @stats[:unchanged] += 1 if JSON.parse(neu.to_json) == JSON.parse(Array(game.events).to_json)
+    alt = Array(game.events)
+    neu = merge(alt, LegacyImport::Transformer.build_events(rows))
+    # Schon korrigiert (zweiter Lauf): nichts zu tun. Erst danach der Schutz, sonst
+    # hielte er ein korrigiertes Spiel für bearbeitet.
+    return @stats[:unchanged] += 1 if core(neu, ORIGIN_KEYS + CORRECTED_KEYS) == core(alt, ORIGIN_KEYS + CORRECTED_KEYS)
+
+    # Games führen kein PaperTrail: Ein von Hand korrigiertes Spiel wäre nach dem
+    # Überschreiben unwiederbringlich. Deshalb nur Spiele, die noch genau so stehen,
+    # wie der alte Import sie geschrieben hat.
+    return skip(game, :edited, 'seit dem Import bearbeitet, übersprungen') unless unchanged_since_import?(alt, rows)
 
     @stats[:changed] += 1
     report(game, neu)
-    game.update!(events: neu) if @write
+    write(game, neu) if @write
+  end
+
+  def in_scope?(game)
+    game.legacy && LEGACY_SEASONS.include?(game.game_day&.league&.season_id.to_s)
+  end
+
+  def skip(game, key, grund)
+    @stats[key] += 1
+    puts "  Spiel #{game.id} (#{game.legacy_ref}): #{grund}"
+  end
+
+  def write(game, neu)
+    game.update!(events: neu)
+  rescue ActiveRecord::RecordInvalid => e
+    # Ein einzelnes Spiel mit einem anderen Validierungsproblem darf den Lauf nicht
+    # abbrechen; ein zweiter Lauf setzt idempotent wieder an.
+    @stats[:errors] += 1
+    puts "  Spiel #{game.id}: nicht gespeichert (#{e.message})"
+  end
+
+  # Die neuen Werte über die vorhandenen Ereignisse legen, Zuordnung über die id.
+  # Die Nummern-Schlüssel der Gegenseite fallen dabei weg, wenn das Tor umgehängt wird.
+  def merge(alt, neu)
+    by_id = alt.index_by { |e| e['id'].to_s }
+    neu.map do |n|
+      basis = (by_id[n['id'].to_s] || n.slice(*ORIGIN_KEYS)).deep_dup.except(*CORRECTED_KEYS)
+      basis.merge(n.slice(*CORRECTED_KEYS))
+    end
+  end
+
+  # Steht das Spiel noch so, wie der Import vor #936 es geschrieben hat? Verglichen
+  # werden Herkunft und alle Werte, die der alte Transformer erzeugt hat.
+  def unchanged_since_import?(alt, rows)
+    keys = ORIGIN_KEYS + (CORRECTED_KEYS - ['row'])
+    core(alt, keys) == core(old_import_events(rows), keys)
+  end
+
+  def core(events, keys)
+    events.map { |e| keys.to_h { |k| [k, e[k]&.to_s] } }.sort_by { |e| e['id'].to_i }
+  end
+
+  # Der Transformer vor #936, nachgebaut, um den unberührten Importstand zu erkennen.
+  def old_import_events(rows)
+    prev_home = 0
+    prev_guest = 0
+    rows.sort_by { |e| e['zeile'].to_i }.map do |e|
+      home_goals = e['tore_team1'].to_i
+      guest_goals = e['tore_team2'].to_i
+      penalty = e['id_strafe'].to_i.positive?
+      team = LegacyImport::Transformer.event_team(penalty:, row: e, home_goals:, guest_goals:,
+                                                  prev_home:, prev_guest:)
+      event = { 'id' => e['id_ereignis'], 'period' => e['periode'], 'time' => e['zeit'],
+                'home_goals' => home_goals, 'guest_goals' => guest_goals, 'event_team' => team,
+                'event_type' => penalty ? 'penalty' : 'goal' }
+      side = team == 'home' ? %w[nr_team1 ass_team1 home] : %w[nr_team2 ass_team2 guest]
+      event["#{side[2]}_number"] = e[side[0]].to_i if e[side[0]].to_i.positive?
+      event["#{side[2]}_assist"] = e[side[1]].to_i if e[side[1]].to_i.positive?
+      if penalty
+        event['penalty_id'] = LegacyImport::Vocab::STRAFE_TO_PENALTY_ID[e['id_strafe'].to_i]
+        event['penalty_code_id'] = e['id_strafcode'].to_i if e['id_strafcode'].to_i.positive?
+      end
+      prev_home = home_goals
+      prev_guest = guest_goals
+      event
+    end
   end
 
   def report(game, neu)
     vorher = game.result
-    nachher = Game.new(legacy: true, forfait: game.forfait, events: neu).result
+    # Mit dem Spieltag, sonst fehlt Forfait-Spielen die Liga für forfait_result.
+    nachher = Game.new(legacy: true, forfait: game.forfait, game_day: game.game_day,
+                       forfait_home_goals: game.forfait_home_goals, forfait_guest_goals: game.forfait_guest_goals,
+                       events: neu).result
     umgehaengt = reassigned_goals(game.events, neu)
 
     ergebnis_anders = vorher && nachher &&

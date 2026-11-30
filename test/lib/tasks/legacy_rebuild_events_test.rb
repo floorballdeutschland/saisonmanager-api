@@ -23,17 +23,11 @@ class LegacyRebuildEventsTest < ActiveSupport::TestCase
     league = create(:league, season_id: '5')
     game_day = GameDay.create!(league:, number: 1, date: '2014-01-11')
     # So stand es nach dem alten Import: ohne row, 0:0 an den Strafen, das 2:2
-    # als Heimtor ohne Nummer.
-    alt = ROWS.map do |r|
-      { 'id' => r['id_ereignis'], 'period' => r['periode'], 'time' => r['zeit'],
-        'home_goals' => r['tore_team1'], 'guest_goals' => r['tore_team2'],
-        'event_team' => if r['id_ereignis'] == 5
-                          'home'
-                        else
-                          (r['nr_team1'].positive? ? 'home' : 'guest')
-                        end,
-        'event_type' => r['id_strafe'].positive? ? 'penalty' : 'goal' }
-    end
+    # als Heimtor ohne Nummer. Dazu die von events:freeze_imported_penalty_labels
+    # eingefrorene Strafbezeichnung, die der Lauf erhalten muss.
+    alt = LegacyRebuildEvents.new({}, write: false, stats: Hash.new(0)).send(:old_import_events, ROWS)
+    alt[3]['penalty_mapping'] = '2 Minuten'
+    alt[3]['penalty_name'] = 'Haken'
     @game = Game.create!(game_day:, legacy: true, legacy_ref: 'G:fvd:2013_2014:4711', forfait: 0,
                          overtime: false, events: alt, players: { 'home' => [], 'guest' => [] })
     @bundle = Rails.root.join("tmp/legacy_rebuild_test_#{SecureRandom.hex(4)}.json")
@@ -89,5 +83,34 @@ class LegacyRebuildEventsTest < ActiveSupport::TestCase
 
     out = run_task('BUNDLE' => @bundle.to_s)
     assert_match 'unverändert: 1', out, 'ein zweiter Lauf findet nichts mehr'
+  end
+
+  test 'eingefrorene Strafbezeichnungen bleiben erhalten' do
+    run_task('BUNDLE' => @bundle.to_s, 'WRITE' => '1')
+
+    strafe = @game.reload.events.find { |e| e['id'] == 4 }
+    assert_equal '2 Minuten', strafe['penalty_mapping']
+    assert_equal 'Haken', strafe['penalty_name']
+    assert_equal [2, 1], [strafe['home_goals'], strafe['guest_goals']]
+  end
+
+  test 'ein seit dem Import bearbeitetes Spiel wird uebersprungen' do
+    events = @game.events
+    events[0]['home_number'] = 99
+    @game.update_columns(events:)
+
+    out = run_task('BUNDLE' => @bundle.to_s, 'WRITE' => '1')
+
+    assert_match 'seit dem Import bearbeitet', out
+    assert_equal [0, 0], @game.reload.result.values_at(:home_goals, :guest_goals)
+  end
+
+  test 'Spiele ausserhalb der Saisons 2 bis 5 werden nicht angefasst' do
+    @game.game_day.league.update_columns(season_id: '6')
+
+    out = run_task('BUNDLE' => @bundle.to_s, 'WRITE' => '1')
+
+    assert_match 'außerhalb Saison 2–5 1', out
+    assert_equal [0, 0], @game.reload.result.values_at(:home_goals, :guest_goals)
   end
 end
