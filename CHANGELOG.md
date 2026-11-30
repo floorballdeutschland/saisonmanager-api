@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-11-30
+
 ### Neu
 
 - **Specialteams in der ausführlichen Statistik**: Beta-Feedback zum Tabletmodus. Jeder Schuss in `GET games/:id/detailed_stats` trägt jetzt seine Spielstärke (`strength`: `5v5`, `5v4`, `4v5`, `6v4`, `4v6` usw.) und seine Situation (`situation`: `even`, `powerplay`, `shorthanded`, `unknown`). Die Teamsummen, je Abschnitt und in der Ligastatistik, zählen dazu Schüsse und Tore je Situation (`shots_powerplay`, `goals_shorthanded`, `shots_even_strength`, `shots_unknown_strength` usw.). Am Tablet wird dafür nichts ausgewählt. Die Strafen kommen aus dem Spielbericht (gleiche Regeln wie bisher bei „Torwart raus“, fe#610), der fliegende Torhüterwechsel kommt aus den Schaltern „Torwart raus“ und „leeres Tor“. Die Situation hängt nur an den Strafen: 6 gegen 5 ohne Strafe ist Gleichzahl, 6 gegen 4 Überzahl. Gerechnet wird beim Abruf, eine später eingetragene Strafe wirkt also rückwirkend. Ohne Spielzeit am Schuss `unknown`; Strafschüsse haben keine Situation. `extra_attacker_strength` und die Gruppen `6v5`/`6v4` bleiben unverändert; spielen beide Teams ohne Torhüter, steht der genaue Wert (`6v6`) nur in `strength`.
