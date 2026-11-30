@@ -9,10 +9,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
-### Verbessert
-
-- **Rails 8.1.4.1 statt 7.2.3.2** (#933): Für Rails 7.2 gibt es 17 offene Sicherheitswarnungen ohne Korrektur in der 7.2-Linie, darunter drei hohe: Dateizugriff und Codeausführung bei der Bildverarbeitung in Active Storage (betrifft die Vereins- und Mannschaftslogos), eine Umgehung von Strong Parameters und ein DoS über `safe_constantize`. Mit 8.1.2 und neuer fällt auch die Festlegung von `connection_pool` auf 2.5; jetzt läuft 3.0.3. Der Redis-Cache ist gegen einen echten Redis geprüft: Lesen, Schreiben, Zähler für Rack::Attack, stilles Durchrechnen bei weggefallenem Redis. `config.load_defaults` bleibt unverändert. Keine Migration. Nach dem Deploy auf .dev gezielt prüfen: Logo-Upload und -Varianten, CSV-/XLSX-Exporte, Mailversand, Cronjobs (Rake-Tasks) und den Redis-Cache.
-
 ## [2.9.0] - 2026-11-23
 
 ### Neu
