@@ -30,9 +30,12 @@ class SessionsController < ApplicationController
   # Kombination gar nicht erst startet.
   FORGOT_USERNAME_INTERVAL = 5.minutes
 
-  # Sperre je Benutzername gegen gezieltes Passwortraten, siehe
-  # LoginFailureCounter.
-  LOGIN_LOCKED_MESSAGE = 'Zu viele fehlgeschlagene Anmeldeversuche. Bitte warte 15 Minuten ' \
+  # Sperre je Benutzername (und Netz) gegen Passwortraten, siehe
+  # LoginFailureCounter. Gleicher Text fuer beide Toepfe und fuer unbekannte
+  # Namen.
+  # Ohne feste Dauer: Die Netzgrenze sperrt 15 Minuten, die Namensgrenze bis zu
+  # einer Stunde, und die Meldung soll beide nicht unterscheidbar machen.
+  LOGIN_LOCKED_MESSAGE = 'Zu viele fehlgeschlagene Anmeldeversuche. Bitte warte eine Weile ' \
                          'oder setze dein Passwort über „Passwort vergessen“ zurück.'.freeze
 
   # POST /login
@@ -41,17 +44,23 @@ class SessionsController < ApplicationController
     password = params[:password]
 
     # Vor bcrypt zaehlen, nicht danach: siehe LoginFailureCounter.
-    unless LoginFailureCounter.register_attempt(username)
+    # `request.ip` und nicht `remote_ip`: dieselbe Quelle wie `req.ip` im
+    # Rack::Attack-Topf 'login/ip', beide lesen allein X-Forwarded-For.
+    # Das Konto nur fuer das Geraete-Cookie nachschlagen, ohne bcrypt; unbekannte
+    # Namen gehen denselben Weg.
+    device_nonce = LoginDevice.known_nonce(cookies.encrypted[LoginDevice::COOKIE], login_candidate(username))
+    unless LoginFailureCounter.register_attempt(username, ip: request.ip, device_nonce:)
       return render json: { success: false, message: LOGIN_LOCKED_MESSAGE }, status: :too_many_requests
     end
 
     user = User.login(username, password)
-    LoginFailureCounter.reset(username) if user
+    LoginFailureCounter.reset(username, ip: request.ip, device_nonce:) if user
 
     if user&.archived?
       render json: { success: false, message: 'Dieses Benutzerkonto wurde archiviert.' }, status: :unauthorized
     elsif user
       cookies.signed[:user_id] = { value: user.id, httponly: true, expires: 7.days }
+      remember_login_device(user)
 
       render json: { success: true, user: user.login_hash }
     elsif username.include?('@')
@@ -136,5 +145,20 @@ class SessionsController < ApplicationController
     return if user_names.empty?
 
     UserMailer.forgot_username(email, user_names).deliver_later
+  end
+
+  def login_candidate(username)
+    return nil if username.blank?
+
+    User.where('LOWER(user_name) = ?', username).first
+  end
+
+  # Siehe LoginDevice.
+  def remember_login_device(user)
+    cookies.encrypted[LoginDevice::COOKIE] = {
+      value: LoginDevice.issue(cookies.encrypted[LoginDevice::COOKIE], user),
+      httponly: true, secure: Rails.env.production?, same_site: :lax,
+      expires: LoginDevice::TTL.from_now
+    }
   end
 end
