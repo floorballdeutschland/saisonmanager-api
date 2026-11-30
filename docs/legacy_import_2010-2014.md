@@ -26,9 +26,13 @@ Alt `global_saison.id_saison` == neue `season_id` (15 = 2023/24 ⇒ rückwärts
 Tore-Spalten sind **kumulativ**; das Team eines Tores wird über den Sprung im
 Spielstand bestimmt. Internes Format laut `fix_imported_game_format.rake`.
 
+Seit #936: `row` = Position in `zeile`-Reihenfolge. Der laufende Stand wird nur von
+Toren fortgeschrieben. Strafen, an denen das Altsystem 0:0 notiert hat, obwohl schon
+Tore gefallen waren, bekommen den laufenden Stand.
+
 | alt `ereignis` | event-key |
 |---|---|
-| `zeile` | (Sortierschlüssel) |
+| `zeile` | Sortierschlüssel, daraus `row` (1, 2, …) |
 | `periode` / `zeit` | `period` / `time` |
 | `tore_team1` / `tore_team2` | `home_goals` / `guest_goals` (kumulativ) |
 | `nr_team1` / `nr_team2` | `home_number` / `guest_number` (Trikotnr) |
@@ -304,3 +308,26 @@ mit dem Event-Log (1 Spiel mit abgeschnittenem Event-Log in der Quelle, beg 810)
   Tordifferenz kann abweichen, wo das Alt-System die echten Gegnertore behielt
   (z. B. Cache 0:13 statt 0:8). Die Events bleiben als Spielbericht erhalten
   (nur nicht wertungswirksam).
+
+## Ereignisse nachträglich korrigieren (#936, `legacy:rebuild_events`)
+
+Der erste Import schrieb kein `row`, übernahm 0:0 an Strafen und ordnete Tore nach
+einer solchen Strafe der falschen Mannschaft zu. Abgleich an den Quelldumps
+(30.11.2026, alter gegen neuen Transformer, alle vier Saisons inkl. NWUV 2013/14):
+10.182 Spiele mit Ereignissen; 52 Spiele mit falschem Endergebnis 0:0, 102 mit falschen
+Dritteln, 1.143 Strafen mit 0:0, 392 Tore in 301 Spielen der falschen Mannschaft
+zugeordnet. Das deckt sich mit der Prod-Auszählung im Issue bis auf wenige Fälle.
+
+Korrigiert wird **nur `games.events`**, nicht per Neuimport (`legacy:bundle` setzt alle
+Attribute neu, auch Aufstellungen, und überschriebe seitherige Korrekturen):
+
+```bash
+# Bundles aller Verbände erzeugen (export_bundle.sh bzw. dieselbe Vorlage per Schleife);
+# NWUV 2013/14: nur die Ereignistabelle exportieren, die Begegnungen fehlen im Dump.
+bundle exec rake legacy:rebuild_events DIR=/app/tmp/legacy            # Probelauf mit Bericht
+bundle exec rake legacy:rebuild_events DIR=/app/tmp/legacy WRITE=1    # schreibt
+```
+
+Der Lauf geht über die Ereignisse der Quelle: Ein Spiel ohne Ereignisse in der Quelle
+wird nie angefasst. Ein zweiter Lauf meldet alles als unverändert. Die Bundles enthalten
+Personendaten und gehören nach dem Lauf gelöscht.

@@ -472,6 +472,7 @@ Rails.application.routes.draw do
           end
           member do
             patch :approve_club
+            post :resend_player_confirmation
             patch :reject_club
             patch :approve_lv
             patch :reject_lv

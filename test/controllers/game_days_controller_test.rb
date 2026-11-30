@@ -59,6 +59,23 @@ class GameDaysControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  # #921: Mit `||=` blieb der erste Bearbeiter für immer stehen, während
+  # `updated_at` die letzte Änderung zeigte.
+  test 'updated_by nennt den letzten Bearbeiter, nicht den ersten' do
+    first = create(:user, :admin)
+    second = create(:user, :admin)
+
+    login(first)
+    patch "/api/v2/game_days/#{@game_day.id}", params: { game_day: { number: 2 } }
+    assert_response :success
+    assert_equal first.id, @game_day.reload.updated_by
+
+    login(second)
+    patch "/api/v2/game_days/#{@game_day.id}", params: { game_day: { number: 3 } }
+    assert_response :success
+    assert_equal second.id, @game_day.reload.updated_by
+  end
+
   # Sentry SAISONMANAGER-3F: Das Anlegen mit leerer Ausrichter-Auswahl kam als
   # 500 zurueck, weil die 0 des Formulars ungebremst in den Fremdschluessel lief.
   test 'Anlegen mit leerer Ausrichter-Auswahl legt den Spieltag an' do
