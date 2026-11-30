@@ -823,6 +823,9 @@ class GameDaySecretaryLinksControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_not_includes response.body, 'alt@example.org'
+    tag = JSON.parse(response.body).flat_map { |halle| halle['game_days'] }.find { |gd| gd['id'] == @game_day.id }
+    assert tag, 'der Spieltag erscheint weiter, damit der Verein den Link erreicht'
+    assert_not tag.key?('games'), 'aber ohne Spiele und Schiri-Kontakte'
   end
 
   test 'Teammanager des Ausrichters sieht die Schiedsrichter ebenfalls' do
