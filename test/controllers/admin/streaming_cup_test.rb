@@ -148,6 +148,30 @@ module Admin
       assert_equal @bonn1.id, partie.reload.stream_key_team_id
     end
 
+    test 'ein gebundenes Team ausserhalb der Auswahl wird nicht festgehalten, auch kein Ersatz' do
+      bonn3 = create(:team, league: @fbl2, club: @bonn)
+      @bonn2.update!(stream_key: nil)
+      partie = spiel(bonn3, @gast, '14:00')
+      fremd = create(:team, league: @fbl, club: create(:club), stream_key: 'key-fremd')
+
+      post "/api/v2/admin/streaming/games/#{partie.id}/broadcast",
+           params: { broadcast_id: 'bc-80', stream_key_team_id: fremd.id }
+
+      assert_response :created
+      assert_nil partie.reload.stream_key_team_id
+    end
+
+    test 'reine Ligaspiele des Ausrichters gelten untereinander nicht als Ueberschneidung' do
+      ligatag = GameDay.create!(league: @fbl2, arena: @arena, club: @bonn, number: 2, date: '2026-10-31')
+      a = spiel(@bonn2, @gast, '13:00', game_day: ligatag)
+      b = spiel(@gast, @bonn2, '14:00', game_day: ligatag)
+
+      eintraege = liste
+
+      assert_empty eintraege[a.id]['stream_key_conflicts']
+      assert_empty eintraege[b.id]['stream_key_conflicts']
+    end
+
     test 'Ligaspieltage bleiben unverändert und speichern keine Auswahl' do
       ligatag = GameDay.create!(league: @fbl2, arena: @arena, club: @bonn, number: 1, date: '2026-10-31')
       partie = spiel(@bonn2, @gast, '18:00', game_day: ligatag)

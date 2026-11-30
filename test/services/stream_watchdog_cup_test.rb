@@ -99,4 +99,19 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
 
     assert_equal ['bc-1'], api.completed
   end
+
+  # Zweites Review: Ein Hallengeber ohne eigenes spielendes Team sendet einen
+  # Tagesstream über den einzigen Vereinsschlüssel. Die Partien laufen nur
+  # automatisch darüber und dürfen den Stream nicht an sich binden.
+  test 'ein nur automatisch dem Vereinsschluessel zugeordnetes Spiel bindet keinen Stream' do
+    @bonn2.update!(stream_key: nil)
+    fremd_heim = create(:team, league: @bonn2.league, club: create(:club))
+    bonn3 = create(:team, league: @bonn2.league, club: @bonn)
+    spiel(bonn3, fremd_heim, '14:00')
+    StreamBroadcast.create!(broadcast_id: 'bc-1', stream_id: 'stream-1', title: 'Tagesstream')
+
+    StreamWatchdog.new(api: FakeApi.new('key-bonn-1'), now: @now).run
+
+    assert_nil StreamBroadcast.find_by(broadcast_id: 'bc-1').game_id
+  end
 end

@@ -335,9 +335,15 @@ class StreamWatchdog
     # ganzen Sonntag -- in der Bundesliga der Regelfall, nicht die Ausnahme. Der
     # Vortag wird nur wegen der Übertragungen nach Mitternacht mitgeführt; nach
     # dem Zeitfilter ist er tagsüber ohnehin leer.
+    #
+    # Nicht zuordenbar ist ein Spiel, das im Pokal nur automatisch einem
+    # VEREINSschlüssel zugeordnet wurde (Quelle 'verein', ohne Wahl und ohne
+    # Übertragung): Es darf keinen Tagesstream an sich binden, der dann nach
+    # dessen Bericht beendet würde (zweites Review zu #877). Die Prüfung auf
+    # Geschwister ohne Anwurfzeit unten läuft weiter auf der ungefilterten Liste.
     kandidaten = spiele.select do |spiel|
       anwurf = spiel.start_date
-      anwurf && anwurf <= @now && (@now - anwurf) < GAME_LOOKBACK
+      anwurf && anwurf <= @now && (@now - anwurf) < GAME_LOOKBACK && zuordenbar?(spiel)
     end
     return nil if kandidaten.empty?
 
@@ -435,6 +441,10 @@ class StreamWatchdog
 
     naechster.start_date > @now - HANDOVER_LEAD &&
       naechster.start_date <= @now + HANDOVER_LEAD
+  end
+
+  def zuordenbar?(spiel)
+    GameStreamKey.for(spiel).source != 'verein' || nachfolger?(spiel)
   end
 
   # Darf ein Spiel als „nächste Partie“ eine laufende Übertragung beenden?

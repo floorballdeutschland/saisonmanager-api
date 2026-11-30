@@ -137,11 +137,8 @@ module Admin
       # GEBUNDEN hat (`stream_key_team_id`), nicht eine neue Ermittlung beim Melden:
       # Dazwischen kann jemand die Auswahl geändert haben. Nur außerhalb reiner
       # Ligaspiele, dort ist der Schlüssel ohnehin eindeutig.
-      if ergebnis.source != 'liga'
-        gebunden = params[:stream_key_team_id].presence&.to_i
-        team_id = if gebunden && ergebnis.options.any? { |team| team.id == gebunden } then gebunden
-                  else ergebnis.team&.id
-                  end
+      if ergebnis.source != 'liga' && !andere_laufende_uebertragung?(spiel, broadcast_id)
+        team_id = gebundenes_team_id(ergebnis)
         spiel.update_columns(stream_key_team_id: team_id) if team_id && spiel.stream_key_team_id != team_id
         ergebnis = GameStreamKey.for(spiel)
       end
@@ -589,18 +586,25 @@ module Admin
     # überschneiden (#877). Ein Schlüssel trägt nur ein Signal; der Streaming-Bereich
     # warnt deshalb beim Anlegen und an der Auswahl. Je Spiel die Kennungen der
     # kollidierenden Spiele, je Auswahlmöglichkeit dasselbe für den Fall ihrer Wahl.
+    #
+    # Nicht zwischen zwei reinen Ligaspielen: Dort laufen die Partien des
+    # Ausrichters geplant nacheinander über seinen Schlüssel, und der Wächter
+    # übergibt. Eine Warnung bei jedem Turnierspieltag gewöhnte nur an sie.
     def schluessel_konflikte(spiele, ergebnisse)
       belegt = spiele.filter_map do |spiel|
-        team = ergebnisse[spiel.id]&.team
-        [spiel.id, team.id, spiel.start_date] if team && spiel.start_date
+        ergebnis = ergebnisse[spiel.id]
+        team = ergebnis&.team
+        [spiel.id, team.id, spiel.start_date, ergebnis.source == 'liga'] if team && spiel.start_date
       end
 
       lambda do |spiel, team_id|
         anwurf = spiel.start_date
         next [] if anwurf.nil? || team_id.nil?
 
-        belegt.filter_map do |andere_id, andere_team_id, anderer_anwurf|
+        eigenes_liga = ergebnisse[spiel.id]&.source == 'liga' && ergebnisse[spiel.id]&.team&.id == team_id
+        belegt.filter_map do |andere_id, andere_team_id, anderer_anwurf, anderes_liga|
           next if andere_id == spiel.id || andere_team_id != team_id
+          next if eigenes_liga && anderes_liga
 
           andere_id if (anderer_anwurf - anwurf).abs < STREAM_SLOT
         end
@@ -685,6 +689,27 @@ module Admin
         league: league_hash(spieltag&.league),
         broadcast: broadcast_hash(satz)
       )
+    end
+
+    # Gemeldet wird die Mannschaft, an deren Schlüssel der Browser gebunden hat. Ist
+    # sie nicht (mehr) in der Auswahl, wird nichts anderes festgehalten: Ein Ersatz
+    # wäre ein Schlüssel, auf dem gar nicht gesendet wird, und der Wächter führte
+    # das Spiel dort als Nachfolger. Ohne Angabe (älterer Aufrufer) gilt die
+    # Ermittlung.
+    def gebundenes_team_id(ergebnis)
+      return ergebnis.team&.id unless params.key?(:stream_key_team_id)
+
+      gebunden = params[:stream_key_team_id].presence&.to_i
+      return gebunden if gebunden && ergebnis.options.any? { |team| team.id == gebunden }
+
+      Rails.logger.warn("[streaming] gebundenes Team #{gebunden.inspect} nicht in der Auswahl -- nichts festgehalten")
+      nil
+    end
+
+    # Läuft für das Spiel schon eine andere Übertragung, bleibt ihr Schlüssel
+    # festgehalten (wie beim Ändern der Auswahl, update_stream_key_team).
+    def andere_laufende_uebertragung?(spiel, broadcast_id)
+      StreamBroadcast.where(game_id: spiel.id, ended_at: nil).where.not(broadcast_id:).exists?
     end
 
     def stream_key_team_hash(team)
