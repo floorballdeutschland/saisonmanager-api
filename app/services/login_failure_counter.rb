@@ -84,12 +84,34 @@ class LoginFailureCounter
     "login-failures/name/#{Digest::SHA256.hexdigest(username.to_s.downcase)}"
   end
 
+  # Bekanntes Geraet (#934, OWASP „device cookie"): Ein Browser, in dem sich der
+  # Inhaber dieses Kontos schon erfolgreich angemeldet hat, traegt ein signiertes
+  # Cookie mit dem Digest des Namens. Fuer ihn gilt die Namensgrenze nicht.
+  #
+  # Warum: Die Namensgrenze sperrt das Konto ueberall. Wer Versuche aus fuenf
+  # Netzen schickt (fuenf IPv6-/64 sind billig), sperrte den Inhaber sonst bis zu
+  # eine Stunde aus, auch mit richtigem Passwort. Mit dem Cookie meldet er sich von
+  # seinen eigenen Geraeten weiter an. Der Angreifer kann es nicht faelschen
+  # (signiert) und nur durch eine gelungene Anmeldung bekommen. Die Grenze je
+  # Netz gilt auch mit Cookie, gezieltes Raten von einem Netz bleibt gebremst.
+  # Cookie statt Cache-Eintrag: Der Cache-Namespace wechselt mit jedem Release.
+  KNOWN_DEVICE_COOKIE = :sm_login_known
+  KNOWN_DEVICE_TTL = 180.days
+  KNOWN_DEVICE_MAX = 10
+
+  def self.device_digest(username)
+    Digest::SHA256.hexdigest("device\n#{username.to_s.downcase}")
+  end
+
   # Zaehlt einen Versuch und sagt, ob er noch zugelassen ist. Leere Namen
   # zaehlen nicht, User.login lehnt sie ohne bcrypt ab.
-  def self.register_attempt(username, ip:)
+  def self.register_attempt(username, ip:, known_device: false)
     return true if username.blank?
 
     return false if over?(key(username, ip), LIMIT, WINDOW)
+    # Ein bekanntes Geraet zaehlt nicht in den Namenstopf und wird von ihm nicht
+    # gesperrt, siehe KNOWN_DEVICE_COOKIE.
+    return true if known_device
 
     # Erst nach bestandenem Netztopf, siehe Kopfkommentar.
     !over?(name_key(username), NAME_LIMIT, NAME_WINDOW)

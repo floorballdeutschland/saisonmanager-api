@@ -251,6 +251,75 @@ class LoginThrottleTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # --- bekanntes Geraet (#934) ---------------------------------------------
+  #
+  # Die Namensgrenze sperrt ein Konto ueberall. Mit wenigen Netzen liesse sich so
+  # ein fremdes Konto aussperren. Ein Browser, in dem sich der Inhaber schon
+  # angemeldet hat, ist davon ausgenommen.
+
+  def namenstopf_voll
+    Rails.cache.increment(LoginFailureCounter.name_key(@user.user_name), LoginFailureCounter::NAME_LIMIT,
+                          expires_in: LoginFailureCounter::NAME_WINDOW)
+  end
+
+  test 'ein bekanntes Geraet meldet sich trotz voller Namensgrenze an' do
+    with_real_cache do
+      login(ip: '192.0.2.1')
+      assert_response :ok
+      assert cookies[LoginFailureCounter::KNOWN_DEVICE_COOKIE.to_s].present?
+
+      namenstopf_voll
+      login(ip: '192.0.2.2')
+
+      assert_response :ok
+    end
+  end
+
+  test 'ohne Geraete-Cookie greift die Namensgrenze weiter' do
+    with_real_cache do
+      login(ip: '192.0.2.1')
+      cookies.delete(LoginFailureCounter::KNOWN_DEVICE_COOKIE.to_s)
+      namenstopf_voll
+
+      login(ip: '192.0.2.2')
+
+      assert_response :too_many_requests
+    end
+  end
+
+  test 'ein gefaelschtes Geraete-Cookie hilft nicht' do
+    with_real_cache do
+      cookies[LoginFailureCounter::KNOWN_DEVICE_COOKIE.to_s] = LoginFailureCounter.device_digest(@user.user_name)
+      namenstopf_voll
+
+      login(ip: '192.0.2.2')
+
+      assert_response :too_many_requests
+    end
+  end
+
+  test 'das Geraete-Cookie gilt nur fuer das Konto, mit dem angemeldet wurde' do
+    with_real_cache do
+      anderer = create(:user)
+      login(username: anderer.user_name, ip: '192.0.2.1')
+      assert_response :ok
+      namenstopf_voll
+
+      login(ip: '192.0.2.2')
+
+      assert_response :too_many_requests
+    end
+  end
+
+  test 'die Grenze je Netz gilt auch fuer ein bekanntes Geraet' do
+    with_real_cache do
+      login(ip: '192.0.2.1')
+      (LoginFailureCounter::LIMIT + 1).times { login(password: 'falsch', ip: ATTACKER_IP) }
+
+      assert_response :too_many_requests
+    end
+  end
+
   # --- beide Toepfe --------------------------------------------------------
 
   # Unbekannte Namen zaehlen genauso, sonst verriete das 429, dass es den

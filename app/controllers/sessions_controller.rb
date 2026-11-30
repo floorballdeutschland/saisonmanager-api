@@ -46,7 +46,7 @@ class SessionsController < ApplicationController
     # Vor bcrypt zaehlen, nicht danach: siehe LoginFailureCounter.
     # `request.ip` und nicht `remote_ip`: dieselbe Quelle wie `req.ip` im
     # Rack::Attack-Topf 'login/ip', beide lesen allein X-Forwarded-For.
-    unless LoginFailureCounter.register_attempt(username, ip: request.ip)
+    unless LoginFailureCounter.register_attempt(username, ip: request.ip, known_device: known_login_device?(username))
       return render json: { success: false, message: LOGIN_LOCKED_MESSAGE }, status: :too_many_requests
     end
 
@@ -57,6 +57,7 @@ class SessionsController < ApplicationController
       render json: { success: false, message: 'Dieses Benutzerkonto wurde archiviert.' }, status: :unauthorized
     elsif user
       cookies.signed[:user_id] = { value: user.id, httponly: true, expires: 7.days }
+      remember_login_device(username)
 
       render json: { success: true, user: user.login_hash }
     elsif username.include?('@')
@@ -141,5 +142,19 @@ class SessionsController < ApplicationController
     return if user_names.empty?
 
     UserMailer.forgot_username(email, user_names).deliver_later
+  end
+
+  # Siehe LoginFailureCounter::KNOWN_DEVICE_COOKIE.
+  def known_login_device?(username)
+    Array(cookies.signed[LoginFailureCounter::KNOWN_DEVICE_COOKIE]).include?(LoginFailureCounter.device_digest(username))
+  end
+
+  def remember_login_device(username)
+    digest = LoginFailureCounter.device_digest(username)
+    bekannte = Array(cookies.signed[LoginFailureCounter::KNOWN_DEVICE_COOKIE]) - [digest]
+    cookies.signed[LoginFailureCounter::KNOWN_DEVICE_COOKIE] = {
+      value: (bekannte + [digest]).last(LoginFailureCounter::KNOWN_DEVICE_MAX),
+      httponly: true, same_site: :lax, expires: LoginFailureCounter::KNOWN_DEVICE_TTL.from_now
+    }
   end
 end
