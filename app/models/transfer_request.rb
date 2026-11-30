@@ -30,7 +30,7 @@ class TransferRequest < ApplicationRecord
   # Vereinsdeaktivierung dagegen HAT ein Konto und schreibt es seit dieser
   # Änderung nach withdrawn_by (siehe end_for_deactivated_club).
   ACTOR_COLUMNS = %i[created_by approved_by_club_user_id approved_by_lv_user_id
-                     rejected_by revoked_by withdrawn_by].freeze
+                     rejected_by revoked_by withdrawn_by player_confirmation_resent_by].freeze
 
   belongs_to :player
   belongs_to :requesting_club, class_name: 'Club'
@@ -196,6 +196,10 @@ class TransferRequest < ApplicationRecord
       player_approved_at: player_approved_at&.iso8601,
       player_rejected_at: player_rejected_at&.iso8601,
       lv_approved_at: lv_approved_at&.iso8601,
+      player_confirmation_resent_at: player_confirmation_resent_at&.iso8601,
+      player_confirmation_resent_by_name: actors[player_confirmation_resent_by],
+      # Bis wann die Person zustimmen kann (Ablauf ueber transfers:expire).
+      player_confirmation_expires_at: created_at && (created_at + EXPIRE_AFTER_DAYS.days).iso8601,
       approved_by_lv_user_id:,
       approved_by_lv_user_name: actors[approved_by_lv_user_id],
       rejected_at: rejected_at&.iso8601,
