@@ -197,7 +197,7 @@ class GamesController < ApplicationController
                 false
               end
 
-    game.updated_by ||= current_user.id
+    game.updated_by = current_user.id
 
     # Wie beim Anlegen: die Markierung darf nur stehen, wo die Personenebene
     # greift – sonst entsteht ein Spiel, das keine der beiden Ansichten

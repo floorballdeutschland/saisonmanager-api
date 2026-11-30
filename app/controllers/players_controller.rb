@@ -1162,9 +1162,10 @@ class PlayersController < ApplicationController
       }
     end
 
-    total_games   = seasons.sum { |s| s[:leagues].sum { |l| l[:games] } }
-    total_goals   = seasons.sum { |s| s[:leagues].sum { |l| l[:goals] } }
-    total_assists = seasons.sum { |s| s[:leagues].sum { |l| l[:assists] } }
+    # Tore, Vorlagen und Schnitt nur aus Ligen mit Scorerliste (entry_with_names).
+    total_games = seasons.sum { |s| s[:leagues].sum { |l| l[:games] } }
+    scorer_leagues = seasons.flat_map { |s| s[:leagues] }.reject { |l| l[:goals].nil? }
+    scorer_games, total_goals, total_assists = %i[games goals assists].map { |k| scorer_leagues.sum { |l| l[k] } }
     last_season   = seasons.first
 
     # Bewusst ohne birthdate und gender: Der Endpunkt ist per X-Api-Key
@@ -1190,7 +1191,7 @@ class PlayersController < ApplicationController
         goals:          total_goals,
         assists:        total_assists,
         scorer_points:  total_goals + total_assists,
-        scorer_per_game: total_games > 0 ? ((total_goals + total_assists).to_f / total_games).round(2) : 0,
+        scorer_per_game: scorer_games > 0 ? ((total_goals + total_assists).to_f / scorer_games).round(2) : 0,
         last_season:    last_season&.dig(:season_name)
       }
     }
@@ -1631,6 +1632,11 @@ class PlayersController < ApplicationController
 
   # Reichert einen gecachten (rein numerischen) Liga-Eintrag mit frisch
   # aufgelösten Anzeige-Namen an.
+  #
+  # Ligen ohne öffentliche Scorerliste (enable_scorer, U13 und jünger) ohne
+  # Tore und Vorlagen, sonst ergäbe sich über die durchzählbaren Spieler-IDs
+  # die Liste, die leagues#scorer nicht ausliefert. Nach dem Cache, damit ein
+  # Umschalten der Liga sofort wirkt.
   def entry_with_names(entry, leagues_by_id, team_names)
     league = leagues_by_id[entry[:league_id]]
     entry.merge(
@@ -1638,7 +1644,7 @@ class PlayersController < ApplicationController
       league_slug:    league && "#{league.id}-#{league.short_name&.parameterize}",
       game_operation: league&.game_operation&.short_name,
       team_name:      team_names[entry[:team_id]]
-    )
+    ).merge(league&.enable_scorer ? {} : { goals: nil, assists: nil })
   end
 
   # Wer eine Vereinszugehörigkeit angelegt oder beendet hat, wird beim Anlegen

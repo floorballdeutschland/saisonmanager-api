@@ -139,19 +139,44 @@ module LegacyImport
     # Format (Referenz: fix_imported_game_format.rake). Tore-Spalten sind
     # KUMULATIV; das Team eines Tores wird über den Sprung im Spielstand
     # bestimmt (robuster als nur über die Trikotnummer).
+    #
+    # Drei Korrekturen aus #936:
+    #   * `row` = Position in `zeile`-Reihenfolge. Game#result sortiert nach `row`;
+    #     fehlte es, stand jedes Ereignis auf 0, und das Ergebnis hing an der
+    #     zufällig erhaltenen Reihenfolge von sort_by.
+    #   * Das Altsystem schrieb an Strafen oft den Stand 0:0 (1.143 Fälle), seltener
+    #     einen veralteten anderen Stand (33), obwohl schon Tore gefallen waren.
+    #     Game#result nimmt den Stand des letzten Ereignisses: 52 Spiele zeigten 0:0
+    #     als Endergebnis, 102 falsche Drittel. Eine Strafe ändert den Stand nie,
+    #     sie bekommt deshalb immer den laufenden. Ebenso eine Torzeile mit 0:0
+    #     nach Toren (14 Fälle in den Dumps); sie schreibt den Stand nicht zurück.
+    #   * Der laufende Stand wird nur von TOREN fortgeschrieben. Vorher setzte auch
+    #     die 0:0-Strafe ihn zurück, und danach galt jeder Heimstand > 0 als Heimtor:
+    #     398 Tore der falschen Mannschaft zugeordnet, die Nummer aus der leeren
+    #     Heimspalte gelesen.
     def build_events(ereignis_rows)
-      prev_home = 0
-      prev_guest = 0
+      cur_home = 0
+      cur_guest = 0
 
-      ereignis_rows.sort_by { |e| e['zeile'].to_i }.map do |e|
+      # id_ereignis als zweiter Schlüssel: sort_by ist nicht stabil, und bei
+      # gleicher `zeile` hinge `row` sonst vom Zufall ab.
+      sorted = ereignis_rows.sort_by { |e| [e['zeile'].to_i, e['id_ereignis'].to_i] }
+      sorted.each_with_index.map do |e, index|
         home_goals = e['tore_team1'].to_i
         guest_goals = e['tore_team2'].to_i
         penalty = e['id_strafe'].to_i.positive?
+        leer_nach_toren = home_goals.zero? && guest_goals.zero? && (cur_home + cur_guest).positive?
 
-        team = event_team(penalty:, row: e, home_goals:, guest_goals:, prev_home:, prev_guest:)
+        if penalty || leer_nach_toren
+          home_goals = cur_home
+          guest_goals = cur_guest
+        end
+
+        team = event_team(penalty:, row: e, home_goals:, guest_goals:, prev_home: cur_home, prev_guest: cur_guest)
 
         event = {
           'id' => e['id_ereignis'],
+          'row' => index + 1,
           'period' => e['periode'],
           'time' => e['zeit'],
           'home_goals' => home_goals,
@@ -171,8 +196,10 @@ module LegacyImport
           event['penalty_code_id'] = e['id_strafcode'].to_i if e['id_strafcode'].to_i.positive?
         end
 
-        prev_home = home_goals
-        prev_guest = guest_goals
+        unless penalty || leer_nach_toren
+          cur_home = home_goals
+          cur_guest = guest_goals
+        end
         event
       end
     end

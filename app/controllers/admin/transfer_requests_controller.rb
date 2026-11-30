@@ -1,5 +1,8 @@
 module Admin
   class TransferRequestsController < ApplicationController
+    # Mindestabstand zwischen zwei erneut gesendeten Bestaetigungsmails je Antrag (#916).
+    RESEND_COOLDOWN = 10.minutes
+
     before_action :authenticate_user
     before_action :authorize_transfer_access!
     skip_before_action :authenticate_user, only: %i[player_approve player_reject]
@@ -333,6 +336,48 @@ module Admin
 
       TransferRequestMailer.player_confirmation_request(tr).deliver_later
 
+      render_transfer_request(tr)
+    end
+
+    # Bestaetigungsmail an die Person erneut senden (#916). approve_club reiht sie per
+    # deliver_later ein. Scheitert der Versand endgueltig (M365-Ausfall im November 2026:
+    # RetryingMailDeliveryJob ueberbrueckt mit fuenf Versuchen knapp eine Minute), steht der
+    # Antrag auf „wartet auf Spieler*in", die Person hat keinen Link, und im E-Mail-Log
+    # steht nichts. Bisher half nur ein Runner-Skript.
+    #
+    # Der Token bleibt gleich, ein schon zugestellter Link gilt also weiter. deliver_now
+    # statt deliver_later, damit ein Fehler in der Antwort steht statt still in Sentry.
+    # Berechtigt sind Admin, die zustaendige SBK (wie approve_lv) und die VM beider Vereine.
+    def resend_player_confirmation
+      tr = find_transfer_request
+      return unless tr
+
+      ph = current_user.permission_hash
+      unless ph[:admin].present? || lv_authorized?(ph, tr) ||
+             ph[:vm]&.include?(tr.former_club_id) || ph[:vm]&.include?(tr.requesting_club_id)
+        return render json: { error: 'Nicht berechtigt' }, status: :forbidden
+      end
+
+      error = resend_player_confirmation_error(tr)
+      return render json: { error: }, status: :unprocessable_entity if error
+
+      # Drossel je Antrag: Der Knopf ist sonst nach jeder Antwort sofort wieder frei,
+      # und jeder Klick schickt der Person eine Mail.
+      if tr.player_confirmation_resent_at && tr.player_confirmation_resent_at > RESEND_COOLDOWN.ago
+        return render json: { error: 'Die Bestätigungsmail wurde gerade erst erneut gesendet. ' \
+                                     "Bitte frühestens nach #{RESEND_COOLDOWN.in_minutes.to_i} Minuten noch einmal." },
+                      status: :too_many_requests
+      end
+
+      begin
+        TransferRequestMailer.player_confirmation_request(tr).deliver_now
+      rescue StandardError => e
+        Sentry.capture_exception(e) if defined?(Sentry)
+        return render json: { error: 'Die E-Mail konnte nicht versendet werden. Bitte später erneut versuchen.' },
+                      status: :bad_gateway
+      end
+
+      tr.update!(player_confirmation_resent_at: Time.current, player_confirmation_resent_by: current_user.id)
       render_transfer_request(tr)
     end
 
@@ -1069,6 +1114,19 @@ module Admin
     # Datum -> Saison braeuchte, die es im System nicht gibt: Saisons haben
     # weder Start- noch Enddatum, `Setting.current_season_id` ist ein
     # umgelegter Schalter.
+
+    def resend_player_confirmation_error(transfer_request)
+      return 'Der Antrag wartet nicht auf die Zustimmung der Person.' unless transfer_request.status == 'pending_player'
+      return 'Für den Antrag gibt es keinen Bestätigungslink.' if transfer_request.player_confirmation_token.blank?
+      return 'Für das Spielerprofil ist keine E-Mailadresse hinterlegt.' if transfer_request.player.email.blank?
+      # Erneutes Senden verlaengert die Frist nicht. Nach Ablauf entwertet der naechste
+      # Lauf von transfers:expire den Link -- die Person bekaeme einen toten Link.
+      if transfer_request.created_at < TransferRequest::EXPIRE_AFTER_DAYS.days.ago
+        return 'Der Antrag ist abgelaufen. Bitte einen neuen Antrag stellen.'
+      end
+
+      nil
+    end
 
     def find_transfer_request
       tr = TransferRequest.find_by(id: params[:id])

@@ -5,7 +5,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     create(:setting)
     @game_operation = create(:game_operation)
     @club = create(:club)
-    @league = create(:league, :current_season, game_operation: @game_operation)
+    @league = create(:league, :current_season, game_operation: @game_operation, enable_scorer: true)
     @team = create(:team, league: @league, club: @club)
     @player = create(:player, clubs: [{ 'club_id' => @club.id, 'home_club' => true, 'created_at' => 1.day.ago.iso8601 }])
   end
@@ -567,7 +567,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   # und müssen zusammen wieder die komplette Karriere ergeben.
   test 'GET players/:id/stats aggregiert Tore pro Saison über den Saison-Split' do
     arena = create(:arena)
-    old_league = create(:league, :previous_season, game_operation: @game_operation)
+    old_league = create(:league, :previous_season, game_operation: @game_operation, enable_scorer: true)
     old_team = create(:team, league: old_league, club: @club)
 
     [[@league, @team, 1], [old_league, old_team, 2]].each do |league, team, goals|
@@ -593,6 +593,76 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, body['seasons'][1]['leagues'][0]['goals']
     assert_equal 2, body['totals']['games']
     assert_equal 3, body['totals']['goals']
+  end
+
+  # Über die durchzählbaren Spieler-IDs ergäbe sich sonst die Scorerliste einer
+  # Liga ohne öffentliche Scorerliste (U13 und jünger). Spiele und Strafminuten
+  # bleiben, Tore und Vorlagen fallen weg, auch aus Summe und Schnitt.
+  test 'GET players/:id/stats ohne Tore und Vorlagen aus Ligen ohne öffentliche Scorerliste' do
+    youth_league = create(:league, :current_season, game_operation: @game_operation, enable_scorer: false)
+    youth_team = create(:team, league: youth_league, club: @club)
+    goal_and_penalty = [
+      { 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 },
+      { 'period' => 1, 'penalty_id' => 1, 'penalty_mapping' => 'penalty_2', 'home_number' => 7, 'row' => 2 }
+    ]
+    create_stats_game(youth_league, youth_team, goal_and_penalty + [
+      { 'period' => 1, 'home_goals' => 2, 'guest_goals' => 0, 'home_number' => 7, 'row' => 3 }
+    ])
+    create_stats_game(@league, @team, goal_and_penalty)
+
+    get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+    assert_response :success
+
+    body = JSON.parse(response.body)
+    leagues = body['seasons'][0]['leagues'].index_by { |l| l['league_id'] }
+    youth = leagues[youth_league.id]
+    assert_nil youth['goals']
+    assert_nil youth['assists']
+    assert_equal 1, youth['games']
+    assert_equal 2, youth['penalty_minutes']
+    assert_equal 1, leagues[@league.id]['goals']
+
+    assert_equal 2, body['totals']['games']
+    assert_equal 1, body['totals']['goals']
+    assert_equal 1, body['totals']['scorer_points']
+    assert_in_delta 1.0, body['totals']['scorer_per_game']
+  end
+
+  # Gefiltert wird NACH dem Cache: Eine abgeschlossene Saison liegt eine Woche
+  # im Cache, ein Umschalten der Liga muss trotzdem sofort wirken.
+  test 'GET players/:id/stats folgt enable_scorer trotz gecachter Vorsaison' do
+    old_league = create(:league, :previous_season, game_operation: @game_operation, enable_scorer: true)
+    create_stats_game(old_league, create(:team, league: old_league, club: @club),
+                      [{ 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 }])
+    fetch_goals = lambda do
+      get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+      body = JSON.parse(response.body)
+      [body['seasons'][0]['leagues'][0]['goals'], body['totals']['goals']]
+    end
+
+    with_real_cache do
+      assert_equal [1, 1], fetch_goals.call
+      old_league.update!(enable_scorer: false)
+      assert_equal [nil, 0], fetch_goals.call
+      old_league.update!(enable_scorer: true)
+      assert_equal [1, 1], fetch_goals.call
+    end
+  end
+
+  # Nur Ligen ohne Scorerliste: Summen 0, Schnitt 0 statt Division durch null.
+  test 'GET players/:id/stats nur mit Ligen ohne öffentliche Scorerliste' do
+    @league.update!(enable_scorer: false)
+    create_stats_game(@league, @team,
+                      [{ 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 }])
+
+    get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+    assert_response :success
+
+    totals = JSON.parse(response.body)['totals']
+    assert_equal 1, totals['games']
+    assert_equal 0, totals['goals']
+    assert_equal 0, totals['assists']
+    assert_equal 0, totals['scorer_per_game']
   end
 
   # Der Endpunkt ist per X-Api-Key erreichbar und die Spieler-ID frei
@@ -634,7 +704,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   # sichtbar werden — der Langzeit-Cache (1 Woche) wird über den after_commit-
   # Hook des Spiels invalidiert (sonst blieben Edits bis zum TTL-Ablauf stale).
   test 'GET players/:id/stats invalidiert den Langzeit-Cache bei Edit an abgeschlossener Saison' do
-    old_league = create(:league, :previous_season, game_operation: @game_operation)
+    old_league = create(:league, :previous_season, game_operation: @game_operation, enable_scorer: true)
     old_team = create(:team, league: old_league, club: @club)
     game = create_stats_game(old_league, old_team,
                              [{ 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 }])
