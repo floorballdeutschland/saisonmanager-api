@@ -133,6 +133,19 @@ class PlayerMergeReleaseTest < ActiveSupport::TestCase
     assert_equal([@b.id], offene_heimat(master).map { |c| c['club_id'] })
   end
 
+  test 'ein vor der Freigabe vollzogener Transfer ueberholt sie nicht' do
+    master, dublette = profile
+    freigabe_antrag(dublette, created_at: 2.weeks.ago, lv_approved_at: 2.weeks.ago)
+    transfer = TransferRequest.create!(player_id: master.id, requesting_club_id: @b.id, former_club_id: @a.id,
+                                       status: 'approved', request_type: 'transfer', season_id: 18,
+                                       created_by: @user.id, created_at: 6.weeks.ago, lv_approved_at: 6.weeks.ago)
+    transfer.update_columns(updated_at: 5.weeks.ago)
+
+    dublette.merge_into!(master, @user.id)
+
+    assert_equal([@a.id], offene_heimat(master).map { |c| c['club_id'] })
+  end
+
   test 'ein genehmigter Antrag wirkt nicht, wenn sein Freigabe-Eintrag abgelaufen ist' do
     master, dublette = profile(master_extra_clubs: [freigabe_eintrag(@b, valid_until: 1.week.ago.to_date.iso8601)])
     freigabe_antrag(master)
