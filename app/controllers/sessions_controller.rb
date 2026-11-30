@@ -33,7 +33,9 @@ class SessionsController < ApplicationController
   # Sperre je Benutzername (und Netz) gegen Passwortraten, siehe
   # LoginFailureCounter. Gleicher Text fuer beide Toepfe und fuer unbekannte
   # Namen.
-  LOGIN_LOCKED_MESSAGE = 'Zu viele fehlgeschlagene Anmeldeversuche. Bitte warte 15 Minuten ' \
+  # Ohne feste Dauer: Die Netzgrenze sperrt 15 Minuten, die Namensgrenze bis zu
+  # einer Stunde, und die Meldung soll beide nicht unterscheidbar machen.
+  LOGIN_LOCKED_MESSAGE = 'Zu viele fehlgeschlagene Anmeldeversuche. Bitte warte eine Weile ' \
                          'oder setze dein Passwort über „Passwort vergessen“ zurück.'.freeze
 
   # POST /login
