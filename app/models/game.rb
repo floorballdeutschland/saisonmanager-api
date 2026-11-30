@@ -2343,7 +2343,7 @@ class Game < ApplicationRecord
   def flush_league_caches
     flush_player_stats_caches
     # Die ausführliche Statistik liest die Strafen des Spielberichts für die
-    # Spielstärke bei Torwart raus (GameShotStrength, fe#610).
+    # Spielstärke und Situation jedes Schusses (GameShotStrength).
     GameShotStats.flush!(self) if saved_change_to_events?
 
     league_id = game_day&.league_id
@@ -2351,6 +2351,12 @@ class Game < ApplicationRecord
 
     %w[schedule current_schedule table grouped_table scorer shot_stats].each do |key|
       Rails.cache.delete("leagues/#{league_id}/#{key}")
+    end
+
+    # Folgeligen, die Punkte (oder Tore) aus dieser Liga als Vorrunde
+    # übernehmen, rechnen ihre Tabelle mit diesem Ergebnis (LeaguePrerounds).
+    League.dependent_on_preround(league_id).each do |dependent_id|
+      Rails.cache.delete("leagues/#{dependent_id}/table")
     end
 
     # Spieltag-Schedule gezielt löschen (kein delete_matched: das würde bei

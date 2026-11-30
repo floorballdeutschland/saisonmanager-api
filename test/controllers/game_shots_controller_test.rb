@@ -462,7 +462,8 @@ class GameShotsControllerTest < ActionDispatch::IntegrationTest
 
     heim = stats['teams']['home']
     assert_equal({ 'shots' => 4, 'on_goal' => 3, 'goals' => 1, 'blocked' => 1, 'missed' => 0, 'posts' => 0, 'free_hits' => 0,
-                   'shots_from_free_hit' => 0, 'goals_from_free_hit' => 0, 'penalty_shots' => 0, 'goals_from_penalty_shot' => 0, 'goals_empty_net' => 0, 'goals_extra_attacker' => 0 }.merge(ohne_torhueter_null),
+                   'shots_from_free_hit' => 0, 'goals_from_free_hit' => 0, 'penalty_shots' => 0, 'goals_from_penalty_shot' => 0, 'goals_empty_net' => 0, 'goals_extra_attacker' => 0 }
+                   .merge(ohne_torhueter_null).merge(situationen(even: [4, 1])),
                  heim.except('by_period'))
     assert_equal 2, heim['by_period']['2']['shots']
     assert_equal 0, stats['teams']['guest']['by_period']['2']['shots'], 'gleiche Abschnitte für beide Teams'
@@ -568,7 +569,8 @@ class GameShotsControllerTest < ActionDispatch::IntegrationTest
 
     heim = stats['teams']['home']
     assert_equal({ 'shots' => 3, 'on_goal' => 2, 'goals' => 1, 'blocked' => 0, 'missed' => 1, 'posts' => 0, 'free_hits' => 1,
-                   'shots_from_free_hit' => 2, 'goals_from_free_hit' => 1, 'penalty_shots' => 0, 'goals_from_penalty_shot' => 0, 'goals_empty_net' => 0, 'goals_extra_attacker' => 0 }.merge(ohne_torhueter_null),
+                   'shots_from_free_hit' => 2, 'goals_from_free_hit' => 1, 'penalty_shots' => 0, 'goals_from_penalty_shot' => 0, 'goals_empty_net' => 0, 'goals_extra_attacker' => 0 }
+                   .merge(ohne_torhueter_null).merge(situationen(even: [3, 1])),
                  heim.except('by_period'))
     assert_equal %w[1 3], heim['by_period'].keys, 'Abschnitte nur mit Freischlag zählen mit'
     assert_equal 1, stats['teams']['guest']['by_period']['3']['free_hits']
@@ -776,6 +778,45 @@ class GameShotsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, stats['teams']['guest']['goals_extra_attacker_6v4']
   end
 
+  test 'detailed_stats: Specialteams aus Strafen des Spielberichts und Torwart raus am Tablet' do
+    aufstellung!
+    @game.update!(ended: true, events: [
+      { 'id' => 1, 'period' => 2, 'time' => '10:00', 'event_team' => 'guest', 'guest_number' => 1,
+        'penalty_id' => '1', 'penalty_code_id' => '1', 'penalty_mapping' => 'penalty_2' },
+      { 'id' => 2, 'period' => 2, 'time' => '15:00', 'event_team' => 'home', 'home_number' => 7,
+        'penalty_id' => '1', 'penalty_code_id' => '1', 'penalty_mapping' => 'penalty_2' }
+    ])
+    post_shots([
+      shot('gleich', result: 'goal', period: 2, game_time: '5:00'),
+      shot('ueber', result: 'goal', period: 2, game_time: '11:00', at: @t0 + 5),
+      shot('ueber6', result: 'missed', extra_attacker: true, period: 2, game_time: '11:30', at: @t0 + 10),
+      shot('unter', result: 'saved', team: 'guest', period: 2, game_time: '11:40', at: @t0 + 15),
+      shot('unter_leer', result: 'goal', team: 'home', empty_net: true, period: 2, game_time: '16:00',
+                         at: @t0 + 20),
+      shot('ohne_zeit', result: 'missed', period: 2, game_time: nil, at: @t0 + 25),
+      shot('strafschuss', result: 'goal', from_penalty_shot: true, goalie: 5, period: 2, game_time: '16:10',
+                          at: @t0 + 30)
+    ])
+    assert_response :success
+
+    get "/api/v2/games/#{@game.id}/detailed_stats.json", headers: { 'X-Api-Key' => API_KEY }
+
+    assert_response :success
+    stats = response.parsed_body
+    assert_equal ['5v5', '5v4', '6v4', '4v5', '4v6', nil, nil], stats['shots'].pluck('strength')
+    assert_equal ['even', 'powerplay', 'powerplay', 'shorthanded', 'shorthanded', 'unknown', nil],
+                 stats['shots'].pluck('situation'),
+                 'Torwart raus ändert die Stärke, nicht die Situation; Strafschuss ohne Situation'
+    assert_equal [nil, nil, '6v4', nil, nil, nil, nil], stats['shots'].pluck('extra_attacker_strength')
+
+    heim = stats['teams']['home']
+    erwartet = situationen(even: [1, 1], powerplay: [2, 1], shorthanded: [1, 1], unknown: [1, 0])
+    assert_equal erwartet, heim.slice(*erwartet.keys)
+    assert_equal erwartet, heim['by_period']['2'].slice(*erwartet.keys)
+    gast = situationen(shorthanded: [1, 0])
+    assert_equal gast, stats['teams']['guest'].slice(*gast.keys)
+  end
+
   test 'detailed_stats: Torhüterwechsel, Abschnitt ohne Einsatz ist 0 von 0 ohne Quote' do
     @game.update!(ended: true, players: {
                     'home' => [{ 'player_id' => 77, 'trikot_number' => 7, 'player_firstname' => 'A', 'player_name' => 'B' }],
@@ -905,6 +946,15 @@ class GameShotsControllerTest < ActionDispatch::IntegrationTest
 
   def ohne_torhueter_null
     %w[6v5 6v4 other unknown].to_h { |gruppe| ["goals_extra_attacker_#{gruppe}", 0] }
+  end
+
+  # Schüsse und Tore je Situation, `[schüsse, tore]`, fehlende Situationen 0.
+  def situationen(even: [0, 0], powerplay: [0, 0], shorthanded: [0, 0], unknown: [0, 0])
+    { 'even_strength' => even, 'powerplay' => powerplay, 'shorthanded' => shorthanded,
+      'unknown_strength' => unknown }.each_with_object({}) do |(name, (schuesse, tore)), summen|
+      summen["shots_#{name}"] = schuesse
+      summen["goals_#{name}"] = tore
+    end
   end
 
   def build_game(game_day)

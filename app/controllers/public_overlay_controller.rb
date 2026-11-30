@@ -123,9 +123,13 @@ class PublicOverlayController < ApplicationController
   def scorer
     return if render_missing_league
 
-    body = Rails.cache.fetch("leagues/#{league.id}/scorer", expires_in: 5.minutes) do
-      league.scorer
-    end
+    # Dieselbe Regel wie leagues#scorer: ohne öffentliche Scorerliste (U13 und
+    # jünger) auch keine im Stream.
+    body = if league.enable_scorer
+             Rails.cache.fetch("leagues/#{league.id}/scorer", expires_in: 5.minutes) { league.scorer }
+           else
+             []
+           end
 
     expires_in 30.seconds
     render json: league_frame.merge(scorer: body)
