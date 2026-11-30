@@ -1199,6 +1199,18 @@ class LeagueTest < ActiveSupport::TestCase
     refute create(:league, game_operation: go, field_size: 'KF').gf_adult?, 'Kleinfeld nie'
   end
 
+  test 'gf_league_competition?: Liga, Playoff und leerer Modus ja, Pokal und Meisterschaft nein (#891)' do
+    go = create(:game_operation)
+    gf = ->(**attrs) { create(:league, game_operation: go, field_size: 'GF', **attrs) }
+
+    assert gf.call(league_modus: 'league').gf_league_competition?
+    assert gf.call(league_modus: 'playoff').gf_league_competition?
+    assert gf.call(league_modus: nil).gf_league_competition?, 'ohne Modus keine stille Entfernung'
+    refute gf.call(league_modus: 'cup', league_class_id: nil).gf_league_competition?
+    refute gf.call(league_modus: 'champ', league_class_id: nil).gf_league_competition?
+    refute gf.call(league_modus: 'league', age_group: 'U17 Junioren').gf_league_competition?
+  end
+
   # ---------------------------------------------------------------------------
   # Scorer aus dem Spielbericht-Snapshot (R2)
   # ---------------------------------------------------------------------------

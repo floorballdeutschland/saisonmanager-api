@@ -1,0 +1,24 @@
+<h2>Zweitlizenz wird Erstlizenz</h2>
+
+<p>Hallo,</p>
+
+<p>
+  für <strong><%= @player.first_name %> <%= @player.last_name %></strong> besteht
+  im <%= @league&.female ? 'Damen-Großfeld' : 'Herren-Großfeld' %><% if @season.present? %> der Saison <%= @season %><% end %>
+  keine gültige Erstlizenz mehr. Die Zweitlizenz für
+  <strong><%= @team.name %></strong><% if @league %> (<%= @league.name %>)<% end %>
+  ist deshalb automatisch zur Erstlizenz geworden (§ 6.1 LZO: keine Zweitlizenz ohne Erstlizenz).
+</p>
+
+<p>
+  Diese Umwandlung zählt nicht als Tausch nach § 6.5.a LZO.
+</p>
+
+<p>
+  <a href="<%= frontend_base_url %>/verwaltung/lizenzen">Zur Lizenzverwaltung</a>
+</p>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

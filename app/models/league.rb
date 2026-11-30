@@ -9,6 +9,14 @@ class League < ApplicationRecord
   include LeagueLicenseSuspensions
 
   has_many :game_days
+
+  # Ändert sich, ob eine Liga zum Ligenwettbewerb GF-Erwachsene gehört oder zu
+  # welchem (Herren/Damen), gleichen die Spieler mit Erst-/Zweitlizenz an
+  # Lizenzen dieser Liga ihre Rollen neu ab (#891). Sonst bliebe nach einer
+  # Umstufung von „Herren" auf „U15" die Rolle an einer Jugendlizenz stehen.
+  GF_ROLE_RELEVANT_ATTRIBUTES = %w[age_group field_size league_modus female].freeze
+  after_update_commit :reconcile_gf_roles_of_players,
+                      if: -> { saved_changes.keys.intersect?(GF_ROLE_RELEVANT_ATTRIBUTES) }
   has_many :qualifications, class_name: 'LeagueQualification',
                             foreign_key: :source_league_id, dependent: :destroy
   belongs_to :game_operation
@@ -122,6 +130,38 @@ class League < ApplicationRecord
   # Erwachsenen-Ligen haben age_group leer oder z. B. "Herren"/"Damen"/"Ü30".
   def gf_adult?
     field_size == 'GF' && !age_group.to_s.match?(/\AU\d/)
+  end
+
+  # Modi außerhalb des Ligenwettbewerbs: Pokal (§ 4.2 LZO, eigener Wettbewerb)
+  # sowie Meisterschaften, DM und Trophy (#891).
+  NON_LEAGUE_COMPETITION_TYPES = %w[cup champ].freeze
+
+  # Ligenwettbewerb GF-Erwachsene: nur hier gibt es eine Erst-/Zweitlizenz
+  # (§ 6 LZO). Playoffs gehören dazu. Ein leerer Modus zählt ebenfalls dazu:
+  # Ohne gesetzten Modus ist keine Aussage möglich, und eine still entfernte
+  # Rolle wäre schlimmer als eine stehengebliebene.
+  def gf_league_competition?
+    gf_adult? && NON_LEAGUE_COMPETITION_TYPES.exclude?(league_type.to_s)
+  end
+
+  # Erst- und Zweitlizenz zählen getrennt nach Herren- und Damen-Großfeld.
+  # nil und false sind beide Herren.
+  def gf_competition_female?
+    female ? true : false
+  end
+
+  def reconcile_gf_roles_of_players
+    team_ids = Team.where(league_id: id).pluck(:id).map(&:to_s)
+    return if team_ids.empty?
+
+    Player.where(<<~SQL.squish, team_ids).find_each do |player|
+      EXISTS (SELECT 1 FROM jsonb_array_elements(players.licenses) AS l
+              WHERE l->>'team_id' IN (?) AND l->>'gf_role' IS NOT NULL)
+    SQL
+      # Der Abgleich läuft als before_save nur bei geänderten Lizenzen.
+      player.licenses_will_change!
+      player.save!(validate: false)
+    end
   end
 
   # Mannschaft samt Verein und beiden Logo-Anhängen. schedule_item liest pro
@@ -1400,6 +1440,8 @@ class League < ApplicationRecord
         # Kontext für die Erst-/Zweitlizenz-Zuordnung bei der Genehmigung:
         # liegt die andere Lizenz im selben GF-Erwachsenen-Wettbewerb?
         gf_adult: other_league&.gf_adult? || false,
+        # Nur im Ligenwettbewerb gibt es eine Rolle (#891), Pokal und DM nicht.
+        gf_league_competition: other_league&.gf_league_competition? || false,
         female: other_league&.female,
         gf_role: l['gf_role']
       }

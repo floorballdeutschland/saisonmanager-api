@@ -858,6 +858,39 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'game_time', description: 'Anpfiff (Startzeit des Spiels)' }
       ]
     },
+    'GfRoleMailer#anomaly' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'anomaly',
+      description: 'Meldung an die Lizenzstelle, wenn die Erst-/Zweitlizenz-Zuordnung einer Person ' \
+                   'nicht eindeutig ist (mehrere Erstlizenzen, mehrere Zweitlizenzen ohne Erstlizenz ' \
+                   'oder eine Zweitlizenz neben einer Lizenz ohne Zuordnung, § 6.3 LZO). Geht nur heraus, ' \
+                   'wenn der Zustand mit einer Änderung am Profil neu entsteht. Empfänger: ' \
+                   'lizenzdokumente@floorball.de (über LICENSE_DOCUMENTS_NOTIFY_EMAIL überschreibbar).',
+      default_subject: 'Erst-/Zweitlizenz prüfen: {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'season', description: 'Saison der betroffenen Lizenzen' },
+        { key: 'competition', description: 'Wettbewerb (Herren-Großfeld oder Damen-Großfeld)' }
+      ]
+    },
+    'GfRoleMailer#promoted' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'promoted',
+      description: 'Benachrichtigung an den Verein, wenn eine Zweitlizenz automatisch Erstlizenz wird, ' \
+                   'weil die bisherige Erstlizenz nicht mehr gilt (Transfer, Löschen, Ablehnung, ' \
+                   'Widerruf einer Freigabe; § 6.1 LZO). Kopie an lizenzdokumente@floorball.de.',
+      default_subject: 'Zweitlizenz wird Erstlizenz: {{player_name}} ({{team_name}})',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'team_name', description: 'Mannschaft der neuen Erstlizenz' },
+        { key: 'league_name', description: 'Liga der Mannschaft' },
+        { key: 'season', description: 'Saison der Lizenz' }
+      ]
+    },
     'PlayerMailer#express_license_requested' => {
       mailer_class: 'PlayerMailer',
       action_name: 'express_license_requested',

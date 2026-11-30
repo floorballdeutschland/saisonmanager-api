@@ -1,0 +1,22 @@
+<h2>Erst-/Zweitlizenz prüfen</h2>
+
+<p>Hallo,</p>
+
+<p>
+  bei <strong><%= @player.first_name %> <%= @player.last_name %></strong>
+  (Spieler-ID <%= @player.id %>) ist die Erst-/Zweitlizenz-Zuordnung im
+  <%= @competition %><% if @season.present? %> der Saison <%= @season %><% end %>
+  nicht eindeutig:
+</p>
+
+<p><%= @text %></p>
+
+<p>
+  Der Saisonmanager ändert in diesem Fall nichts automatisch. Bitte die Zuordnung
+  in der Spielermaske festlegen.
+</p>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

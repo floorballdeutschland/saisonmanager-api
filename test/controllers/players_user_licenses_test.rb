@@ -8,7 +8,8 @@ class PlayersUserLicensesTest < ActionDispatch::IntegrationTest
 
   setup do
     create(:setting)
-    @league = create(:league, :current_season, game_operation: create(:game_operation))
+    # Großfeld-Erwachsene: Nur dort gibt es eine Erst-/Zweitlizenz (#891).
+    @league = create(:league, :current_season, game_operation: create(:game_operation), field_size: 'GF')
     @own_club = create(:club)
     @other_club = create(:club)
     @own_team = create(:team, league: @league, club: @own_club)

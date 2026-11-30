@@ -260,6 +260,8 @@ class PlayersLicenseDeleteTest < ActionDispatch::IntegrationTest
   # an der gelöschten Lizenz hängen, zeigte das Profil weiter das Abzeichen
   # „Erstlizenz" für eine Lizenz, die es nicht mehr gibt.
   test 'die Erst-/Zweitlizenz-Zuordnung wird beim Löschen abgeräumt' do
+    # Großfeld-Erwachsene: Nur dort gibt es eine Erst-/Zweitlizenz (#891).
+    @league.update!(field_size: 'GF')
     license_id = approved_license(extra: { 'gf_role' => 'erstlizenz' })
     login_as(create(:user, :sbk_scoped, game_operation_id: @game_operation.id))
 

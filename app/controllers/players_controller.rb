@@ -1,4 +1,7 @@
 class PlayersController < ApplicationController
+  GF_ROLE_COMPETITION_MESSAGE = 'Eine Erst-/Zweitlizenz-Zuordnung gibt es nur im Ligenwettbewerb ' \
+                                'des Großfeld-Erwachsenenbereichs, nicht im Pokal.'.freeze
+
   include LicenseScopeAnnotation
   include PlayerReleaseRecording
   include LicenseDocumentPresentation
@@ -370,9 +373,8 @@ class PlayersController < ApplicationController
         end
 
         gf_league = license && Team.find_by(id: license['team_id'])&.league
-        unless gf_league&.gf_adult?
-          return render json: { message: 'Eine Erst-/Zweitlizenz-Zuordnung gibt es nur im Großfeld-Erwachsenenbereich.' },
-                        status: :unprocessable_entity
+        unless gf_league&.gf_league_competition?
+          return render json: { message: GF_ROLE_COMPETITION_MESSAGE }, status: :unprocessable_entity
         end
       end
 
@@ -450,15 +452,10 @@ class PlayersController < ApplicationController
            License.current_status_id(lic) != params[:license_status_id].to_i
           entry = license_request_entry(free_of_charge)
           (lic['history'] ||= []) << entry
-          if params[:license_status_id].to_i == License::DELETED && lic['gf_role'].present?
-            # Eine gelöschte Lizenz gehört nicht mehr zum Wettbewerb.
-            # gf_competition_licenses überspringt sie ohnehin (nur ACTIVE_STATUSES),
-            # das Erst-/Zweitlizenz-Abzeichen im Profil hinge aber weiter an ihr und
-            # behauptete eine Zuordnung, die es nicht mehr gibt. gf_role_history
-            # behält den Verlauf. Eine Gegenbuchung auf die Partner-Lizenz gibt es
-            # nicht: Welche jetzt Erstlizenz sein soll, entscheidet der Verband.
-            player.assign_gf_role(lic, nil, current_user.id, 'license_deleted')
-          end
+          # Die Erst-/Zweitlizenz-Zuordnung gleicht Player#reconcile_gf_roles
+          # beim Speichern ab: Löschen, Ablehnen und Zurücksetzen auf
+          # „beantragt" nehmen die Rolle weg, eine verbliebene einzelne
+          # Zweitlizenz wird Erstlizenz (#891).
           # Das Gueltigkeitsdatum stammt aus der Genehmigung, die mit dem
           # Zuruecksetzen zurueckgenommen wird. Bliebe es stehen, meldete die
           # Lizenzliste des Spielsekretariats (PublicSecretaryController) fuer
@@ -526,16 +523,15 @@ class PlayersController < ApplicationController
     end
 
     league = Team.find_by(id: license['team_id'])&.league
-    unless league&.gf_adult?
-      return render json: { message: 'Eine Erst-/Zweitlizenz-Zuordnung gibt es nur im Großfeld-Erwachsenenbereich.' },
-                    status: :unprocessable_entity
+    unless league&.gf_league_competition?
+      return render json: { message: GF_ROLE_COMPETITION_MESSAGE }, status: :unprocessable_entity
     end
 
-    # Aktueller Status wie in Player#gf_competition_licenses, damit Endpunkt und
-    # Partner-Gegenbuchung dieselbe Lizenz fuer aktiv halten.
-    last_status = LicenseEffectiveStatus.current_status_id(license)
-    unless License::ACTIVE_STATUSES.include?(last_status)
-      return render json: { message: 'Nur aktive Lizenzen (erteilt oder beantragt) können zugeordnet werden.' },
+    # Basis-Status wie in Player#gf_competition_licenses, damit Endpunkt und
+    # Partner-Gegenbuchung dieselbe Lizenz für erteilt halten. Ein Antrag ist
+    # noch keine Lizenz, eine Sperre ändert nichts (#891).
+    unless LicenseEffectiveStatus.base_status_id(license) == License::APPROVED
+      return render json: { message: 'Nur erteilte Lizenzen können zugeordnet werden.' },
                     status: :unprocessable_entity
     end
 

@@ -114,7 +114,11 @@ class PlayersLicenseReactivationTest < ActionDispatch::IntegrationTest
   end
 
   test 'die alte Erst-/Zweitlizenz-Zuordnung faellt weg, der Verband legt sie neu fest' do
-    @player.update!(licenses: [transfer_license(extra: { 'gf_role' => 'erstlizenz' })])
+    # Altbestand von vor #891: Seitdem nimmt der Abgleich beim Speichern einer
+    # ungültig gewordenen Lizenz die Rolle schon beim Transfer weg. Deshalb am
+    # Abgleich vorbei geschrieben.
+    @league.update!(field_size: 'GF')
+    @player.update_column(:licenses, [transfer_license(extra: { 'gf_role' => 'erstlizenz' })])
     login_as(@vm)
     request_license
 

@@ -9,6 +9,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- **Erst-/Zweitlizenz: keine Zweitlizenz mehr ohne Erstlizenz** (#891, Teil 1 und 2): Bisher wurde die Zuordnung nur gegengebucht, wenn die SBK sie aktiv setzte. Wurde eine Erstlizenz durch Transfer, Löschen, Ablehnung, Rückzug oder den Widerruf einer Freigabe ungültig, blieb die Partnerlizenz Zweitlizenz und die Rolle hing weiter an der ungültigen Lizenz. Jetzt gleicht jedes Speichern eines Spielerprofils die Rollen der laufenden und künftiger Saisons ab (§ 6.1 LZO):
+  - Eine Rolle gibt es nur an **erteilten** Lizenzen (eine Sperre ändert nichts) im **Ligenwettbewerb GF-Erwachsene**. Jugend (`not_adult`), Pokal, DM und Trophy (`not_league`), offene Anträge (`reset`, auch beim Zurücksetzen auf „beantragt"), gelöschte (`license_deleted`) und sonst ungültige Lizenzen (`invalidated`) verlieren die Rolle. Der Verlauf bleibt in `gf_role_history`.
+  - Bleibt danach genau eine erteilte Zweitlizenz ohne Erstlizenz und ohne weitere Lizenz ohne Zuordnung, wird sie automatisch Erstlizenz (`promoted`). Das zählt nicht als Tausch. Mail an den Verein der Mannschaft, Kopie an lizenzdokumente@floorball.de (`LICENSE_DOCUMENTS_NOTIFY_EMAIL`).
+  - Mehrere Erst- oder Zweitlizenzen oder eine Zweitlizenz neben einer Lizenz ohne Zuordnung werden nicht aufgelöst, sondern an lizenzdokumente@floorball.de gemeldet, und zwar nur, wenn der Zustand mit dem Speichern neu entsteht.
+  - Eine Rolle setzen (Spielermaske, Erteilen mit Rolle) geht nur noch an erteilten Lizenzen im Ligenwettbewerb, die Gegenbuchung trifft keinen offenen Antrag mehr.
+  - Ändern sich Altersklasse, Spielform, Modus oder Damen/Herren einer Liga, werden die Rollen ihrer Lizenzen neu abgeglichen.
+  - `other_licenses` der Genehmigungskarte trägt zusätzlich `gf_league_competition`, damit das Frontend dieselbe Regel anwendet.
+  - Nach dem Deployment: `rake gf_roles:reconcile` (Probelauf), nach Prüfung `APPLY=1`.
+
 ## [2.9.0] - 2026-11-23
 
 ### Neu

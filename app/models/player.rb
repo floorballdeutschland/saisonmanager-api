@@ -1,5 +1,6 @@
 class Player < ApplicationRecord
   include PlayerUnmerging
+  include PlayerGfRoles
 
   has_paper_trail
 
@@ -552,24 +553,32 @@ class Player < ApplicationRecord
   #   gf_role_history: [{ gf_role, source, created_by, created_at }]
   # source: 'assign' = Erstzuordnung, 'swap' = Tausch (max. 1x/Saison),
   #         'auto' = automatische Gegenbuchung der Partner-Lizenz.
+  #         Automatisch aus dem Abgleich (PlayerGfRoles, #891): 'promoted',
+  #         'invalidated', 'reset', 'license_deleted', 'not_adult',
+  #         'not_league'; dazu 'reactivation' (request_reactivation!).
+  #
+  # Eine Rolle gibt es nur an erteilten Lizenzen im Ligenwettbewerb
+  # GF-Erwachsene (League#gf_league_competition?), siehe PlayerGfRoles.
 
   GF_ROLES = %w[erstlizenz zweitlizenz].freeze
   GF_ROLE_SWAP_LIMIT = 1
 
-  # Aktive Lizenz-Einträge desselben GF-Erwachsenen-Wettbewerbs (gleiche Saison,
-  # gleiches female-Flag) – ohne den übergebenen Eintrag selbst.
+  # Erteilte Lizenz-Einträge desselben Ligenwettbewerbs GF-Erwachsene (gleiche
+  # Saison, Herren/Damen) – ohne den übergebenen Eintrag selbst.
+  #
+  # Nur erteilt, über den Basis-Status: Eine Sperre ändert nichts, ein offener
+  # Antrag ist noch keine Lizenz und bekommt keine Gegenbuchung (#891). Das
+  # Frontend spiegelt diese Partnerlogik in der Spielermaske; beide müssen
+  # dieselbe Regel haben.
   def gf_competition_licenses(license, league)
     (licenses || []).select do |l|
       next false if l['id'] == license['id']
       next false unless l['season_id'].to_s == license['season_id'].to_s
-
-      # Aktueller Status, Sperre eingeschlossen, und ueber den Zeitpunkt statt
-      # als Text (#725). Das Frontend spiegelt genau diese Partnerlogik in der
-      # Spielermaske; beide muessen dieselbe Regel haben.
-      next false unless License::ACTIVE_STATUSES.include?(LicenseEffectiveStatus.current_status_id(l))
+      next false unless LicenseEffectiveStatus.base_status_id(l) == License::APPROVED
 
       other_league = Team.find_by(id: l['team_id'])&.league
-      other_league.present? && other_league.gf_adult? && other_league.female == league.female
+      other_league.present? && other_league.gf_league_competition? &&
+        other_league.gf_competition_female? == league.gf_competition_female?
     end
   end
 
