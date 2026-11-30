@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- **„Geändert von“ bei Spieltag und Spiel nennt den letzten Bearbeiter** (#921): `updated_by` wurde beim Bearbeiten eines Spieltags oder der Stammdaten eines Spiels mit `||=` gesetzt und hielt deshalb dauerhaft den ersten Bearbeiter fest, während `updated_at` die letzte Änderung zeigte. Jetzt überschreibt jede Bearbeitung den Wert. Bestehende Einträge bleiben als „erster Bearbeiter“ zu lesen. Der Spielbericht (`record_updated_by`) war nicht betroffen.
+
 ## [2.9.0] - 2026-11-23
 
 ### Neu
