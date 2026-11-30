@@ -218,7 +218,7 @@ class PublicOverlayController < ApplicationController
     # damit beliebig Datenverkehr erzeugen. Ein echter Steuerzustand liegt bei
     # wenigen hundert Byte.
     if state.to_json.bytesize > MAX_STATE_BYTES
-      return render json: { message: 'Der Steuerzustand ist zu groß.' }, status: :payload_too_large
+      return render json: { message: 'Der Steuerzustand ist zu groß.' }, status: :content_too_large
     end
 
     # Zwei gleichzeitig geöffnete Docks würden sich sonst gegenseitig
