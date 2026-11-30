@@ -623,7 +623,7 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
     post '/api/v2/public/overlay/state',
          params: { token: @token, state: { blob: 'x' * 20_000 } }, as: :json
 
-    assert_response :payload_too_large
+    assert_response :content_too_large
   end
 
   test 'ein state_updated_at, das keine Zahl ist, endet nicht im Serverfehler' do
