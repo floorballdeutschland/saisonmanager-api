@@ -7,7 +7,8 @@ class LeagueShotStatsTest < ActionDispatch::IntegrationTest
   setup do
     create(:setting)
     sa = create(:state_association)
-    @league = create(:league, game_operation: create(:game_operation, state_association_id: sa.id))
+    @league = create(:league, game_operation: create(:game_operation, state_association_id: sa.id),
+                              enable_scorer: true)
     @club = create(:club, state_association_id: sa.id)
     @arena = create(:arena)
     @a = create(:team, league: @league, club: @club, name: 'Adler')
@@ -52,6 +53,23 @@ class LeagueShotStatsTest < ActionDispatch::IntegrationTest
 
     werte = %w[player_id games saves shots_against goals_against save_pct]
     assert_equal([[12, 2, 2, 2, 0, 1.0], [22, 1, 1, 2, 1, 0.5]], stats['goalkeepers'].map { |g| g.values_at(*werte) })
+  end
+
+  # `players` ist eine Torjägerliste mit Namen; ohne öffentliche Scorerliste
+  # (U13 und jünger) bleibt sie leer, auch mit gecachter Statistik.
+  test 'ohne öffentliche Scorerliste keine Schützenliste' do
+    with_real_cache do
+      get "/api/v2/leagues/#{@league.id}/shot_stats.json", headers: { 'X-Api-Key' => API_KEY }
+      refute_empty response.parsed_body['players']
+
+      @league.update!(enable_scorer: false)
+      get "/api/v2/leagues/#{@league.id}/shot_stats.json", headers: { 'X-Api-Key' => API_KEY }
+      assert_response :success
+      stats = response.parsed_body
+      assert_equal [], stats['players']
+      refute_empty stats['teams']
+      refute_empty stats['goalkeepers']
+    end
   end
 
   test 'summiert Schüsse und Tore je Situation aus den Strafen des Spielberichts' do
