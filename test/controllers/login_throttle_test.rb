@@ -244,6 +244,8 @@ class LoginThrottleTest < ActionDispatch::IntegrationTest
       assert_response :ok
       assert_nil Rails.cache.read(LoginFailureCounter.name_key(@user.user_name), raw: true)
 
+      # Ohne Geraete-Cookie, sonst zaehlten die Versuche gar nicht in den Namenstopf.
+      cookies.delete(LoginDevice::COOKIE.to_s)
       distributed_failures(LoginFailureCounter::NAME_LIMIT - 1)
       login(ip: '192.0.2.1')
 
@@ -266,7 +268,7 @@ class LoginThrottleTest < ActionDispatch::IntegrationTest
     with_real_cache do
       login(ip: '192.0.2.1')
       assert_response :ok
-      assert cookies[LoginFailureCounter::KNOWN_DEVICE_COOKIE.to_s].present?
+      assert cookies[LoginDevice::COOKIE.to_s].present?
 
       namenstopf_voll
       login(ip: '192.0.2.2')
@@ -278,7 +280,7 @@ class LoginThrottleTest < ActionDispatch::IntegrationTest
   test 'ohne Geraete-Cookie greift die Namensgrenze weiter' do
     with_real_cache do
       login(ip: '192.0.2.1')
-      cookies.delete(LoginFailureCounter::KNOWN_DEVICE_COOKIE.to_s)
+      cookies.delete(LoginDevice::COOKIE.to_s)
       namenstopf_voll
 
       login(ip: '192.0.2.2')
@@ -289,7 +291,7 @@ class LoginThrottleTest < ActionDispatch::IntegrationTest
 
   test 'ein gefaelschtes Geraete-Cookie hilft nicht' do
     with_real_cache do
-      cookies[LoginFailureCounter::KNOWN_DEVICE_COOKIE.to_s] = LoginFailureCounter.device_digest(@user.user_name)
+      cookies[LoginDevice::COOKIE.to_s] = [{ 'u' => @user.id, 'n' => 'x', 't' => Time.current.to_i, 'h' => 'y' }].to_json
       namenstopf_voll
 
       login(ip: '192.0.2.2')
@@ -308,6 +310,48 @@ class LoginThrottleTest < ActionDispatch::IntegrationTest
       login(ip: '192.0.2.2')
 
       assert_response :too_many_requests
+    end
+  end
+
+  test 'ein neu gesetztes Passwort entwertet das Geraete-Cookie' do
+    with_real_cache do
+      login(ip: '192.0.2.1')
+      assert_response :ok
+      @user.update!(password: 'NeuesPasswort1')
+      namenstopf_voll
+
+      login(password: 'NeuesPasswort1', ip: '192.0.2.2')
+
+      assert_response :too_many_requests
+    end
+  end
+
+  test 'nach zu vielen Fehlversuchen mit dem Cookie gilt wieder die Namensgrenze' do
+    with_real_cache do
+      login(ip: '192.0.2.1')
+      namenstopf_voll
+      # Aus wechselnden Netzen, damit nicht die Grenze je Netz zuerst greift.
+      LoginDevice::FAIL_LIMIT.times { |i| login(password: 'falsch', ip: "198.51.100.#{i + 1}") }
+      assert_response :unauthorized
+
+      login(ip: '192.0.2.3')
+
+      assert_response :too_many_requests
+    end
+  end
+
+  test 'ein abgelaufenes Geraete-Cookie hilft nicht' do
+    with_real_cache do
+      login(ip: '192.0.2.1')
+      namenstopf_voll
+
+      travel(LoginDevice::TTL + 1.day) do
+        Rails.cache.increment(LoginFailureCounter.name_key(@user.user_name), LoginFailureCounter::NAME_LIMIT,
+                              expires_in: LoginFailureCounter::NAME_WINDOW)
+        login(ip: '192.0.2.2')
+
+        assert_response :too_many_requests
+      end
     end
   end
 
