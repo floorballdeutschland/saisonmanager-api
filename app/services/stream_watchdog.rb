@@ -335,15 +335,9 @@ class StreamWatchdog
     # ganzen Sonntag -- in der Bundesliga der Regelfall, nicht die Ausnahme. Der
     # Vortag wird nur wegen der Übertragungen nach Mitternacht mitgeführt; nach
     # dem Zeitfilter ist er tagsüber ohnehin leer.
-    #
-    # Nicht zuordenbar ist ein Spiel, das im Pokal nur automatisch einem
-    # VEREINSschlüssel zugeordnet wurde (Quelle 'verein', ohne Wahl und ohne
-    # Übertragung): Es darf keinen Tagesstream an sich binden, der dann nach
-    # dessen Bericht beendet würde (zweites Review zu #877). Die Prüfung auf
-    # Geschwister ohne Anwurfzeit unten läuft weiter auf der ungefilterten Liste.
     kandidaten = spiele.select do |spiel|
       anwurf = spiel.start_date
-      anwurf && anwurf <= @now && (@now - anwurf) < GAME_LOOKBACK && zuordenbar?(spiel)
+      anwurf && anwurf <= @now && (@now - anwurf) < GAME_LOOKBACK
     end
     return nil if kandidaten.empty?
 
@@ -361,7 +355,21 @@ class StreamWatchdog
       return nil
     end
 
-    kandidaten.max_by(&:start_date)
+    # Ist das jüngste Spiel im Pokal nur automatisch einem VEREINSschlüssel
+    # zugeordnet (Quelle 'verein', ohne Wahl und ohne Übertragung), gibt es gar
+    # keine Zuordnung, und nur die Notabschaltung greift (zweites Review zu #877:
+    # ein Tagesstream sonst nach dem ersten Bericht beendet). Bewusst NICHT nur
+    # aus der Kandidatenliste nehmen: Dann rückte ein älteres Spiel mit
+    # geschlossenem Bericht nach, die Übertragung des laufenden würde nach 15
+    # Minuten ohne Signal beendet, und die Übergabesperre griffe nicht mehr
+    # (drittes Review). Lieber zu lange senden als zu früh abschalten.
+    juengstes = kandidaten.max_by(&:start_date)
+    unless zuordenbar?(juengstes)
+      notiz('jüngstes Spiel nur automatisch dem Vereinsschlüssel zugeordnet -- keine Zuordnung')
+      return nil
+    end
+
+    juengstes
   end
 
   # Ein Ausrichter mit mehreren Partien an einem Tag ist der Regelfall, nicht die

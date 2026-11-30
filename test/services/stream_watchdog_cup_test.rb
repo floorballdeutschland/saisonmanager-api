@@ -114,4 +114,26 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
 
     assert_nil StreamBroadcast.find_by(broadcast_id: 'bc-1').game_id
   end
+
+  # Drittes Review: Ein reines Pokalspiel (Quelle 'liga', Bericht geschlossen) und
+  # danach ein nur automatisch dem Vereinsschlüssel zugeordnetes Spiel. Die erst
+  # nach dessen Anwurf gesehene Übertragung darf nicht an das ältere Spiel rutschen.
+  test 'eine Uebertragung rutscht nicht an ein aelteres Spiel mit geschlossenem Bericht' do
+    pokal = @tag.league
+    bonn_pokal = create(:team, league: pokal, club: @bonn, stream_key: 'key-bonn-pokal')
+    pokalgast = create(:team, league: pokal, club: create(:club))
+    @bonn1.update!(stream_key: nil)
+    @bonn2.update!(stream_key: nil)
+    frueh = spiel(bonn_pokal, pokalgast, '13:00')
+    frueh.update!(game_status: 'match_record_closed')
+    bonn3 = create(:team, league: @bonn2.league, club: @bonn)
+    spiel(bonn3, @gast, '15:30')
+    StreamBroadcast.create!(broadcast_id: 'bc-1', stream_id: 'stream-1', title: 'Pokal')
+
+    api = FakeApi.new('key-bonn-pokal')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_nil StreamBroadcast.find_by(broadcast_id: 'bc-1').game_id
+    assert_empty api.completed
+  end
 end
