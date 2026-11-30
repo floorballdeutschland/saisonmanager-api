@@ -336,6 +336,39 @@ module Admin
       render_transfer_request(tr)
     end
 
+    # Bestaetigungsmail an die Person erneut senden (#916). approve_club reiht sie per
+    # deliver_later ein. Scheitert der Versand endgueltig (M365-Ausfall im November 2026:
+    # RetryingMailDeliveryJob ueberbrueckt mit fuenf Versuchen knapp eine Minute), steht der
+    # Antrag auf „wartet auf Spieler*in", die Person hat keinen Link, und im E-Mail-Log
+    # steht nichts. Bisher half nur ein Runner-Skript.
+    #
+    # Der Token bleibt gleich, ein schon zugestellter Link gilt also weiter. deliver_now
+    # statt deliver_later, damit ein Fehler in der Antwort steht statt still in Sentry.
+    # Berechtigt sind Admin, die zustaendige SBK (wie approve_lv) und die VM beider Vereine.
+    def resend_player_confirmation
+      tr = find_transfer_request
+      return unless tr
+
+      ph = current_user.permission_hash
+      unless ph[:admin].present? || lv_authorized?(ph, tr) ||
+             ph[:vm]&.include?(tr.former_club_id) || ph[:vm]&.include?(tr.requesting_club_id)
+        return render json: { error: 'Nicht berechtigt' }, status: :forbidden
+      end
+
+      error = resend_player_confirmation_error(tr)
+      return render json: { error: }, status: :unprocessable_entity if error
+
+      begin
+        TransferRequestMailer.player_confirmation_request(tr).deliver_now
+      rescue StandardError => e
+        Sentry.capture_exception(e) if defined?(Sentry)
+        return render json: { error: 'Die E-Mail konnte nicht versendet werden. Bitte später erneut versuchen.' },
+                      status: :bad_gateway
+      end
+
+      render_transfer_request(tr)
+    end
+
     def reject_club
       tr = find_transfer_request
       return unless tr
@@ -1069,6 +1102,14 @@ module Admin
     # Datum -> Saison braeuchte, die es im System nicht gibt: Saisons haben
     # weder Start- noch Enddatum, `Setting.current_season_id` ist ein
     # umgelegter Schalter.
+
+    def resend_player_confirmation_error(transfer_request)
+      return 'Der Antrag wartet nicht auf die Zustimmung der Person.' unless transfer_request.status == 'pending_player'
+      return 'Für den Antrag gibt es keinen Bestätigungslink.' if transfer_request.player_confirmation_token.blank?
+      return 'Für das Spielerprofil ist keine E-Mailadresse hinterlegt.' if transfer_request.player.email.blank?
+
+      nil
+    end
 
     def find_transfer_request
       tr = TransferRequest.find_by(id: params[:id])
