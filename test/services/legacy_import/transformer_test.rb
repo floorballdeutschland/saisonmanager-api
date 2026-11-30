@@ -85,6 +85,55 @@ class LegacyImport::TransformerTest < ActiveSupport::TestCase # rubocop:disable 
     assert_equal 14, pen['home_number']
   end
 
+  # ── #936: row, 0:0-Strafen, Torzuordnung nach Strafen ─────────────────────────
+  # 2:1, dann eine Heimstrafe, an der das Altsystem 0:0 notiert hat, dann trifft der
+  # Gast zum 2:2. Vorher galt der Ausgleich als Heimtor, und die Nummer kam aus der
+  # leeren Heimspalte.
+  STRAFE_ZWISCHEN_TOREN = [
+    e(1, 1, 10, 0, 1, '05:00', 1, 0, 0, 0, 0, 0),
+    e(2, 2, 11, 0, 1, '10:00', 2, 0, 0, 0, 0, 0),
+    e(3, 3, 0, 0, 2, '25:00', 2, 1, 0, 0, 7, 0),
+    e(4, 4, 5, 0, 2, '30:00', 0, 0, 1, 0, 0, 0),
+    e(5, 5, 0, 0, 3, '50:00', 2, 2, 0, 0, 9, 8)
+  ].freeze
+
+  test 'build_events schreibt row in zeile-Reihenfolge' do
+    events = LegacyImport::Transformer.build_events(EREIGNIS_488)
+
+    assert_equal((1..8).to_a, events.map { |ev| ev['row'] })
+    assert_equal([1, 2, 3, 4, 5, 6, 7, 8], events.map { |ev| EREIGNIS_488.find { |r| r['id_ereignis'] == ev['id'] }['zeile'] })
+  end
+
+  test 'build_events gibt einer 0:0-Strafe nach Toren den laufenden Stand' do
+    strafe = LegacyImport::Transformer.build_events(STRAFE_ZWISCHEN_TOREN)[3]
+
+    assert_equal 'penalty', strafe['event_type']
+    assert_equal [2, 1], [strafe['home_goals'], strafe['guest_goals']]
+    assert_equal 'home', strafe['event_team']
+  end
+
+  test 'build_events ordnet ein Tor nach einer 0:0-Strafe der richtigen Mannschaft zu' do
+    ausgleich = LegacyImport::Transformer.build_events(STRAFE_ZWISCHEN_TOREN).last
+
+    assert_equal 'guest', ausgleich['event_team']
+    assert_equal 9, ausgleich['guest_number']
+    assert_equal 8, ausgleich['guest_assist']
+    assert_nil ausgleich['home_number']
+  end
+
+  test 'eine 0:0-Strafe am Ende verfaelscht das Endergebnis nicht mehr' do
+    rows = STRAFE_ZWISCHEN_TOREN + [self.class.e(6, 6, 0, 0, 3, '58:00', 0, 0, 1, 0, 4, 0)]
+    game = Game.new(legacy: true, events: LegacyImport::Transformer.build_events(rows), forfait: 0)
+
+    assert_equal [2, 2], game.result.values_at(:home_goals, :guest_goals)
+  end
+
+  test 'eine 0:0-Strafe vor dem ersten Tor bleibt 0:0' do
+    events = LegacyImport::Transformer.build_events([self.class.e(1, 1, 5, 0, 1, '01:00', 0, 0, 1, 0, 0, 0)])
+
+    assert_equal [0, 0], [events.first['home_goals'], events.first['guest_goals']]
+  end
+
   # ── build_players ───────────────────────────────────────────────────────────────
   test 'build_players gruppiert nach Heim/Gast und übernimmt Trikot/Rolle' do
     players = LegacyImport::Transformer.build_players(MITSPIELER_488)
