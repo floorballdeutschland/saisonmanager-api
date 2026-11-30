@@ -1,10 +1,13 @@
 # frozen_string_literal: true
 
-# Spielstärke bei Schüssen ohne eigenen Torhüter (fe#610).
+# Spielstärke und Spielsituation je Schuss (fe#610, für alle Schüsse seit
+# dem Beta-Feedback zu Specialteams).
 #
-# Die Kennung `extra_attacker` am Schuss sagt nur, dass das schießende Team
-# ohne eigenen Torhüter spielt. Wie viele Feldspieler auf jeder Seite stehen,
-# ergibt sich erst aus den Strafen, die zum Zeitpunkt des Schusses laufen.
+# Das Tablet erfasst keine Spielstärke. Wie viele Feldspieler auf jeder
+# Seite stehen, ergibt sich aus den Strafen, die zum Zeitpunkt des Schusses
+# laufen, dazu aus den Kennungen am Schuss: `extra_attacker` (das schießende
+# Team spielt ohne eigenen Torhüter) und `empty_net` (der Gegner spielt ohne
+# Torhüter).
 # Die stehen im Spielbericht (`games.events`, gelesen über
 # Game#formatted_events wie bei GameShotLinker und OverlayPayload).
 #
@@ -30,11 +33,17 @@
 #   den vorherigen Toren abhängt.
 #
 # Daraus die Spielstärke als das, was auf dem Feld steht: Feldspieler des
-# schießenden Teams (6 abzüglich seiner laufenden Strafen) gegen die des
-# Gegners (5 abzüglich dessen Strafen). Je Team zählen höchstens zwei Strafen,
-# mehr Unterzahl gibt es nicht. Strafen beider Teams heben sich dabei NICHT
-# auf: Eine Strafe auf jeder Seite plus Torwart raus ist '5v4', nicht '6v5'.
-# Möglich sind '6v5', '6v4', '6v3', '5v5', '5v4', '5v3', '4v5', '4v4', '4v3'.
+# schießenden Teams (5, ohne eigenen Torhüter 6, abzüglich seiner laufenden
+# Strafen) gegen die des Gegners (ebenso, 6 bei `empty_net`). Je Team zählen
+# höchstens zwei Strafen, mehr Unterzahl gibt es nicht. Strafen beider Teams
+# heben sich dabei NICHT auf: Eine Strafe auf jeder Seite plus Torwart raus
+# ist '5v4', nicht '6v5'. Also '5v5', '5v4', '4v5', '5v3', '6v4', '4v6' usw.
+#
+# Die SITUATION richtet sich dagegen nur nach den Strafen, nicht nach dem
+# Torhüter: 'powerplay', wenn beim Gegner mehr Strafen laufen, 'shorthanded'
+# im umgekehrten Fall, sonst 'even' (auch 6 gegen 5 ohne Strafe und 4 gegen
+# 4). Ohne bekannten Zeitpunkt 'unknown'. Ein Strafschuss hat weder Stärke
+# noch Situation, er ist eins gegen eins.
 #
 # ZEITPUNKT: Hängt der Schuss an einem Tor des Spielberichts (`event_id`),
 # gilt dessen Abschnitt und Zeit, sonst Abschnitt und Spielzeit am Schuss.
@@ -76,6 +85,11 @@ class GameShotStrength
   BUCKETS = %w[6v5 6v4].freeze
   OTHER = 'other'
   UNKNOWN = 'unknown'
+  # Spielsituationen nach laufenden Strafen, siehe Klassenkommentar.
+  EVEN = 'even'
+  POWERPLAY = 'powerplay'
+  SHORTHANDED = 'shorthanded'
+  SITUATIONS = [EVEN, POWERPLAY, SHORTHANDED, UNKNOWN].freeze
 
   def initialize(game)
     league = game.game_day&.league
@@ -92,13 +106,25 @@ class GameShotStrength
   def for(shot)
     return nil unless shot.extra_attacker
 
+    assess(shot)[:strength]
+  end
+
+  # `{ strength: '5v4', situation: 'powerplay' }` für jeden Schuss. Ohne
+  # bekannten Zeitpunkt `strength` nil und `situation` 'unknown', beim
+  # Strafschuss beides nil (siehe Klassenkommentar).
+  def assess(shot)
+    return { strength: nil, situation: nil } if shot.from_penalty_shot
+
     at = shot_time(shot)
-    return nil if at.nil?
+    return { strength: nil, situation: UNKNOWN } if at.nil?
 
     running = running_at(at)
     own = [running.count { |strafe| strafe[:team] == shot.team }, MAX_SHORT].min
     opponent = [running.count { |strafe| strafe[:team] != shot.team }, MAX_SHORT].min
-    "#{6 - own}v#{5 - opponent}"
+    {
+      strength: "#{(shot.extra_attacker ? 6 : 5) - own}v#{(shot.empty_net ? 6 : 5) - opponent}",
+      situation: situation(own, opponent)
+    }
   end
 
   # Gruppe für die Summen: '6v5', '6v4', 'other' oder 'unknown'.
@@ -109,6 +135,13 @@ class GameShotStrength
   end
 
   private
+
+  def situation(own, opponent)
+    return POWERPLAY if opponent > own
+    return SHORTHANDED if own > opponent
+
+    EVEN
+  end
 
   def shot_time(shot)
     event = @events_by_id[shot.event_id.to_s] if shot.event_id.present?
