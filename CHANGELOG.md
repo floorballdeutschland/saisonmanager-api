@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- **Ältere Stände eines Spielerprofils lassen sich wieder wiederherstellen** (#924): `PaperTrail::Version#reify` scheiterte bei jeder Spielerversion mit `Psych::DisallowedClass: Date`, weil Rails beim Lesen der YAML-Spalte nur `Symbol` zulässt. Erlaubt sind jetzt gezielt `Date`, `Time`, `ActiveSupport::TimeWithZone` und `ActiveSupport::TimeZone`, nicht `use_yaml_unsafe_load`. Betrifft alle versionierten Modelle (Spieler, API-Schlüssel, API-Anträge, gesperrte IPs). Die gespeicherten Versionen waren vollständig und werden nicht verändert.
+
 ## [2.9.0] - 2026-11-23
 
 ### Neu
