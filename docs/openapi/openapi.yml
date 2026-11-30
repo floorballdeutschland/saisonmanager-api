@@ -95,6 +95,9 @@ paths:
         Spieler mit Toren, Assists und Strafen, sortiert nach Scorerpunkten
         (`goals + assists`), dann Toren, dann Spielen. Spieler ohne Tore
         und ohne Strafen werden ausgefiltert.
+
+        Zeigt die Liga keine öffentliche Scorerliste (`enable_scorer: false`,
+        im Jugendbereich U13 und jünger per Vorgabe), ist die Liste leer.
       tags: [Leagues (public)]
       parameters:
         - $ref: "#/components/parameters/LeagueId"
