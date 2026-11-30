@@ -64,7 +64,7 @@ class GameDaysController < ApplicationController
                 false
               end
 
-    game_day.updated_by ||= current_user.id
+    game_day.updated_by = current_user.id
 
     if allowed
       if game_day.update(game_day_params)

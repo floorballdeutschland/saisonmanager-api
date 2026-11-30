@@ -366,6 +366,23 @@ class GamesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  # #921: Mit `||=` blieb der erste Bearbeiter für immer stehen, während
+  # `updated_at` die letzte Änderung zeigte.
+  test 'updated_by nennt den letzten Bearbeiter, nicht den ersten' do
+    first = create(:user, :admin)
+    second = create(:user, :admin)
+
+    login(first)
+    patch "/api/v2/games/#{@game.id}", params: { game: { game_number: '98' } }
+    assert_response :success
+    assert_equal first.id, @game.reload.updated_by
+
+    login(second)
+    patch "/api/v2/games/#{@game.id}", params: { game: { game_number: '99' } }
+    assert_response :success
+    assert_equal second.id, @game.reload.updated_by
+  end
+
   # ---------------------------------------------------------------------------
   # Spielbetriebs-Scoping der Schreibpfade (#214)
   # ---------------------------------------------------------------------------
