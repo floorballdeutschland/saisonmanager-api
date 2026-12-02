@@ -171,6 +171,25 @@ class Player < ApplicationRecord
     }
   end
 
+  # Sagt Abnehmern der Statistik, ob sie die Person namentlich zeigen duerfen,
+  # ohne das Geburtsdatum herauszugeben (siehe Kommentar in PlayersController#stats).
+  #
+  # Bewusst nur zwei Zustaende: false heisst "minderjaehrig ODER Geburtsdatum
+  # unbekannt". Ein eigenes "minderjaehrig" wuerde das Merkmal fuer den ganzen,
+  # frei durchzaehlbaren Spielerbestand herausgeben, und kein Abnehmer braucht
+  # mehr als "darf genannt werden". Ein Profil mit ausgeblendetem Nachnamen
+  # (PublicPlayerNames) ist ebenfalls false: Wer nicht mehr auffindbar sein
+  # will, gehoert nicht in fremde Ranglisten.
+  #
+  # Live berechnet und nie in den Stats-Cache legen: Der Langzeit-Cache haelt
+  # eine Woche, ein 18. Geburtstag kaeme sonst verspaetet an. Stichtag ist der
+  # Tag in Deutschland, der Server laeuft auf UTC.
+  def public_adult?
+    return false if birthdate.blank? || public_last_name_hidden_at.present?
+
+    birthdate <= Time.find_zone!('Europe/Berlin').today - 18.years
+  end
+
   # Setting.current, nicht Setting.first: full_hash nimmt nation_string in JEDE
   # Zeile auf, und Setting.first ist eine ungepufferte Abfrage. In der
   # Lizenzliste des Verbandes lief sie damit einmal je Lizenzzeile.

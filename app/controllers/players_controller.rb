@@ -1166,7 +1166,6 @@ class PlayersController < ApplicationController
     total_games = seasons.sum { |s| s[:leagues].sum { |l| l[:games] } }
     scorer_leagues = seasons.flat_map { |s| s[:leagues] }.reject { |l| l[:goals].nil? }
     scorer_games, total_goals, total_assists = %i[games goals assists].map { |k| scorer_leagues.sum { |l| l[k] } }
-    last_season   = seasons.first
 
     # Bewusst ohne birthdate und gender: Der Endpunkt ist per X-Api-Key
     # erreichbar und die Spieler-ID frei durchzählbar, ein Geburtsdatum je Name
@@ -1183,7 +1182,8 @@ class PlayersController < ApplicationController
         id:             player.id,
         first_name:     public_first_name,
         last_name:      public_last_name,
-        deactivated_at: player.deactivated_at
+        deactivated_at: player.deactivated_at,
+        is_adult:       player.public_adult?
       },
       seasons:,
       totals: {
@@ -1192,7 +1192,7 @@ class PlayersController < ApplicationController
         assists:        total_assists,
         scorer_points:  total_goals + total_assists,
         scorer_per_game: scorer_games > 0 ? ((total_goals + total_assists).to_f / scorer_games).round(2) : 0,
-        last_season:    last_season&.dig(:season_name)
+        last_season:    seasons.first&.dig(:season_name)
       }
     }
   end

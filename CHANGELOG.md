@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- **Die öffentliche Spielerstatistik sagt, ob eine Person namentlich gezeigt werden darf**: Ein Projekt, das historische Ranglisten aus der API baut, will Minderjährige nicht namentlich nennen. Die Ligazugehörigkeit taugt dafür nicht, denn in Erwachsenenligen spielen auch Minderjährige, und das `youth`-Merkmal in der Aufstellung ist eine Momentaufnahme vom Tag des Spiels, die bei `false` volljährig und unbekannt nicht unterscheidet. `players/:id/stats` führt am Spieler jetzt `is_adult`: `true` nur bei nachweislich mindestens 18 Jahren, sonst `false`, also auch bei fehlendem Geburtsdatum und bei ausgeblendetem Nachnamen. Ein eigener Wert für „minderjährig“ ist bewusst nicht vorgesehen, das Geburtsdatum geht weiterhin nicht heraus. Der Wert wird bei jedem Abruf neu berechnet und nicht mit der Statistik zwischengespeichert, Stichtag ist der heutige Tag in Deutschland.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu

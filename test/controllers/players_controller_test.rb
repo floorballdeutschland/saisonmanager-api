@@ -677,6 +677,30 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     refute_includes player.keys, 'gender'
   end
 
+  # is_adult ersetzt fuer Abnehmer das Geburtsdatum: nur zwei Zustaende,
+  # unbekannt zaehlt wie minderjaehrig, Stichtag ist der heutige Tag.
+  test 'GET players/:id/stats liefert is_adult nur fuer nachweislich Volljaehrige' do
+    today = Time.find_zone!('Europe/Berlin').today
+    cases = {
+      today - 18.years => true,
+      today - 18.years + 1.day => false,
+      nil => false
+    }
+    cases.each do |birthdate, expected|
+      @player.update_columns(birthdate:)
+      get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+      assert_response :success
+      assert_equal expected, JSON.parse(response.body)['player']['is_adult'], "birthdate=#{birthdate.inspect}"
+    end
+  end
+
+  test 'GET players/:id/stats meldet ausgeblendeten Nachnamen nicht als volljaehrig' do
+    @player.update_columns(birthdate: Date.new(1990, 1, 1), public_last_name_hidden_at: Time.current)
+    get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+    assert_response :success
+    assert_equal false, JSON.parse(response.body)['player']['is_adult']
+  end
+
   # 9. Nicht nur Tore: Assists und Strafminuten (2/4/5/10/25-Multiplikatoren)
   # sind die fehleranfälligsten Aggregate und werden hier explizit geprüft.
   test 'GET players/:id/stats aggregiert Assists und Strafminuten' do
