@@ -172,7 +172,7 @@ class Player < ApplicationRecord
   end
 
   # Sagt Abnehmern der Statistik, ob sie die Person namentlich zeigen duerfen,
-  # ohne das Geburtsdatum herauszugeben (siehe Kommentar in PlayersController#stats).
+  # ohne dass das Feld Geburtsdatum herausgeht (siehe PlayersController#stats).
   #
   # Bewusst nur zwei Zustaende: false heisst "minderjaehrig ODER Geburtsdatum
   # unbekannt". Ein eigenes "minderjaehrig" wuerde das Merkmal fuer den ganzen,
@@ -181,13 +181,21 @@ class Player < ApplicationRecord
   # (PublicPlayerNames) ist ebenfalls false: Wer nicht mehr auffindbar sein
   # will, gehoert nicht in fremde Ranglisten.
   #
+  # Stichtag ist der JAHRGANG, nicht der Geburtstag: true erst ab dem 1. Januar
+  # des Jahres, in dem jemand 19 wird. Ein tagesgenauer Wechsel verriete das
+  # volle Geburtsdatum, denn wer alle IDs taeglich abfragt, sieht den Tag, an dem
+  # false zu true wird. So springen alle eines Jahrgangs am selben Tag um, und
+  # herleitbar ist hoechstens der Jahrgang, der ueber die Altersklassen ohnehin
+  # weitgehend oeffentlich ist. Bis zu ein Jahr zu spaet true zu melden ist
+  # gewollt, false heisst nur "nicht bestaetigt".
+  #
   # Live berechnet und nie in den Stats-Cache legen: Der Langzeit-Cache haelt
-  # eine Woche, ein 18. Geburtstag kaeme sonst verspaetet an. Stichtag ist der
-  # Tag in Deutschland, der Server laeuft auf UTC.
+  # eine Woche, ein ausgeblendeter Nachname bliebe sonst so lange true. Das
+  # Jahr wird in Deutschland bestimmt, der Server laeuft auf UTC.
   def public_adult?
     return false if birthdate.blank? || public_last_name_hidden_at.present?
 
-    birthdate <= Time.find_zone!('Europe/Berlin').today - 18.years
+    birthdate.year <= Time.find_zone!('Europe/Berlin').today.year - 19
   end
 
   # Setting.current, nicht Setting.first: full_hash nimmt nation_string in JEDE
