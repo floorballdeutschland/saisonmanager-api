@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- **Öffentliche Kursanmeldung: Bestätigung immer an die eingegebene Adresse**: Der Bestätigungslink geht jetzt in jedem Fall an die im Formular eingegebene E-Mail-Adresse und enthält nur die eingegebenen Angaben. Direkt einem bestehenden Schiedsrichter zugeordnet wird eine Anmeldung nur noch, wenn neben Lizenznummer und Geburtsdatum auch die eingegebene Adresse mit der hinterlegten übereinstimmt. Weicht die Adresse ab, wird die Anmeldung wie die einer neuen Person geführt und der Schiedsrichter steht als Hinweis für die Kursverantwortlichen daran (`needs_review`), die ihn wie bei anderen Hinweisfällen zuordnen.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu

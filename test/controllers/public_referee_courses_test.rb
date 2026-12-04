@@ -110,12 +110,12 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
-  test 'Bestandsschiri per Lizenznummer: Link an die hinterlegte Adresse, nicht an die eingegebene' do
+  test 'Bestandsschiri mit seiner hinterlegten Adresse: direkt zugeordnet' do
     referee = create(:referee, vorname: 'Ada', nachname: 'Muster', geburtsdatum: Date.new(1999, 5, 6),
                                email: 'ada@hinterlegt.example', lizenznummer: 4711, club: @club)
     post "/api/v2/public/referee_courses/#{@course.id}/registrations",
          params: { registration: person(lizenznummer: '4711', geburtsdatum: '1999-05-06',
-                                        email: 'angreifer@example.org') }, as: :json
+                                        email: ' ADA@hinterlegt.example ') }, as: :json
     assert_response :created
     reg = RefereeCourseRegistration.last
     assert_equal referee.id, reg.referee_id
@@ -125,6 +125,47 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
 
     mail = RefereeCourseMailer.confirm_email(reg, 'x')
     assert_equal ['ada@hinterlegt.example'], mail.to
+  end
+
+  test 'Lizenznummer und Geburtsdatum mit fremder Adresse: Hinweis fuer die RSK, Link an die eingegebene' do
+    referee = create(:referee, vorname: 'Ada', nachname: 'Muster', geburtsdatum: Date.new(1999, 5, 6),
+                               email: 'ada@hinterlegt.example', lizenznummer: 4711, club: @club)
+    post "/api/v2/public/referee_courses/#{@course.id}/registrations",
+         params: { registration: person(lizenznummer: '4711', geburtsdatum: '1999-05-06',
+                                        email: 'andere@example.org') }, as: :json
+    assert_response :created
+    reg = RefereeCourseRegistration.last
+    assert_nil reg.referee_id
+    assert_equal 'andere@example.org', reg.email
+    assert_equal 'Neu', reg.vorname
+    assert_equal 'needs_review', reg.identity_match
+    assert_equal referee.id, reg.match_candidates.first['id']
+    assert_equal '4711', reg.stated_lizenznummer
+  end
+
+  test 'Treffer und Nicht-Treffer: gleiche Antwort, Mail an die eingegebene Adresse ohne Schiri-Daten' do
+    create(:referee, vorname: 'Ada', nachname: 'Muster', geburtsdatum: Date.new(1999, 5, 6),
+                     email: 'ada@hinterlegt.example', lizenznummer: 4711, club: create(:club, name: 'Hinterlegt FC'))
+    probe = lambda do |datum|
+      post "/api/v2/public/referee_courses/#{@course.id}/registrations",
+           params: { registration: person(lizenznummer: '4711', geburtsdatum: datum, email: 'probe@example.org') },
+           as: :json
+      reg = RefereeCourseRegistration.last
+      mails = enqueued_jobs.select { |j| j[:args].include?('confirm_email') }
+      mail = RefereeCourseMailer.confirm_email(reg, 'x')
+      { status: response.status, body: response.parsed_body, to: mail.to, subject: mail.subject,
+        text: mail.text_part&.decoded || mail.body.decoded, mails: mails.size }
+    end
+    treffer = probe.call('1999-05-06')
+    clear_enqueued_jobs
+    kein_treffer = probe.call('1999-05-07')
+
+    assert_equal [201, { 'status' => 'pending_email' }], [treffer[:status], treffer[:body]]
+    assert_equal kein_treffer.slice(:status, :body, :to, :subject, :mails),
+                 treffer.slice(:status, :body, :to, :subject, :mails)
+    assert_equal ['probe@example.org'], treffer[:to]
+    assert_equal 1, treffer[:mails]
+    %w[Ada Muster hinterlegt Hinterlegt].each { |w| assert_not_includes treffer[:text], w }
   end
 
   test 'falsches Geburtsdatum zur Lizenznummer: neue Person mit Hinweis, gleiche Antwort' do
@@ -217,7 +258,8 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
                                   status: 'registered', skip_required_answers: true)
     assert_no_enqueued_emails do
       post "/api/v2/public/referee_courses/#{@course.id}/registrations",
-           params: { registration: person(lizenznummer: '4711', geburtsdatum: '1999-05-06') }, as: :json
+           params: { registration: person(lizenznummer: '4711', geburtsdatum: '1999-05-06',
+                                          email: 'ada@hinterlegt.example') }, as: :json
     end
     assert_response :created
     assert_equal 1, @course.registrations.count
@@ -239,7 +281,8 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
     referee = create(:referee, vorname: 'Ada', nachname: 'M', geburtsdatum: Date.new(1999, 5, 6),
                                email: 'ada@hinterlegt.example', lizenznummer: 4711)
     post "/api/v2/public/referee_courses/#{@course.id}/registrations",
-         params: { registration: person(lizenznummer: '4711', geburtsdatum: '1999-05-06') }, as: :json
+         params: { registration: person(lizenznummer: '4711', geburtsdatum: '1999-05-06',
+                                        email: 'ada@hinterlegt.example') }, as: :json
     stale_token = token_from_last_mail('confirm_email')
     portal = @course.registrations.create!(referee: referee, vorname: 'Ada', nachname: 'M',
                                            geburtsdatum: referee.geburtsdatum, status: 'registered',

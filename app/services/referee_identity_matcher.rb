@@ -18,10 +18,13 @@ class RefereeIdentityMatcher
     candidates(attrs).includes(:club).to_a
                      .reject { |r| vorname_conflict?(attrs[:vorname], r.vorname) }
                      .first(HINT_LIMIT)
-                     .map do |r|
-      { 'id' => r.id, 'lizenznummer' => r.lizenznummer, 'vorname' => r.vorname, 'nachname' => r.nachname,
-        'geburtsdatum' => r.geburtsdatum&.iso8601, 'club' => r.club&.name, 'lizenzstufe' => r.lizenzstufe }
-    end
+                     .map { |r| hint(r) }
+  end
+
+  def self.hint(referee)
+    { 'id' => referee.id, 'lizenznummer' => referee.lizenznummer, 'vorname' => referee.vorname,
+      'nachname' => referee.nachname, 'geburtsdatum' => referee.geburtsdatum&.iso8601,
+      'club' => referee.club&.name, 'lizenzstufe' => referee.lizenzstufe }
   end
 
   def self.candidates(csv_attrs)
