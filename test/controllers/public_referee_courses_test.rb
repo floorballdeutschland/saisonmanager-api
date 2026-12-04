@@ -205,7 +205,7 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
     post "/api/v2/public/course_registrations/confirm/#{entered_token}"
     assert_response :not_found
     post "/api/v2/public/course_registrations/claim/#{claim_token}"
-    assert_response :unprocessable_entity
+    assert_response :not_found
   end
 
   test 'nur die eingegebene Adresse bestaetigt: kein Profil, Hinweis bleibt' do
@@ -240,6 +240,90 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test 'Zuordnung: ungepruefte Formularangaben fallen weg, Bemerkung, Antworten und Stufe bleiben und stehen vorher da' do
+    other_club = create(:club, state_association: @lv)
+    level = RefereeLicenseLevel.create!(name: 'G-Stufe')
+    field = RefereeCourseField.create!(referee_course: @course, label: 'Trikotgroesse', field_type: 'text')
+    @course.update!(license_level_ids: [level.id])
+    referee = create_ada
+    reg = register_with_foreign_address(
+      club_id: other_club.id, telefon: '0170 999', guardian_name: 'Eva', guardian_email: 'eva@example.org',
+      remarks: 'vegetarisch', desired_license_level_id: level.id, custom_answers: { field.id.to_s => 'L' }
+    )
+    assert_equal other_club.id, reg.billing_club_id
+    claim_token = token_from_last_mail('referee_claim')
+
+    get "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :success
+    takeover = response.parsed_body['takeover']
+    assert_equal 'vegetarisch', takeover['remarks']
+    assert_equal 'G-Stufe', takeover['desired_license_level']
+    assert_equal [{ 'label' => 'Trikotgroesse', 'value' => 'L' }], takeover['answers']
+
+    post "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :success
+    reg.reload
+    assert_equal referee.id, reg.referee_id
+    assert_equal @club.id, reg.club_id
+    assert_equal @club.id, reg.billing_club_id
+    assert_nil reg.billing_address
+    assert_nil reg.telefon
+    assert_nil reg.guardian_name
+    assert_nil reg.guardian_email
+    assert_equal 'vegetarisch', reg.remarks
+    assert_equal level.id, reg.desired_license_level_id
+    assert_equal({ field.id.to_s => 'L' }, reg.custom_answers)
+  end
+
+  test 'Zuordnung: anderer zahlender Verein mit Vereinsbestaetigung wartet wieder auf den Verein' do
+    @lv.update!(course_club_confirmation_required: true)
+    other_club = create(:club, state_association: @lv)
+    referee = create_ada
+    reg = register_with_foreign_address(club_id: other_club.id)
+    claim_token = token_from_last_mail('referee_claim')
+    post "/api/v2/public/course_registrations/confirm/#{token_from_last_mail('confirm_email')}"
+    reg.reload.update_columns(status: 'registered', club_confirmed_at: Time.current)
+
+    post "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :success
+    reg.reload
+    assert_equal referee.id, reg.referee_id
+    assert_equal @club.id, reg.billing_club_id
+    assert_equal 'pending_club', reg.status
+    assert_nil reg.club_confirmed_at
+  end
+
+  test 'Bestaetigung bricht ab, wenn die Zeile zwischen Laden und Sperre zugeordnet wurde' do
+    create_ada
+    register_with_foreign_address
+    entered_token = token_from_last_mail('confirm_email')
+    claim_token = token_from_last_mail('referee_claim')
+    stale = RefereeCourseRegistrar.find_pending(entered_token, status: 'pending_email',
+                                                               digest_column: :email_confirmation_token_digest,
+                                                               expiry_column: :email_confirmation_expires_at)
+    assert_equal 'pending_email', stale.status
+    # Zwischen Laden und Sperre ordnet der Schiri die Anmeldung zu.
+    assert RefereeCourseRegistrar.claim_for_referee(claim_token).success?
+    status_after_claim = RefereeCourseRegistration.find(stale.id).status
+
+    result = RefereeCourseRegistrar.stub(:find_pending, stale) { RefereeCourseRegistrar.confirm_email(entered_token) }
+    assert_not result.success?
+    assert_equal status_after_claim, RefereeCourseRegistration.find(stale.id).status
+    assert RefereeCourseRegistration.exists?(stale.id)
+  end
+
+  test 'Zuordnung abgelehnt, wenn der Schiri inzwischen angemeldet ist: 422 mit Begruendung' do
+    referee = create_ada
+    reg = register_with_foreign_address
+    claim_token = token_from_last_mail('referee_claim')
+    @course.registrations.create!(referee: referee, vorname: 'Ada', nachname: 'Muster', source: 'portal',
+                                  geburtsdatum: referee.geburtsdatum, status: 'registered', skip_required_answers: true)
+    post "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :unprocessable_entity
+    assert_match(/schon eine Anmeldung/, response.parsed_body['error'])
+    assert_nil reg.reload.referee_id
+  end
+
   test 'Zuordnungslink abgelaufen oder ungueltig' do
     create_ada
     reg = register_with_foreign_address
@@ -248,10 +332,10 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
     get "/api/v2/public/course_registrations/claim/#{claim_token}"
     assert_response :not_found
     post "/api/v2/public/course_registrations/claim/#{claim_token}"
-    assert_response :unprocessable_entity
+    assert_response :not_found
     assert_nil reg.reload.referee_id
     post '/api/v2/public/course_registrations/claim/falsch'
-    assert_response :unprocessable_entity
+    assert_response :not_found
   end
 
   test 'Schiri schon angemeldet: kein Zuordnungslink' do

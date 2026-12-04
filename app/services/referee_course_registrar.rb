@@ -136,6 +136,13 @@ class RefereeCourseRegistrar
     duplicate = false
     RefereeCourse.transaction do
       registration.referee_course.lock!
+      # Zwischen Laden und Sperre kann die Zeile anders bestaetigt oder einem
+      # Schiri zugeordnet worden sein (#claim_for_referee): neu lesen und pruefen.
+      registration.lock!
+      if registration.status != 'pending_email' || registration.email_confirmation_token_digest.blank?
+        raise Error, 'Der Link ist ungültig oder abgelaufen'
+      end
+
       registration.skip_required_answers = true
       attrs = { email_confirmed_at: Time.current, email_confirmation_token_digest: nil }
       if registrar.needs_guardian?(registration)
@@ -157,6 +164,8 @@ class RefereeCourseRegistrar
 
     registrar.notify_registered(registration, guardian_token)
     Result.new(registration: registration)
+  rescue Error => e
+    Result.new(error: e.message)
   end
 
   # Oeffentliche Anmeldung mit Lizenznummer und Geburtsdatum eines Schiris, aber
@@ -201,7 +210,8 @@ class RefereeCourseRegistrar
     return Result.new(error: INVALID_LINK) if referee.nil? || referee.email.blank?
 
     registrar = new(registration.referee_course)
-    was_pending = false
+    replaced = false
+    held_seat = false
     RefereeCourse.transaction do
       registration.referee_course.lock!
       registration.lock!
@@ -210,11 +220,12 @@ class RefereeCourseRegistrar
         raise Error, 'Für diesen Kurs liegt schon eine Anmeldung von dir vor'
       end
 
-      was_pending = %w[pending_email pending_guardian].include?(registration.status)
-      registrar.assign_claim(registration, referee, was_pending)
+      held_seat = RefereeCourseRegistration::SEAT_STATUSES.include?(registration.status)
+      replaced = registrar.assign_claim(registration, referee)
       registration.save!
     end
-    was_pending ? registrar.notify_registered(registration, nil) : registrar.notify_claimed(registration)
+    replaced ? registrar.notify_registered(registration, nil) : registrar.notify_claimed(registration)
+    registrar.promote_waitlist if held_seat && !RefereeCourseRegistration::SEAT_STATUSES.include?(registration.status)
     Result.new(registration: registration)
   rescue Error => e
     Result.new(error: e.message)
@@ -235,22 +246,38 @@ class RefereeCourseRegistrar
     Rails.logger.warn("RefereeCourseRegistrar: Mail fuer Anmeldung #{registration.id} fehlgeschlagen: #{e.message}")
   end
 
-  # Uebernimmt Profil, Stammdaten und Adresse des Schiris (wie confirmed_existing).
-  def assign_claim(registration, referee, was_pending)
-    club_id = registration.club_id || referee.club_id
+  # Uebernimmt Profil, Stammdaten, Adresse und Verein des Schiris (wie
+  # confirmed_existing). Was aus dem Formular nur die anmeldende Person
+  # betrifft und ungeprueft ist, faellt weg: Telefon, Erziehungsberechtigte,
+  # Rechnungsadresse und der eingegebene Verein (zahlen soll der Verein des
+  # Schiris). Bemerkung, Antworten und gewuenschte Stufe bleiben; die zeigt der
+  # Zuordnungslink vor dem Klick an (PublicCourseRegistrationsController).
+  # Liefert true, wenn die Anmeldung neu eingeplant wurde (dann volle
+  # Benachrichtigung wie nach einer Bestaetigung).
+  def assign_claim(registration, referee)
+    club_changed = registration.billing_club_id != referee.club_id
     registration.skip_required_answers = true
     registration.assign_attributes(
       referee: referee, user_id: User.where(referee_id: referee.id).pick(:id), identity_match: 'confirmed_existing',
       match_candidates: [], vorname: referee.vorname, nachname: referee.nachname, geburtsdatum: referee.geburtsdatum,
-      email: referee.email, club_id: club_id, cancel_token_digest: nil,
+      email: referee.email, club_id: referee.club_id, billing_club_id: referee.club_id, billing_address: nil,
+      telefon: nil, guardian_name: nil, guardian_email: nil, cancel_token_digest: nil,
       referee_claim_token_digest: nil, referee_claimed_at: Time.current
     )
-    registration.billing_address = nil if club_id.present?
-    return unless was_pending
+    registration.assign_attributes(club_confirmed_at: nil, club_confirmed_by_user_id: nil) if club_changed
 
-    registration.assign_attributes(email_confirmed_at: registration.email_confirmed_at || Time.current,
-                                   email_confirmation_token_digest: nil, guardian_token_digest: nil)
-    registration.status = placement_status(registration)
+    if %w[pending_email pending_guardian pending_club].include?(registration.status)
+      registration.assign_attributes(email_confirmed_at: registration.email_confirmed_at || Time.current,
+                                     email_confirmation_token_digest: nil, guardian_token_digest: nil)
+      registration.status = placement_status(registration)
+    elsif club_changed && club_confirmation_required?(registration)
+      # Schon eingeplant, aber ein anderer Verein zahlt jetzt und muss
+      # bestaetigen: Die Anmeldung wartet wieder auf ihn.
+      registration.status = 'pending_club'
+    else
+      return false
+    end
+    true
   end
 
   # Abmeldung ueber den Link aus der Bestaetigungsmail (Anmeldung ohne Konto).
