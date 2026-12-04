@@ -1,5 +1,5 @@
 # Gültigkeitsfenster der Zugangslinks eines Spieltags (GameDaySecretaryLink,
-# GameDayOverlayLink).
+# GameDayOverlayLink, GameDayOverlayReadLink).
 #
 # Das Fenster hängt am SPIELTAG, nicht am Zeitpunkt des Erzeugens: Es beginnt
 # LEAD_TIME vor dem Spieltag und endet am Ende des Tages danach, wie beim

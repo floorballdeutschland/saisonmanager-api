@@ -126,10 +126,15 @@ class GameDayOverlayReadLinksControllerTest < ActionDispatch::IntegrationTest
     _link, read_token = GameDayOverlayReadLink.generate!(game_day: @game_day, club: @guest_club,
                                                          created_by: create(:user, :admin))
 
+    control, = GameDayOverlayLink.generate!(game_day: @game_day, created_by: create(:user, :admin))
+    control.update!(state: { 'scoreboard_visible' => true })
+
     post '/api/v2/public/overlay/state', params: { token: read_token, state: { scoreboard_visible: false } },
                                          as: :json
 
     assert_response :forbidden
+    assert_includes response.parsed_body['message'], 'nur zum Lesen'
+    assert_equal({ 'scoreboard_visible' => true }, control.reload.state)
   end
 
   test 'Status und Zurueckziehen' do
@@ -149,13 +154,76 @@ class GameDayOverlayReadLinksControllerTest < ActionDispatch::IntegrationTest
   end
 
   test 'eine Datumsaenderung am Spieltag zieht das Fenster mit' do
+    @game_day.update!(date: (Date.current + 3).iso8601)
     link, = GameDayOverlayReadLink.generate!(game_day: @game_day, club: @guest_club,
                                              created_by: create(:user, :admin))
-    before = link.expires_at
 
-    @game_day.update!(date: (Date.iso8601(@game_day.date) + 14).iso8601)
+    new_date = Date.current + 20
+    @game_day.update!(date: new_date.iso8601)
 
-    assert_operator link.reload.expires_at, :>, before
+    zone = GameDayLinkWindow::ZONE
+    expected = zone.local(new_date.year, new_date.month, new_date.day).next_day.end_of_day
+    assert_in_delta expected.to_f, link.reload.expires_at.to_f, 1
+    assert_in_delta (zone.local(new_date.year, new_date.month, new_date.day) - 7.days).to_f,
+                    link.valid_from.to_f, 1
+  end
+
+  test 'SBK eines anderen Spielbetriebs darf nicht' do
+    login(create(:user, :sbk_scoped, game_operation_id: create(:game_operation).id))
+
+    post url
+
+    assert_response :forbidden
+  end
+
+  test 'Teammanager einer anderen Mannschaft darf nicht' do
+    login(create(:user, :tm, team_id: @second_guest.id))
+
+    post url
+
+    assert_response :forbidden
+  end
+
+  test 'ohne Anmeldung gibt es nichts' do
+    post url
+
+    assert_response :unauthorized
+  end
+
+  test 'ein fremder Vereinsmanager kann ein Token weder abfragen noch zurueckziehen' do
+    _link, token = GameDayOverlayReadLink.generate!(game_day: @game_day, club: @guest_club,
+                                                    created_by: create(:user, :admin))
+    login(create(:user, :vm, club_id: @other_club.id))
+
+    get url
+    assert_response :forbidden
+    delete url
+    assert_response :forbidden
+
+    get '/api/v2/public/overlay/live', params: { token: }
+    assert_response :success
+  end
+
+  # Spielgemeinschaft: Der VM des Partnervereins darf, das Token haengt aber
+  # am Stammverein der Mannschaft, damit es eines je Verein bleibt.
+  test 'Vereinsmanager des Partnervereins einer Spielgemeinschaft erzeugt das Token des Stammvereins' do
+    partner = create(:club)
+    @guest.update!(syndicate: true, syndicate_clubs: [partner.id])
+    login(create(:user, :vm, club_id: partner.id))
+
+    post url
+
+    assert_response :created
+    assert_equal @guest_club.id, GameDayOverlayReadLink.sole.club_id
+  end
+
+  test 'ein Spieltag mit Lesetoken laesst sich loeschen' do
+    GameDayOverlayReadLink.generate!(game_day: @game_day, club: @guest_club, created_by: create(:user, :admin))
+    @game_day.games.destroy_all
+
+    assert_difference -> { GameDayOverlayReadLink.count }, -1 do
+      @game_day.destroy!
+    end
   end
 
   private

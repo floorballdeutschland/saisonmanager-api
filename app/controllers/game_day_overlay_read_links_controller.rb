@@ -31,6 +31,12 @@ class GameDayOverlayReadLinksController < ApplicationController
         }
       end
     ), status: :created
+  rescue ActiveRecord::RecordNotUnique
+    # Zwei gleichzeitige Anfragen fuer denselben Verein: Der eindeutige Index
+    # laesst nur eine durch. Die andere bekommt einen verstaendlichen Hinweis
+    # statt eines Serverfehlers.
+    render json: { error: 'Der Zugang wurde gerade gleichzeitig erzeugt. Bitte Status neu laden.' },
+           status: :conflict
   end
 
   # GET user/game_days/:game_day_id/teams/:team_id/overlay_read_link
@@ -80,9 +86,13 @@ class GameDayOverlayReadLinksController < ApplicationController
     (Array(ph[:vm]).map(&:to_i) & @team.all_club_ids.compact.map(&:to_i)).any?
   end
 
-  # Der Verein, an dem das Token haengt. Bei einer Spielgemeinschaft der
-  # Stammverein der Mannschaft: Zwei Vereinsmanager derselben Gemeinschaft
-  # teilen sich also ein Token, statt sich gegenseitig eines zu entwerten.
+  # Der Verein, an dem das Token haengt: der Stammverein der Mannschaft, auch
+  # bei einer Spielgemeinschaft. Alle, die fuer Mannschaften dieses Vereins
+  # am Spieltag zustaendig sind (auch der VM des Partnervereins einer
+  # Spielgemeinschaft und die TM zweier Mannschaften desselben Vereins),
+  # teilen sich damit EIN Token: Neu erzeugen oder Zurueckziehen trifft es
+  # fuer alle. So gewollt (eines je Verein und Spieltag); die Oberflaeche
+  # sagt es dazu.
   def club
     @club ||= @team.club
   end

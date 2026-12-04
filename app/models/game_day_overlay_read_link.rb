@@ -10,7 +10,9 @@
 #
 # Eines je Verein und Spieltag, nicht eines je Spieltag: An einem
 # Turnierspieltag spielen mehrere Gaeste, und ein Verein soll das Token eines
-# anderen nicht durch Neuerzeugen entwerten koennen.
+# ANDEREN Vereins nicht durch Neuerzeugen entwerten koennen. Innerhalb eines
+# Vereins teilen sich alle Zustaendigen das eine Token (siehe
+# GameDayOverlayReadLinksController#club).
 class GameDayOverlayReadLink < ApplicationRecord
   include GameDayLinkWindow
 
