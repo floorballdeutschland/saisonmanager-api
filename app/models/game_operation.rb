@@ -101,10 +101,8 @@ class GameOperation < ApplicationRecord
     leagues.map(&:games).flatten.sort_by { |i| i.game_number.to_i }
   end
 
-  # Sechs statt fuenf (feedback#79): Beim Bundesspielbetrieb stehen die
-  # Ligen in der Reihenfolge 1. FBL Herren, 1. FBL Damen, 2. FBL Nord/West,
-  # 2. FBL Sued/Ost, FD-Pokal Herren, FD-Pokal Damen. Mit fuenf fiel der
-  # Damen-Pokal als einziger Wettbewerb aus der Startseite.
+  # Sechs statt fuenf (feedback#79): Beim Bundesspielbetrieb stand der
+  # FD-Pokal Damen 2026/27 an sechster Stelle und fiel aus der Startseite.
   TOP_LEAGUES_COUNT = 6
 
   def top_leagues
