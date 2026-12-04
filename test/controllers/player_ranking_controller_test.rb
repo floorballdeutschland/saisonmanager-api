@@ -35,18 +35,22 @@ class PlayerRankingControllerTest < ActionDispatch::IntegrationTest
   end
 
   # goals: [[torschuetze, vorlage], ...] als Trikotnummern der Heimmannschaft.
-  def play(league, goals:, numbers: { 7 => @anna, 9 => @berta })
+  def play(league, goals:, numbers: { 7 => @anna, 9 => @berta }, penalties: [], ended: true)
     game_day = create(:game_day, league:)
     events = goals.each_with_index.map do |(scorer, assist), i|
       { 'period' => 1, 'home_goals' => i + 1, 'guest_goals' => 0, 'home_number' => scorer,
         'home_assist' => assist, 'row' => i + 1 }.compact
+    end
+    penalties.each_with_index do |(number, mapping), i|
+      events << { 'period' => 1, 'penalty_id' => 1, 'penalty_mapping' => mapping,
+                  'home_number' => number, 'row' => 100 + i }
     end
     lineup = numbers.map do |number, player|
       { 'player_id' => player.id, 'player_firstname' => player.first_name,
         'player_name' => player.last_name, 'trikot_number' => number }
     end
     Game.create!(game_day:, home_team: create(:team, league:), guest_team: create(:team, league:),
-                 started: true, ended: true, forfait: 0, overtime: false, legacy: false,
+                 started: true, ended:, forfait: 0, overtime: false, legacy: false,
                  events:, players: { 'home' => lineup, 'guest' => [] })
   end
 
@@ -110,7 +114,7 @@ class PlayerRankingControllerTest < ActionDispatch::IntegrationTest
     berta = entry_for(body, @berta)
     assert_equal 3, berta['goals']
     assert_equal(['Damen 18'], berta['teams'].map { |t| t['league_name'] })
-    assert_equal 18, body['season_id']
+    assert_equal({ 'season_id' => 18 }, body['filters'])
   end
 
   test 'Filter nach Spielbetrieb, Geschlecht und Feldgroesse' do
@@ -186,5 +190,100 @@ class PlayerRankingControllerTest < ActionDispatch::IntegrationTest
   test 'Spieler nur aus Ligen ohne Scorerliste sind nicht auffindbar' do
     get '/api/v2/players/search', params: { q: 'Jugend' }, headers: { 'X-Api-Key' => API_KEY }
     assert_empty response.parsed_body
+  end
+
+  # Im Testlauf ist der Cache ein Null-Store. Ob die beiden Schalter am
+  # GEFUELLTEN Cache vorbei wirken, zeigt nur ein echter Speicher.
+  test 'Ausblenden, Wiedereinblenden und enable_scorer wirken trotz gefuelltem Cache sofort' do
+    Rails.stub(:cache, ActiveSupport::Cache::MemoryStore.new) do
+      # Ausgeblendet, BEVOR der Cache gebaut wird: Genau dann stand der leere
+      # Nachname frueher fuer eine Woche in den Rohzeilen.
+      set_hidden(@berta, Time.current)
+      assert_equal '', entry_for(ranking, @berta)['last_name']
+
+      set_hidden(@berta, nil)
+      assert_equal 'Schulz', entry_for(ranking, @berta)['last_name']
+      get '/api/v2/players/search', params: { q: 'Schulz' }, headers: { 'X-Api-Key' => API_KEY }
+      assert_equal([@berta.id], response.parsed_body.map { |hit| hit['player_id'] })
+
+      set_hidden(@berta, Time.current)
+      assert_equal '', entry_for(ranking, @berta)['last_name']
+      get '/api/v2/players/search', params: { q: 'Schulz' }, headers: { 'X-Api-Key' => API_KEY }
+      assert_empty response.parsed_body
+
+      League.find_by(name: 'KF Herren').update!(enable_scorer: false)
+      assert_equal 3, entry_for(ranking, @anna)['goals']
+    end
+  end
+
+  # Wie der Schalter in der Verwaltung: setzen und den Namens-Cache leeren.
+  def set_hidden(player, value)
+    player.update!(public_last_name_hidden_at: value)
+    PublicPlayerNames.flush!
+    Current.reset
+  end
+
+  test 'ein angemeldeter Browser bekommt nichts, auch nicht mit Schluessel' do
+    post '/api/v2/login', params: { username: create(:user, :admin).user_name, password: 'password123' }
+    assert_response :success
+
+    get '/api/v2/scorer_ranking', headers: { 'X-Api-Key' => API_KEY }
+    assert_response :forbidden
+    get '/api/v2/players/search', params: { q: 'Anna' }
+    assert_response :forbidden
+  end
+
+  test 'die Suche verlangt ebenfalls Schluessel mit detailed_stats' do
+    get '/api/v2/players/search', params: { q: 'Anna' }
+    assert_response :unauthorized
+
+    raw_key, = ApiKey.generate(name: 'Ohne Paket', rate_limit: 60)
+    get '/api/v2/players/search', params: { q: 'Anna' }, headers: { 'X-Api-Key' => raw_key }
+    assert_response :forbidden
+  end
+
+  test 'Strafminuten wie in der Spielerstatistik, Matchstrafe 25' do
+    league = create(:league, game_operation: @go, season_id: '15', enable_scorer: true)
+    play(league, goals: [[7, nil]], penalties: [[7, 'penalty_2'], [7, 'penalty_ms_full']])
+
+    assert_equal 27, entry_for(ranking(season_id: 15), @anna)['penalty_minutes']
+  end
+
+  test 'nicht beendete Spiele zaehlen nicht' do
+    league = create(:league, game_operation: @go, season_id: '15', enable_scorer: true)
+    play(league, goals: [[7, nil]], ended: false)
+
+    assert_equal 0, ranking(season_id: 15)['total']
+  end
+
+  test 'nach einem geteilten Platz geht es mit dem uebernaechsten weiter' do
+    league = create(:league, game_operation: @go, season_id: '16', enable_scorer: true)
+    dora = create(:player, first_name: 'Dora', last_name: 'Dritte')
+    play(league, goals: [[7, nil], [9, nil], [9, nil], [7, nil], [3, nil]],
+                 numbers: { 7 => @anna, 9 => @berta, 3 => dora })
+
+    assert_equal([1, 1, 3], ranking(season_id: 16)['entries'].map { |e| e['position'] })
+  end
+
+  test 'Blaettern ueber das Ende hinaus und zu grosse Werte' do
+    assert_empty ranking(page: 5)['entries']
+    assert_empty ranking(page: '100000000000000000000')['entries']
+    assert_equal 200, ranking(per_page: 5000)['per_page']
+  end
+
+  test 'ungueltige Filter werden abgewiesen statt eine leere Liste zu liefern' do
+    [{ season_id: 'abc' }, { game_operation_id: 'x' }, { female: 'w' }, { field_size: 'XY' },
+     { sort: 'tore' }, { page: 'eins' }].each do |params|
+      get '/api/v2/scorer_ranking', params:, headers: { 'X-Api-Key' => API_KEY }
+      assert_response :bad_request, params.inspect
+    end
+  end
+
+  test 'Ligen ohne Angabe zum Geschlecht zaehlen bei female=false mit' do
+    league = create(:league, game_operation: @go, season_id: '15', enable_scorer: true)
+    league.update_column(:female, nil)
+    play(league, goals: [[9, nil]], numbers: { 9 => @berta })
+
+    assert_equal([@berta.id], ranking(season_id: 15, female: 'false')['entries'].map { |e| e['player_id'] })
   end
 end
