@@ -41,7 +41,48 @@ class TransferRequest < ApplicationRecord
   validates :rejection_reason, presence: true, if: -> { status.in?(%w[rejected_by_club rejected_by_lv]) }
   validates :revocation_reason, presence: true, if: -> { status == 'revoked' }
 
-  before_create :generate_player_confirmation_token
+  before_create :issue_player_confirmation_token!
+
+  # Klartext des Bestaetigungslinks der Person. Nur im Speicher und nur fuer
+  # den Mailversand: In der Datenbank steht allein der SHA-256-Digest
+  # (`player_confirmation_token_digest`), wie bei allen anderen Tokens im
+  # Projekt. Wer die Datenbank lesen kann, kann damit nicht zustimmen.
+  attr_reader :player_confirmation_token
+
+  def self.player_confirmation_token_digest_for(token)
+    Digest::SHA256.hexdigest(token)
+  end
+
+  # Ein leeres oder fehlendes Token findet nie etwas. Ohne die Pruefung traefe
+  # die Suche nach `nil` jeden beendeten Antrag, dessen Digest geleert wurde.
+  def self.find_by_player_confirmation_token(token)
+    return nil unless token.is_a?(String) && token.present?
+
+    find_by(player_confirmation_token_digest: player_confirmation_token_digest_for(token))
+  end
+
+  # Link auf die Bestaetigungsseite im Frontend. Die Seite zeigt, worum es
+  # geht, und entscheidet erst auf Klick (POST), damit ein vorab abrufender
+  # Mail-Scanner nichts ausloest.
+  def self.player_confirmation_url(token, decision)
+    "#{FrontendUrl.base}/transfer-bestaetigung?#{{ token:, decision: }.to_query}"
+  end
+
+  # Erzeugt einen neuen Bestaetigungslink und gibt den Klartext zurueck. Ein
+  # vorher ausgegebener Link wird damit ungueltig: Sein Klartext ist nirgends
+  # mehr bekannt, eine zweite Mail mit demselben Link ist also nicht moeglich.
+  # Bei einem gespeicherten Antrag per update_columns, damit der Aufruf aus dem
+  # Mailer weder Validierungen noch updated_at beruehrt.
+  def issue_player_confirmation_token!
+    raw = SecureRandom.urlsafe_base64(32)
+    digest = self.class.player_confirmation_token_digest_for(raw)
+    if persisted?
+      update_columns(player_confirmation_token_digest: digest)
+    else
+      self.player_confirmation_token_digest = digest
+    end
+    @player_confirmation_token = raw
+  end
 
   # Die Status, in denen ein Vorgang noch etwas von jemandem will. `scheduled`
   # gehoert dazu: vollstaendig genehmigt, aber erst mit dem Wirksamkeitsdatum
@@ -125,7 +166,7 @@ class TransferRequest < ApplicationRecord
         next false unless tr.status.in?(%w[pending_club pending_player pending_lv scheduled])
 
         tr.update!(status: 'withdrawn', withdrawn_by: user_id, withdrawn_at: Time.current,
-                   player_confirmation_token: nil)
+                   player_confirmation_token_digest: nil)
       end
     end
   end
@@ -139,7 +180,7 @@ class TransferRequest < ApplicationRecord
       lock!
       return unless status.in?(%w[pending_club pending_player pending_lv])
 
-      update!(status: 'expired', player_confirmation_token: nil)
+      update!(status: 'expired', player_confirmation_token_digest: nil)
     end
   end
 
@@ -241,7 +282,7 @@ class TransferRequest < ApplicationRecord
         status: 'approved',
         approved_by_lv_user_id: approved_by_lv_user_id || user_id,
         lv_approved_at: lv_approved_at || Time.current,
-        player_confirmation_token: nil
+        player_confirmation_token_digest: nil
       )
     end
 
@@ -267,7 +308,7 @@ class TransferRequest < ApplicationRecord
         status: 'approved',
         approved_by_lv_user_id: user_id,
         lv_approved_at: Time.current,
-        player_confirmation_token: nil
+        player_confirmation_token_digest: nil
       )
     end
 
@@ -292,7 +333,7 @@ class TransferRequest < ApplicationRecord
         revoked_by: user_id,
         revoked_at: Time.current,
         revocation_reason: reason,
-        player_confirmation_token: nil
+        player_confirmation_token_digest: nil
       )
     end
 
@@ -364,12 +405,8 @@ class TransferRequest < ApplicationRecord
       next false unless release.status.in?(%w[pending_club pending_player pending_lv scheduled])
 
       release.update!(status: 'withdrawn', withdrawn_by: user_id, withdrawn_at: Time.current,
-                      player_confirmation_token: nil)
+                      player_confirmation_token_digest: nil)
     end
-  end
-
-  def generate_player_confirmation_token
-    self.player_confirmation_token = SecureRandom.urlsafe_base64(32)
   end
 
   def add_secondary_club_membership!(user_id)

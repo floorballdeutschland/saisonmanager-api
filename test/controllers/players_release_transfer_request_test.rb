@@ -36,7 +36,7 @@ class PlayersReleaseTransferRequestTest < ActionDispatch::IntegrationTest
     assert_equal @admin.id, tr.approved_by_lv_user_id
     assert_not_nil tr.lv_approved_at
     assert_equal 18, tr.season_id
-    assert_nil tr.player_confirmation_token,
+    assert_nil tr.player_confirmation_token_digest,
                'der Bestätigungslink gehört zu einem laufenden Antrag'
     assert_nil tr.approved_by_club_user_id,
                'einen Freigabeschritt des abgebenden Vereins hat es nicht gegeben'
