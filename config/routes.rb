@@ -70,6 +70,10 @@ Rails.application.routes.draw do
       get 'teams/:id/stats', to: 'teams#stats'
       get 'teams/:id/matches', to: 'teams#matches'
       get 'players/:id/stats', to: 'players#stats'
+      # Rangliste ueber Ligen und Saisons und Spielersuche (feedback#81). Nur
+      # API-Schluessel mit Zusatzpaket detailed_stats, siehe PlayerRankingController.
+      get 'players/search', to: 'player_ranking#search'
+      get 'scorer_ranking', to: 'player_ranking#ranking'
 
       # Kalender-Abos (ICS). Sie liegen hier unter api/v2 und nicht auf
       # Wurzelebene wie die Routen weiter oben, weil nginx ausschließlich /api

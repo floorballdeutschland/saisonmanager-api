@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- **Scorer-Rangliste über Ligen und Saisons und Spielersuche** (feedback#81): `GET scorer_ranking` summiert Spiele, Tore, Vorlagen, Punkte und Strafminuten je Spieler über alle Ligen im Filter. Filter: `season_id` (ohne Angabe die ganze Laufbahn), `game_operation_id`, `female`, `field_size`; sortierbar nach `points`, `goals`, `assists`, blätterbar (`page`, `per_page` bis 200). Mit Saisonfilter trägt jeder Eintrag seine Mannschaften und Ligen. `GET players/search?q=` sucht ab drei Zeichen über den ausgegebenen Namen (höchstens 20 Treffer) und nennt die letzte Saison mit Mannschaft und Liga. Beide nur für API-Schlüssel mit dem Zusatzpaket `detailed_stats`; die anonyme Website-Sitzung und angemeldete Nutzer bekommen 403. Ligen ohne Scorerliste (`enable_scorer`, U13 und jünger) zählen nicht mit, ein ausgeblendeter Nachname ist weder sichtbar noch suchbar. Die Zahlen je Saison werden gecacht (abgeschlossene Saisons eine Woche, laufende 15 Minuten); der erste Abruf ohne Saisonfilter rechnet alle Saisons und dauert entsprechend.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu
