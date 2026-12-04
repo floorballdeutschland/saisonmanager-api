@@ -16,7 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Behoben
 
-- **Reparaturfunktionen für doppelte Lizenzen und abgeschlossene Spielberichte**: Beide Funktionen nehmen Änderungen nur noch über einen schreibenden Aufruf an. Die Lizenzreparatur steht jetzt der Administration und der für die Person zuständigen Spielbetriebskommission zu, statt an einzelnen Benutzerkonten zu hängen.
+- **Reparaturfunktionen für doppelte Lizenzen und abgeschlossene Spielberichte**: Beide Funktionen nehmen Änderungen nur noch über einen schreibenden Aufruf an. Die Lizenzreparatur steht jetzt nur der Administration zu, statt an einzelnen Benutzerkonten zu hängen.
 
 ## [2.10.0] - 2026-11-30
 

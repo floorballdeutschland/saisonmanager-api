@@ -560,13 +560,15 @@ class PlayersController < ApplicationController
     end
   end
 
+  # Nur Admins: fix_player_licenses! behaelt je Mannschaft den ersten Eintrag und
+  # verwirft spaetere ohne Blick auf Status und Historie. Ein falscher Aufruf
+  # loescht damit still eine genehmigte Lizenz.
   def handle_license_doublication
-    player = Player.find(params[:id])
-    ph = user_permission_hash
-    unless ph[:admin].present? || sbk_can_access_player?(ph, player)
+    unless user_permission_hash[:admin].present?
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
+    player = Player.find(params[:id])
     player.fix_player_licenses!
     render json: { success: true }
   end

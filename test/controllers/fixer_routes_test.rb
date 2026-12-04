@@ -39,16 +39,18 @@ class FixerRoutesTest < ActionDispatch::IntegrationTest
     assert_equal 1, @player.reload.licenses.size
   end
 
-  test 'zustaendige SBK darf reparieren, fremde SBK nicht' do
+  # Die Reparatur behaelt je Mannschaft den ersten Eintrag und verwirft spaetere,
+  # ohne auf Status oder Historie zu schauen. Deshalb nur Admins, auch nicht die
+  # zustaendige SBK.
+  test 'SBK darf nicht reparieren, auch nicht die zustaendige' do
     login_as(create(:user, :sbk_scoped, game_operation_id: create(:game_operation).id))
     post fix_path, as: :json
     assert_response :forbidden
-    assert_equal 2, @player.reload.licenses.size
 
     login_as(create(:user, :sbk_scoped, game_operation_id: @game_operation.id))
     post fix_path, as: :json
-    assert_response :success
-    assert_equal 1, @player.reload.licenses.size
+    assert_response :forbidden
+    assert_equal 2, @player.reload.licenses.size
   end
 
   # Der Benutzername allein berechtigt nicht mehr: ein Konto ohne Rolle, das so
