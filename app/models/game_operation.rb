@@ -101,11 +101,17 @@ class GameOperation < ApplicationRecord
     leagues.map(&:games).flatten.sort_by { |i| i.game_number.to_i }
   end
 
+  # Sechs statt fuenf (feedback#79): Beim Bundesspielbetrieb stehen die
+  # Ligen in der Reihenfolge 1. FBL Herren, 1. FBL Damen, 2. FBL Nord/West,
+  # 2. FBL Sued/Ost, FD-Pokal Herren, FD-Pokal Damen. Mit fuenf fiel der
+  # Damen-Pokal als einziger Wettbewerb aus der Startseite.
+  TOP_LEAGUES_COUNT = 6
+
   def top_leagues
     # Mit Vorladen: short_hash ruft je Liga full_hash, das über resolved_logo
     # und resolved_banner bis zum Landesverband greift. Diese Antwort steckt in
     # /api/v2/init, dem ersten Abruf jedes Seitenaufbaus.
-    leagues.current_season.with_resolved_media_includes.first(5)
+    leagues.current_season.with_resolved_media_includes.first(TOP_LEAGUES_COUNT)
   end
 
   # Ansetzungsmodus dieses Spielbetriebs (:none/:club/:person). Die Schalter
