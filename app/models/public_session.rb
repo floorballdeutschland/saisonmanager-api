@@ -58,10 +58,9 @@ class PublicSession
   # Spiel, Statistik und Highlights ab, macht mit Seitenwechseln grob 6 bis 10
   # Abrufe pro Minute und Gerät. 3000 tragen damit 300 bis 500 Zuschauer
   # hinter EINER Adresse (Hallen-WLAN, Vereins-NAT, Carrier-NAT im
-  # Mobilfunk). Angemeldete Admins und SBK zählen nicht mit (siehe
-  # rack_attack.rb), ebenso wenig die Overlays mit eigenem Topf; die
-  # Sekretariats-Tablets ohne Konto schon, die liegen aber bei wenigen Abrufen
-  # pro Minute. Ein einzelnes Netz bleibt damit bei 50 Abrufen pro Sekunde,
+  # Mobilfunk). Angemeldete, Overlays, Sekretariats-Tablets mit gültigem
+  # Token und die Anmeldung selbst zählen in eigenen Töpfen (siehe
+  # rack_attack.rb). Ein einzelnes Netz bleibt damit bei 50 Abrufen pro Sekunde,
   # gut einem Drittel dessen, was die Maschine schafft.
   #
   # Bei einem sehr großen Finale im Hallen-WLAN kann die Grenze knapp werden.

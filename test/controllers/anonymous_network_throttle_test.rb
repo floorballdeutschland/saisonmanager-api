@@ -104,8 +104,8 @@ class AnonymousNetworkThrottleTest < ActionDispatch::IntegrationTest
   end
 
   # Admins hinter dem Vereins-NAT sollen die Zuschauer derselben Adresse nicht
-  # ausbremsen. Die Anmeldung selbst ist noch anonym und zaehlt einmal.
-  test 'angemeldete Nutzer zaehlen nicht' do
+  # ausbremsen; sie zaehlt 'user/id' (Tests weiter unten).
+  test 'angemeldete Nutzer zaehlen nicht in den Netz-Topf' do
     user = create(:user, :admin)
     with_low_limit do
       post '/api/v2/login', params: { username: user.user_name, password: 'password123' },
@@ -128,10 +128,10 @@ class AnonymousNetworkThrottleTest < ActionDispatch::IntegrationTest
     end
   end
 
-  # Overlays fragen im Sekundentakt und haben den eigenen Topf 'overlay/token'.
-  # Ein voller Liveticker in derselben Halle darf die Anzeigetafel nicht
-  # anhalten.
-  test 'Overlay-Abrufe zaehlen nicht in den Topf' do
+  # Overlays fragen im Sekundentakt und haben eigene Toepfe ('overlay/net',
+  # 'overlay/token'). Ein voller Liveticker in derselben Halle darf die
+  # Anzeigetafel nicht anhalten.
+  test 'Overlay-Abrufe zaehlen nicht in den Netz-Topf' do
     with_low_limit do
       (LIMIT * 3).times do
         get '/api/v2/public/overlay/live', params: { token: 'x' }, env: { 'REMOTE_ADDR' => '203.0.113.7' }
@@ -157,5 +157,150 @@ class AnonymousNetworkThrottleTest < ActionDispatch::IntegrationTest
   test 'die echte Grenze traegt einen vollen Liveticker hinter einer Adresse' do
     assert_equal PublicSession::ANONYMOUS_LIMIT_PER_NETWORK_PER_MINUTE, PublicSession.anonymous_limit_per_network
     assert_operator PublicSession.anonymous_limit_per_network, :>=, 1200
+  end
+
+  # --- Anmeldung und Sekretariat bei ausgeschoepftem Netz-Topf -------------
+
+  def exhaust_network
+    (LIMIT + 1).times { fetch }
+    assert_response :too_many_requests
+  end
+
+  # Ein volles Hallen-WLAN (oder ein absichtlich ausgeschoepfter Topf) darf
+  # niemanden am Anmelden hindern. Die Anmeldung hat eigene, engere Toepfe.
+  test 'die Anmeldung zaehlt nicht in den Netz-Topf' do
+    user = create(:user, :admin)
+    with_low_limit do
+      exhaust_network
+
+      post '/api/v2/login', params: { username: user.user_name, password: 'password123' },
+                            env: { 'REMOTE_ADDR' => '203.0.113.7' }
+
+      assert_response :success
+    end
+  end
+
+  test 'das Einloesen des Sekretariats-Codes zaehlt nicht in den Netz-Topf' do
+    with_low_limit do
+      exhaust_network
+
+      post '/api/v2/public/secretary/redeem', params: { code: '2345ABCD' }, env: { 'REMOTE_ADDR' => '203.0.113.7' }
+
+      assert_not_equal 429, response.status
+    end
+  end
+
+  def secretary_token
+    _link, raw_token, = GameDaySecretaryLink.generate!(game_days: [create(:game_day)], created_by: create(:user))
+    assert GameDaySecretaryLink.find_by_token(raw_token), 'Vorbedingung: Token gilt'
+    raw_token
+  end
+
+  # Das Tablet am Spieltisch darf nicht an den Zuschauern derselben Halle
+  # scheitern.
+  test 'ein gueltiger Sekretariats-Token zaehlt nicht in den Netz-Topf' do
+    token = secretary_token
+    with_low_limit do
+      exhaust_network
+
+      fetch(headers: { 'X-Secretary-Token' => token })
+
+      assert_not_equal 429, response.status
+    end
+  end
+
+  test 'ein erfundener Sekretariats-Token umgeht den Netz-Topf nicht' do
+    with_low_limit do
+      exhaust_network
+
+      fetch(headers: { 'X-Secretary-Token' => 'erfunden' })
+
+      assert_response :too_many_requests
+    end
+  end
+
+  test 'ein gueltiger Sekretariats-Token hat seine eigene Grenze' do
+    token = secretary_token
+    Rack::Attack.stub(:secretary_token_limit_per_minute, LIMIT) do
+      with_low_limit do
+        LIMIT.times { fetch(headers: { 'X-Secretary-Token' => token }) }
+        assert_not_equal 429, response.status
+
+        fetch(headers: { 'X-Secretary-Token' => token })
+
+        assert_response :too_many_requests
+      end
+    end
+  end
+
+  # --- Angemeldete je Konto ('user/id') ------------------------------------
+
+  def login_as(user)
+    post '/api/v2/login', params: { username: user.user_name, password: 'password123' },
+                          env: { 'REMOTE_ADDR' => '203.0.113.7' }
+    assert_response :success
+  end
+
+  # Ein gueltig signiertes Cookie ist kein Freibrief: Jedes Konto, auch das
+  # eines Vereins- oder Teammanagers, hat seine eigene Grenze.
+  test 'Angemeldete werden je Konto gedrosselt' do
+    user = create(:user, :admin)
+    Rack::Attack.stub(:user_limit_per_minute, LIMIT) do
+      with_low_limit do
+        login_as(user)
+        LIMIT.times { fetch }
+        assert_response :success
+
+        fetch
+
+        assert_response :too_many_requests
+      end
+    end
+  end
+
+  test 'ein zweites Konto hinter derselben Adresse bleibt unberuehrt' do
+    first = create(:user, :admin)
+    second = create(:user, :admin)
+    Rack::Attack.stub(:user_limit_per_minute, LIMIT) do
+      with_low_limit do
+        login_as(first)
+        (LIMIT + 1).times { fetch }
+        assert_response :too_many_requests
+
+        cookies.delete('user_id')
+        login_as(second)
+        fetch
+
+        assert_response :success
+      end
+    end
+  end
+
+  test 'die echte Kontogrenze liegt ueber der Grenze je Sitzung' do
+    assert_operator Rack::Attack.user_limit_per_minute, :>=, PublicSession::RATE_LIMIT_PER_MINUTE
+  end
+
+  # --- Overlays je Netz ('overlay/net') ------------------------------------
+
+  # 'overlay/token' zaehlt je Token-Wert; wechselnde, erfundene Tokens liefen
+  # dort jedes Mal in einen frischen Topf.
+  test 'Overlay-Abrufe mit wechselnden Tokens werden je Netz gedrosselt' do
+    Rack::Attack.stub(:overlay_limit_per_network, LIMIT) do
+      with_low_limit do
+        LIMIT.times { |i| get '/api/v2/public/overlay/live', params: { token: "t#{i}" }, env: { 'REMOTE_ADDR' => '2001:db8:1:2::1' } }
+        assert_not_equal 429, response.status
+
+        get '/api/v2/public/overlay/live', params: { token: 'neu' }, env: { 'REMOTE_ADDR' => '2001:db8:1:2::2' }
+        assert_response :too_many_requests
+
+        get '/api/v2/public/overlay/live', params: { token: 'neu' }, env: { 'REMOTE_ADDR' => '2001:db8:1:3::1' }
+
+        assert_not_equal 429, response.status
+      end
+    end
+  end
+
+  test 'die echte Overlay-Grenze traegt mehrere Regie-Rechner im Sekundentakt' do
+    assert_operator Rack::Attack.overlay_limit_per_network, :>=, 4 * 300
   end
 end

@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Verbessert
 
-- **Zusätzliche Abrufgrenze je Netz für die öffentliche Website**: Neben der Grenze je anonymer Sitzung gilt jetzt eine gemeinsame Obergrenze für alle anonymen Abrufe aus einem Netz (3000 pro Minute). Angemeldete Nutzer, gültige API-Keys und die Livestream-Overlays zählen nicht mit. IPv6-Netze (/64) werden außerdem bei allen Drosseln gemeinsam gezählt, nicht mehr nur bei Anmeldung, Mail-Auslösern und Sitzungsausgabe.
+- **Zusätzliche Abrufgrenze je Netz für die öffentliche Website**: Neben der Grenze je anonymer Sitzung gilt jetzt eine gemeinsame Obergrenze für alle anonymen Abrufe aus einem Netz (3000 pro Minute). Gültige API-Keys zählen nicht mit; Angemeldete (600 pro Minute je Konto), Livestream-Overlays (1200 pro Minute je Netz) und das Spielsekretariat mit gültigem Link (600 pro Minute je Link) haben eigene Grenzen, und Anmeldung sowie Einlösen des Sekretariats-Codes bleiben auch bei ausgeschöpfter Netzgrenze möglich. IPv6-Netze (/64) werden außerdem bei allen Drosseln gemeinsam gezählt, nicht mehr nur bei Anmeldung, Mail-Auslösern und Sitzungsausgabe.
 
 ## [2.10.0] - 2026-11-30
 

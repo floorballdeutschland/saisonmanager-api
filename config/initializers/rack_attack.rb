@@ -368,7 +368,8 @@ module Rack
     # gar nicht über sie. Die Anmeldung wird dabei über die Signatur geprüft und
     # nicht nur über das Vorhandensein des Cookies. Sonst genügte ein
     # erfundenes `user_id`, um am Topf vorbeizukommen, während der Controller
-    # den Request trotzdem über die Sitzung annimmt.
+    # den Request trotzdem über die Sitzung annimmt. Angemeldete zählt
+    # stattdessen 'user/id' weiter unten.
     throttle('public-session/id',
              limit: ->(_req) { ::PublicSession::RATE_LIMIT_PER_MINUTE },
              period: 1.minute) do |req|
@@ -390,41 +391,117 @@ module Rack
     # nichts kostet und die Adresse das Einzige ist, was ein Absender nicht
     # beliebig vervielfachen kann.
     #
-    # Nicht gezählt wird:
+    # Nicht hier gezählt wird, was einen eigenen Topf hat:
     #
-    # - wer einen GÜLTIGEN API-Key schickt. Keys mit eigener Grenze zählt
-    #   'api/key' weiter unten, Keys ohne Grenze (Prerender, Lasttests,
-    #   Partner nach Vereinbarung) sind bewusst unbegrenzt. Ein bloßer
-    #   Header genügt nicht: Ein erfundener Key schaltete sonst diese Grenze
-    #   ab, während der Controller den Request über die Sitzung annimmt.
-    # - wer angemeldet ist. Geprüft wird die SIGNATUR des user_id-Cookies,
-    #   wie bei 'public-session/id', nicht nur sein Vorhandensein (das ließe
-    #   sich mit einem erfundenen Cookie vortäuschen). Die Prüfung ist ein
-    #   HMAC über einen kurzen Wert und kostet keine Datenbankabfrage.
-    #   Admins und Vereinsmanager hinter einem Vereins-NAT bremsen damit die
-    #   Zuschauer derselben Adresse nicht aus und umgekehrt.
-    # - die Overlays (OVERLAY_PATH_PREFIX). Sie fragen in OBS im Sekundentakt
-    #   ab, oft aus derselben Halle wie die Zuschauer, und haben mit
-    #   'overlay/token' eine eigene Grenze je Token. Hier mitgezählt, könnte
-    #   ein voller Liveticker mitten in der Übertragung die Anzeigetafel
-    #   anhalten.
+    # - ein GÜLTIGER API-Key. Keys mit eigener Grenze zählt 'api/key' weiter
+    #   unten, Keys ohne Grenze (Prerender, Lasttests, Partner nach
+    #   Vereinbarung) sind bewusst unbegrenzt. Ein bloßer Header genügt nicht:
+    #   Ein erfundener Key schaltete sonst diese Grenze ab, während der
+    #   Controller den Request über die Sitzung annimmt.
+    # - Angemeldete, über die SIGNATUR des user_id-Cookies (nicht dessen
+    #   bloßes Vorhandensein), ein HMAC ohne Datenbankabfrage. Sie zählt
+    #   'user/id' je Konto. Admins hinter einem Vereins-NAT bremsen so die
+    #   Zuschauer derselben Adresse nicht aus und umgekehrt, und ein Konto
+    #   bekommt trotzdem keinen unbegrenzten Zugang.
+    # - Overlays (OVERLAY_PATH_PREFIX), gezählt in 'overlay/net' und
+    #   'overlay/token'. Ein voller Liveticker in derselben Halle soll nicht
+    #   mitten in der Übertragung die Anzeigetafel anhalten.
+    # - ein GÜLTIGER Sekretariats-Token im Header, gezählt in
+    #   'secretary/token'. Sonst bekäme das Tablet am Spieltisch 429 auf
+    #   Spielberichtseinträge, sobald das Hallen-WLAN den Topf ausschöpft.
+    # - Anmeldung und Einlösen des Sekretariats-Codes. Beide haben eigene,
+    #   viel engere Töpfe je Netz; hier mitgezählt, könnte ein ausgeschöpfter
+    #   Topf (auch absichtlich) jede Anmeldung in der Halle verhindern.
     #
-    # Kalender und Sekretariats-Link (ohne Konto) zählen mit; beide liegen weit
-    # unter der Grenze, und der Kalender hat zusätzlich seinen eigenen Topf.
-    #
-    # Reihenfolge der Prüfungen nach Kosten: Pfad, dann Key (Cache), zuletzt
-    # die Cookie-Signatur.
+    # Reihenfolge der Prüfungen nach Kosten: Pfad, Key (Cache), Cookie-Signatur,
+    # zuletzt der Sekretariats-Token (Cache, sonst eine Abfrage).
     ANONYMOUS_THROTTLED_PATH = %r{\A/+api/+v2/}
+
+    def self.anonymous_api_request?(req)
+      return false unless req.path.match?(ANONYMOUS_THROTTLED_PATH)
+      return false if req.path.start_with?(OVERLAY_PATH_PREFIX)
+      return false if req.post? && (req.path.match?(LOGIN_PATH) || req.path.start_with?(SECRETARY_REDEEM_PATH))
+      return false if ApiKey.cached_meta(req.get_header('HTTP_X_API_KEY'))
+      return false if signed_user_id(req)
+
+      true
+    end
+
+    def self.signed_user_id(req)
+      ActionDispatch::Request.new(req.env).cookie_jar.signed[:user_id]
+    end
+
+    # Den Token liest nur der Header, wie ihn der Interceptor des Frontends
+    # setzt. Ein Token im Query-String zählt als anonym; den Body anzufassen
+    # verbietet sich hier (siehe 'overlay/token').
+    def self.secretary_throttle_key(req)
+      ::GameDaySecretaryLink.throttle_key_for(req.get_header('HTTP_X_SECRETARY_TOKEN'))
+    end
 
     throttle('anonymous/net',
              limit: ->(_req) { ::PublicSession.anonymous_limit_per_network },
              period: 1.minute) do |req|
-      next unless req.path.match?(ANONYMOUS_THROTTLED_PATH)
-      next if req.path.start_with?(OVERLAY_PATH_PREFIX)
-      next if ApiKey.cached_meta(req.get_header('HTTP_X_API_KEY'))
-      next if ActionDispatch::Request.new(req.env).cookie_jar.signed[:user_id]
+      next unless anonymous_api_request?(req)
+      next if secretary_throttle_key(req)
 
       ::PublicSession.issuer_key(req.ip)
+    end
+
+    # Angemeldete, je Konto. Ohne diesen Topf wäre jedes gültig signierte
+    # Cookie, auch das eines Vereins- oder Teammanagers oder eines
+    # archivierten Kontos, ein Freibrief an allen Grenzen je Netz und je
+    # Sitzung vorbei.
+    #
+    # 600 pro Minute, das Doppelte der Grenze je anonymer Sitzung: Die
+    # Verwaltungsmasken laden beim Öffnen einzelne bis wenige Dutzend Abrufe,
+    # die öffentlichen Seiten fragen im 30-Sekunden-Takt nach, auch mit
+    # mehreren offenen Tabs bleibt ein Mensch weit darunter. Gezählt wird
+    # bewusst überall, nicht nur unter /api/v2: Das Konto ist dasselbe.
+    USER_LIMIT_PER_MINUTE = 600
+
+    def self.user_limit_per_minute
+      USER_LIMIT_PER_MINUTE
+    end
+
+    throttle('user/id', limit: ->(_req) { user_limit_per_minute }, period: 1.minute) do |req|
+      signed_user_id(req)&.to_s
+    end
+
+    # Spielsekretariat ohne Konto, je gültigem Token (Digest, nicht Klartext,
+    # damit der Token nicht als Cache-Schlüssel herumliegt). Ein Token gilt
+    # hallenweit, also für mehrere Spieltische und Registerkarten zugleich;
+    # ein Tisch mit Schusserfassung kommt in Spitzen auf ein paar Abrufe pro
+    # Sekunde. 600 pro Minute trägt mehrere Tische.
+    SECRETARY_TOKEN_LIMIT_PER_MINUTE = 600
+
+    def self.secretary_token_limit_per_minute
+      SECRETARY_TOKEN_LIMIT_PER_MINUTE
+    end
+
+    throttle('secretary/token', limit: ->(_req) { secretary_token_limit_per_minute }, period: 1.minute) do |req|
+      next unless req.path.match?(ANONYMOUS_THROTTLED_PATH)
+
+      secretary_throttle_key(req)
+    end
+
+    # Overlays je Netz. 'overlay/token' unten zählt je Token-Wert; mit
+    # wechselnden, erfundenen Tokens liefe dort jeder Abruf in einen neuen
+    # Topf, und jeder kostet im Controller eine Abfrage. Dieser Topf steht
+    # davor und deckelt das je Absender.
+    #
+    # Rechnung: Ein Overlay fragt im Sekundentakt (overlay.js, 60 pro Minute),
+    # das Bedienfeld alle zwei Sekunden (dock.js, 30), Tabelle und Torschützen
+    # alle 30 Sekunden. Mit zwei, drei Overlay-Quellen in OBS kommt ein
+    # Regie-Rechner auf gut 200 pro Minute. 1200 tragen also mehrere
+    # Übertragungen aus derselben Halle samt zweitem Regie-Rechner.
+    OVERLAY_LIMIT_PER_NETWORK_PER_MINUTE = 1200
+
+    def self.overlay_limit_per_network
+      OVERLAY_LIMIT_PER_NETWORK_PER_MINUTE
+    end
+
+    throttle('overlay/net', limit: ->(_req) { overlay_limit_per_network }, period: 1.minute) do |req|
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?(OVERLAY_PATH_PREFIX)
     end
 
     # Grenze je Overlay-Token. Die Abrufe tragen keinen API-Key, fielen also
