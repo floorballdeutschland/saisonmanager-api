@@ -9,6 +9,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Verbessert
+
+- **Anmeldecookie strenger gesetzt**: Das Cookie, das nach dem Login die Anmeldung trägt, wird auf Staging und Produktion nur noch über HTTPS übertragen und von anderen Websites aus nicht mehr bei eingebetteten Anfragen mitgeschickt (SameSite=Lax). Wer bereits angemeldet ist, bleibt angemeldet; das neue Cookie gilt ab dem nächsten Login.
+- **Lokaler Entwicklungsserver nur noch außerhalb der Produktion freigegeben**: Die API beantwortet Anfragen mit Anmeldung aus dem lokalen Entwicklungsserver nur noch in der Entwicklungs- und Testumgebung.
+
+### Behoben
+
+- **Reparaturfunktionen für doppelte Lizenzen und abgeschlossene Spielberichte**: Beide Funktionen nehmen Änderungen nur noch über einen schreibenden Aufruf an. Die Lizenzreparatur steht jetzt der Administration und der für die Person zuständigen Spielbetriebskommission zu, statt an einzelnen Benutzerkonten zu hängen.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu

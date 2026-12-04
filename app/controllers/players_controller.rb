@@ -561,14 +561,14 @@ class PlayersController < ApplicationController
   end
 
   def handle_license_doublication
-    if current_user && %w[jho_admin buettner_sbk mguenther].include?(current_user.user_name)
-      player = Player.find(params[:id])
-      player.fix_player_licenses!
-
-      render json: { success: true }
-    else
-      render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    player = Player.find(params[:id])
+    ph = user_permission_hash
+    unless ph[:admin].present? || sbk_can_access_player?(ph, player)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
+
+    player.fix_player_licenses!
+    render json: { success: true }
   end
 
   def admin_licenses
