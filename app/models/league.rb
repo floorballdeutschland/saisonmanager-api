@@ -1413,57 +1413,6 @@ class League < ApplicationRecord
     end
   end
 
-  def license_pdf
-    file = "#{id}lizenzliste.pdf"
-    # return File.open(file) if !force && File.exist?(file)
-
-    pdf = ApplicationController.render pdf: 'report_filename',
-                                       save_to_file: file,
-                                       save_only: true,
-                                       locals: {
-                                         league: self
-                                       },
-                                       disposition: 'inline',
-                                       dpi: '300',
-                                       lowquality: true,
-                                       template: 'leagues/licenses',
-                                       header: {
-                                         html: {
-                                           template: 'leagues/licenses_header',
-                                           locals: {
-                                             image: ''
-                                           }
-                                         }
-                                       },
-                                       footer: {
-                                         html: {
-                                           template: 'leagues/licenses_footer',
-                                           locals: {
-                                             league: self
-                                           }
-                                         }
-                                       },
-                                       # show_as_html: true,
-                                       # model: model,
-                                       # dpi: 250,
-                                       # viewportSize: "1280x1024",
-                                       # footerCenter: "",
-                                       # footerLeft: "",
-                                       # footerFontSize: 8,
-                                       # footerLine: false,
-                                       enable_local_file_access: true,
-
-                                       page_size: 'A4',
-                                       margin: { top: 24,
-                                                 bottom: 20,
-                                                 left: 15,
-                                                 right: 10 }
-
-    File.open(file, 'wb') do |f|
-      f << pdf
-    end
-  end
-
   def fix_wrong_settings(female, league_category_id, league_class_id)
     team_ids = teams.map(&:id)
 

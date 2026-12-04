@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Verbessert
+
+- **Veraltete Schnittstellen und nicht mehr genutzte Bibliotheken entfernt**: Die alten Adressen ohne `/api/v2` für Spieler, Benutzer, Mannschaften, Spielorte, Ligen, Spiele, Spieltage, Spielbetriebe und Lizenzgebührenberechnungen gibt es nicht mehr, ebenso die nur von ihnen genutzten Controller-Aktionen. Genutzt wurde ausschließlich `/api/v2`; die Kalender-Abos bleiben unverändert. Die Ligenliste verlinkt in `link`/`link_schedule` jetzt auf die `/api/v2`-Adressen. Entfernt sind außerdem ein mitgeliefertes Datenbank-Werkzeug, der nie aufgerufene PDF-Export der Lizenzliste samt der Bibliotheken `wicked_pdf` und `wkhtmltopdf-binary` sowie die ungenutzte Bibliothek `jwt`.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu

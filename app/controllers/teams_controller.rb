@@ -4,13 +4,6 @@ class TeamsController < ApplicationController
   skip_before_action :authenticate_user, only: %i[show stats matches calendar]
   before_action :authenticate_public_request, only: %i[show stats matches]
 
-  # GET /teams
-  def index
-    @teams = Team.all
-
-    render json: @teams
-  end
-
   # GET /teams/1.json
   def show
     respond_to do |format|
