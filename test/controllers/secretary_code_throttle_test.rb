@@ -78,4 +78,19 @@ class SecretaryCodeThrottleTest < ActionDispatch::IntegrationTest
       assert_response :success
     end
   end
+
+  # Jede Adresse eines IPv6-/64 einzeln zu zaehlen gaebe einem Anschluss
+  # Trillionen Toepfe und machte die Grenze gegen das Durchprobieren wirkungslos.
+  test 'Adressen aus demselben IPv6-/64 teilen sich die Grenze' do
+    travel_to Time.zone.now.beginning_of_minute do
+      10.times { |i| post PATH, params: { code: '2345ABCD' }, env: { 'REMOTE_ADDR' => "2001:db8:1:2::#{i + 1}" } }
+      post PATH, params: { code: '2345ABCD' }, env: { 'REMOTE_ADDR' => '2001:db8:1:2:ffff::1' }
+
+      assert_response :too_many_requests
+
+      post PATH, params: { code: '2345ABCD' }, env: { 'REMOTE_ADDR' => '2001:db8:1:3::1' }
+
+      assert_response :gone
+    end
+  end
 end

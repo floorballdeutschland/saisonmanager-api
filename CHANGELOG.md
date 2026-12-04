@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Verbessert
+
+- **Zusätzliche Abrufgrenze je Netz für die öffentliche Website**: Neben der Grenze je anonymer Sitzung gilt jetzt eine gemeinsame Obergrenze für alle anonymen Abrufe aus einem Netz (3000 pro Minute). Angemeldete Nutzer, gültige API-Keys und die Livestream-Overlays zählen nicht mit. IPv6-Netze (/64) werden außerdem bei allen Drosseln gemeinsam gezählt, nicht mehr nur bei Anmeldung, Mail-Auslösern und Sitzungsausgabe.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu

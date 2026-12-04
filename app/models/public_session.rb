@@ -45,6 +45,33 @@ class PublicSession
   # umgehen, ist damit nach wenigen Minuten gedeckelt.
   ISSUE_LIMIT_PER_HOUR = 2000
 
+  # Abrufe je Netz und Minute über alle anonymen Requests hinweg, also über
+  # alle Sitzungen einer Adresse und auch über Requests ganz ohne Sitzung
+  # (Rack::Attack-Topf 'anonymous/net'). Ohne diese Grenze multiplizieren sich
+  # die beiden obigen: Eine Adresse darf bis zu 2000 Sitzungen in der Stunde
+  # holen, jede gilt 24 Stunden mit 300 Abrufen pro Minute. Sitzungen sind
+  # zustandslos und lassen sich nicht widerrufen, rechnerisch stünden einer
+  # einzigen Adresse damit Hunderttausende Abrufe pro Minute offen, bei einer
+  # Maschine, die im Lasttest rund 127 pro Sekunde schafft.
+  #
+  # Rechnung für den Wert: Die Liveticker-Seite fragt im 30-Sekunden-Takt
+  # Spiel, Statistik und Highlights ab, macht mit Seitenwechseln grob 6 bis 10
+  # Abrufe pro Minute und Gerät. 3000 tragen damit 300 bis 500 Zuschauer
+  # hinter EINER Adresse (Hallen-WLAN, Vereins-NAT, Carrier-NAT im
+  # Mobilfunk). Angemeldete Admins und SBK zählen nicht mit (siehe
+  # rack_attack.rb), ebenso wenig die Overlays mit eigenem Topf; die
+  # Sekretariats-Tablets ohne Konto schon, die liegen aber bei wenigen Abrufen
+  # pro Minute. Ein einzelnes Netz bleibt damit bei 50 Abrufen pro Sekunde,
+  # gut einem Drittel dessen, was die Maschine schafft.
+  #
+  # Bei einem sehr großen Finale im Hallen-WLAN kann die Grenze knapp werden.
+  # Dann fällt für einen Teil der Zuschauer eine Aktualisierung aus, der
+  # nächste Takt holt sie nach. Das Frontend zeigt zu einem 429 allerdings
+  # bisher eine Meldung an (generischer 4xx-Zweig im ErrorInterceptor, auch
+  # bei Hintergrund-Abrufen). Nach dem Ausrollen an einem Spieltag im Log auf
+  # 429 mit 'anonymous/net' achten.
+  ANONYMOUS_LIMIT_PER_NETWORK_PER_MINUTE = 3000
+
   PURPOSE = :public_session
 
   Payload = Struct.new(:id, :issued_at) do
@@ -85,12 +112,23 @@ class PublicSession
       nil
     end
 
-    # Schlüssel für die Ausstellungs-Töpfe, mitbenutzt von den IP-Töpfen für
-    # Anmeldung und Mail-Auslöser in config/initializers/rack_attack.rb. IPv6
-    # wird je /64 gebündelt: Ein Anschluss bekommt ein ganzes /64, und jede
-    # Adresse daraus einzeln zu zählen, gäbe einem Skript beliebig viele Töpfe.
+    # Grenze des Topfs 'anonymous/net' als Methode und nicht nur als
+    # Konstante, damit Tests sie herabsetzen können, ohne Tausende Requests
+    # abzuschicken.
+    def anonymous_limit_per_network
+      ANONYMOUS_LIMIT_PER_NETWORK_PER_MINUTE
+    end
+
+    # Zählschlüssel für ALLE adressbezogenen Töpfe in
+    # config/initializers/rack_attack.rb. IPv6 wird je /64 gebündelt: Ein
+    # Anschluss bekommt ein ganzes /64, und jede Adresse daraus einzeln zu
+    # zählen, gäbe einem Skript beliebig viele Töpfe.
+    #
+    # Eine IPv4-Adresse in IPv6-Schreibweise (::ffff:203.0.113.7, so liefern
+    # sie manche Dual-Stack-Sockets) wird zuerst zurückgewandelt. Sonst fielen
+    # ALLE IPv4-Absender in dasselbe /64 und teilten sich einen Topf.
     def issuer_key(ip)
-      addr = IPAddr.new(ip.to_s)
+      addr = IPAddr.new(ip.to_s).native
       addr.ipv6? ? "#{addr.mask(64)}/64" : addr.to_s
     rescue IPAddr::InvalidAddressError
       ip.to_s
