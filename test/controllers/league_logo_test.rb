@@ -86,9 +86,9 @@ class LeagueLogoTest < ActionDispatch::IntegrationTest
     assert_not @league.reload.logo.attached?
   end
 
-  # Der Controller ist für die Öffentlichkeit geöffnet und nimmt sonst einen
-  # blossen API-Schlüssel. Ohne Eintrag in COOKIE_ONLY_ACTIONS könnte damit
-  # jeder Schlüsselinhaber Liga-Logos austauschen.
+  # Der Controller hat öffentliche Actions, die einen blossen API-Schlüssel
+  # annehmen. Stünde upload_logo in PUBLIC_ACTIONS, könnte damit jeder
+  # Schlüsselinhaber Liga-Logos austauschen.
   test 'ein API-Schluessel allein reicht nicht zum Hochladen' do
     raw_key, = ApiKey.generate(name: 'Fremdzugang')
 

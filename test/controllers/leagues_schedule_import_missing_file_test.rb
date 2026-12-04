@@ -64,15 +64,15 @@ class LeaguesScheduleImportMissingFileTest < ActionDispatch::IntegrationTest
   test 'ohne Anmeldung bleibt es beim 401' do
     raw_key, = ApiKey.generate(name: 'Frontend-Test')
 
-    # Mit Key, aber ohne Sitzung: Der Request passiert
-    # `authenticate_public_request` und erreicht die Action, deren eigener
-    # Anmelde-Wächter greifen muss.
+    # Mit Key, aber ohne Sitzung: Seit 12/2026 hält schon `authenticate_user`
+    # den Request auf (die Action steht nicht in PUBLIC_ACTIONS), der eigene
+    # Anmelde-Wächter der Action ist nur noch zweite Sicherung.
     post '/api/v2/admin/leagues/import_schedule',
          params: { file: '' },
          headers: { 'X-Api-Key' => raw_key }
 
     assert_response :unauthorized
-    assert_equal 'Nicht eingeloggt.', JSON.parse(response.body)['message']
+    assert_equal 'Not authenticated', JSON.parse(response.body)['message']
   end
 
   test 'eine Datei mit falscher Endung ist ein Eingabefehler, keine Stoerung' do

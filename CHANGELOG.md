@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- **Verwaltungsaktionen der Ligen verlangen ausdrücklich eine Anmeldung**: Im Liga-Bereich der API ist jetzt nur noch öffentlich, was ausdrücklich als öffentlich geführt wird (Spielplan, Tabellen, Scorer, Ligadaten, Strafenkatalog, Kalender). Alle übrigen Aktionen, auch künftig hinzukommende, verlangen eine Anmeldung und antworten ohne sie mit 401. Bisher endeten einzelne Verwaltungsaufrufe ohne Anmeldung mit einem Serverfehler (500).
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu
