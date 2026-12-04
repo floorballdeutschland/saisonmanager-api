@@ -87,6 +87,25 @@ module Admin
       assert_equal 'pending_player', @tr.reload.status
     end
 
+    # Gerendert (und damit der neue Digest geschrieben) wird vor der Zustellung.
+    # Scheitert erst die Zustellung, muss der Link aus der ersten Mail weiter gelten.
+    test 'scheitert die Zustellung, gilt der bisherige Link weiter' do
+      erster_link = @tr.player_confirmation_token
+      login(@sbk)
+      original = TransferRequestMailer.method(:player_confirmation_request)
+      rendert_dann_scheitert = lambda do |tr|
+        original.call(tr).message # rendert, schreibt den neuen Digest
+        failing = Object.new
+        def failing.deliver_now = raise(Net::SMTPServerBusy, '421 Service not available')
+        failing
+      end
+
+      TransferRequestMailer.stub(:player_confirmation_request, rendert_dann_scheitert) { resend }
+
+      assert_response :bad_gateway
+      assert_equal @tr, TransferRequest.find_by_player_confirmation_token(erster_link)
+    end
+
     test 'haelt fest, wer erneut gesendet hat, und drosselt den naechsten Versuch' do
       login(@vm_requesting)
       assert_emails(1) { resend }

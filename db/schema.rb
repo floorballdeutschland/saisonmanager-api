@@ -1354,6 +1354,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_100000) do
     t.integer "revoked_by"
     t.datetime "revoked_at"
     t.text "revocation_reason"
+    t.string "player_confirmation_token"
     t.datetime "player_approved_at"
     t.datetime "player_rejected_at"
     t.boolean "direct", default: false, null: false
@@ -1363,6 +1364,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_100000) do
     t.integer "player_confirmation_resent_by"
     t.string "player_confirmation_token_digest"
     t.index ["former_club_id"], name: "index_transfer_requests_on_former_club_id"
+    t.index ["player_confirmation_token"], name: "index_transfer_requests_on_player_confirmation_token", unique: true
     t.index ["player_confirmation_token_digest"], name: "index_transfer_requests_on_player_confirmation_token_digest", unique: true
     t.index ["player_id", "requesting_club_id"], name: "index_transfer_requests_on_player_id_active_release", unique: true, where: "(((status)::text = ANY (ARRAY[('pending_club'::character varying)::text, ('pending_player'::character varying)::text, ('pending_lv'::character varying)::text, ('scheduled'::character varying)::text])) AND ((request_type)::text = 'release'::text))"
     t.index ["player_id"], name: "index_transfer_requests_on_player_id"

@@ -32,6 +32,12 @@ class TransferRequest < ApplicationRecord
   ACTOR_COLUMNS = %i[created_by approved_by_club_user_id approved_by_lv_user_id
                      rejected_by revoked_by withdrawn_by player_confirmation_resent_by].freeze
 
+  # Alte Klartextspalte des Bestaetigungslinks. Steht nur noch fuer den Code,
+  # der waehrend eines Deploys bis zum Neustart weiterlaeuft, und ist geleert
+  # (20261204100000_digest_player_confirmation_token). Entfaellt mit einem
+  # spaeteren Release.
+  self.ignored_columns += %w[player_confirmation_token]
+
   belongs_to :player
   belongs_to :requesting_club, class_name: 'Club'
   belongs_to :former_club, class_name: 'Club'
@@ -59,6 +65,24 @@ class TransferRequest < ApplicationRecord
     return nil unless token.is_a?(String) && token.present?
 
     find_by(player_confirmation_token_digest: player_confirmation_token_digest_for(token))
+  end
+
+  # Rechnet Klartext-Tokens in Digests um und leert die alte Spalte. Fuer die
+  # Nachzuegler, die der alte Code zwischen Migration und Neustart noch
+  # anlegt; die Migration selbst erledigt den Bestand. Idempotent, liefert die
+  # Zahl der umgerechneten Antraege. SQL statt Ruby, weil das Modell die Spalte
+  # ignoriert.
+  def self.digest_legacy_confirmation_tokens!
+    transaction do
+      digested = connection.update(<<~SQL.squish)
+        UPDATE transfer_requests
+        SET player_confirmation_token_digest = encode(sha256(convert_to(player_confirmation_token, 'UTF8')), 'hex')
+        WHERE player_confirmation_token <> '' AND player_confirmation_token_digest IS NULL
+      SQL
+      connection.update('UPDATE transfer_requests SET player_confirmation_token = NULL ' \
+                        'WHERE player_confirmation_token IS NOT NULL')
+      digested
+    end
   end
 
   # Link auf die Bestaetigungsseite im Frontend. Die Seite zeigt, worum es

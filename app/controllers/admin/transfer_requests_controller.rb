@@ -373,9 +373,14 @@ module Admin
                       status: :too_many_requests
       end
 
+      # Der Mailer schreibt beim Rendern den Digest des neuen Links, zugestellt wird
+      # erst danach. Scheitert die Zustellung, bekommt die Person keinen neuen Link;
+      # dann muss der alte weiter gelten und nicht ins Leere laufen.
+      previous_digest = tr.player_confirmation_token_digest
       begin
         TransferRequestMailer.player_confirmation_request(tr).deliver_now
       rescue StandardError => e
+        tr.update_columns(player_confirmation_token_digest: previous_digest)
         Sentry.capture_exception(e) if defined?(Sentry)
         return render json: { error: 'Die E-Mail konnte nicht versendet werden. Bitte später erneut versuchen.' },
                       status: :bad_gateway
