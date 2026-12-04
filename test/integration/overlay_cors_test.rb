@@ -40,11 +40,31 @@ class OverlayCorsTest < ActionDispatch::IntegrationTest
     assert_equal '*', response.headers['Access-Control-Allow-Origin']
   end
 
-  test 'den Steuerzustand darf eine fremde Herkunft nicht schreiben' do
+  test 'der Vorabcheck fuer ein JSON-POST auf den Steuerzustand wird verweigert' do
     options '/api/v2/public/overlay/state',
-            headers: { 'Origin' => FREMD, 'Access-Control-Request-Method' => 'POST' }
+            headers: { 'Origin' => FREMD, 'Access-Control-Request-Method' => 'POST',
+                       'Access-Control-Request-Headers' => 'content-type' }
 
     assert_nil response.headers['Access-Control-Allow-Origin']
+  end
+
+  # Ein Formular-POST braucht keinen Vorabcheck, der Browser schickt es von
+  # jeder Seite aus ab. Er darf den Zustand trotzdem nicht aendern.
+  test 'ein Formular-POST von fremder Seite aendert den Steuerzustand nicht' do
+    post '/api/v2/public/overlay/state',
+         params: { token: @token, state: { scoreboard_visible: 'false' } },
+         headers: { 'Origin' => FREMD }
+
+    assert_response :unsupported_media_type
+    assert_equal({}, GameDayOverlayLink.sole.state)
+  end
+
+  test 'das Bedienfeld schreibt weiter per JSON' do
+    post '/api/v2/public/overlay/state',
+         params: { token: @token, state: { scoreboard_visible: false } }, as: :json
+
+    assert_response :success
+    assert_equal({ 'scoreboard_visible' => false }, GameDayOverlayLink.sole.state)
   end
 
   test 'ausserhalb des Overlays bleibt eine fremde Herkunft gesperrt' do
