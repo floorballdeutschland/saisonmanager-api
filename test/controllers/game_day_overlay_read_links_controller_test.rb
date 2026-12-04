@@ -1,0 +1,167 @@
+require 'test_helper'
+
+# feedback#82: Lesetoken fuer eigene Overlays, eines je Verein und Spieltag,
+# auch fuer die Gastmannschaft. Liest die Overlay-Endpunkte, schreibt nichts
+# und sieht den Steuerzustand des Ausrichters nicht.
+class GameDayOverlayReadLinksControllerTest < ActionDispatch::IntegrationTest
+  setup do
+    create(:setting)
+    @go = create(:game_operation)
+    @league = create(:league, game_operation: @go)
+    @host = create(:club)
+    @guest_club = create(:club)
+    @other_club = create(:club)
+    @game_day = create(:game_day, league: @league, club: @host)
+    @home = create(:team, league: @league, club: @host)
+    @guest = create(:team, league: @league, club: @guest_club)
+    @second_guest = create(:team, league: @league, club: @other_club)
+    @game = create(:game, game_day: @game_day, home_team: @home, guest_team: @guest, start_time: '12:00')
+    @late_game = create(:game, game_day: @game_day, home_team: @home, guest_team: @second_guest,
+                               start_time: '15:00')
+  end
+
+  def url(team = @guest)
+    "/api/v2/user/game_days/#{@game_day.id}/teams/#{team.id}/overlay_read_link"
+  end
+
+  test 'Vereinsmanager der Gastmannschaft bekommt Token und Adressen je Spiel' do
+    login(create(:user, :vm, club_id: @guest_club.id))
+
+    post url
+
+    assert_response :created
+    body = response.parsed_body
+    assert body['token'].present?
+    assert_equal([@game.id], body['games'].map { |g| g['id'] })
+    assert_includes body['games'].first['overlay_url'], "token=#{body['token']}&game_id=#{@game.id}"
+    assert_equal @guest_club.id, GameDayOverlayReadLink.sole.club_id
+  end
+
+  test 'Teammanager der Gastmannschaft darf' do
+    login(create(:user, :tm, team_id: @guest.id))
+
+    post url
+
+    assert_response :created
+  end
+
+  test 'SBK des Spielbetriebs darf' do
+    login(create(:user, :sbk_scoped, game_operation_id: @go.id))
+
+    post url
+
+    assert_response :created
+  end
+
+  test 'ein fremder Vereinsmanager darf nicht' do
+    login(create(:user, :vm, club_id: @other_club.id))
+
+    post url
+
+    assert_response :forbidden
+    assert_equal 0, GameDayOverlayReadLink.count
+  end
+
+  test 'eine Mannschaft, die an dem Spieltag nicht spielt, bekommt keins' do
+    login(create(:user, :admin))
+    stranger = create(:team, league: @league, club: @guest_club)
+
+    post url(stranger)
+
+    assert_response :unprocessable_entity
+  end
+
+  test 'neu erzeugen entwertet nur das Token desselben Vereins' do
+    login(create(:user, :admin))
+    post url
+    first = response.parsed_body['token']
+    post url(@second_guest)
+    other = response.parsed_body['token']
+
+    post url
+    assert_response :created
+
+    get '/api/v2/public/overlay/live', params: { token: first }
+    assert_response :gone
+    get '/api/v2/public/overlay/live', params: { token: other }
+    assert_response :success
+  end
+
+  test 'Steuer-Token des Ausrichters und Lesetoken bestehen nebeneinander' do
+    admin = create(:user, :admin)
+    login(admin)
+    post url
+    read_token = response.parsed_body['token']
+
+    post "/api/v2/user/game_days/#{@game_day.id}/overlay_link"
+    assert_response :created
+    delete "/api/v2/user/game_days/#{@game_day.id}/overlay_link"
+
+    get '/api/v2/public/overlay/live', params: { token: read_token }
+    assert_response :success
+  end
+
+  test 'das Lesetoken liest die Spiele des Spieltags, aber nicht den Steuerzustand' do
+    login(create(:user, :admin))
+    post url
+    read_token = response.parsed_body['token']
+    link, control_token = GameDayOverlayLink.generate!(game_day: @game_day, created_by: create(:user, :admin))
+    link.update!(state: { 'active_game_id' => @late_game.id, 'clock' => { 'running' => true } })
+
+    get '/api/v2/public/overlay/live', params: { token: read_token }
+    assert_response :success
+    body = response.parsed_body
+    assert_equal({}, body['state'])
+    # Nicht das vom Dock gewaehlte Spiel, sondern das erste des Spieltags.
+    assert_equal @game.id, body['game_id']
+
+    get '/api/v2/public/overlay/live', params: { token: read_token, game_id: @late_game.id }
+    assert_equal @late_game.id, response.parsed_body['game_id']
+
+    get '/api/v2/public/overlay/live', params: { token: control_token }
+    assert_equal @late_game.id, response.parsed_body['game_id']
+  end
+
+  test 'das Lesetoken darf den Steuerzustand nicht schreiben' do
+    _link, read_token = GameDayOverlayReadLink.generate!(game_day: @game_day, club: @guest_club,
+                                                         created_by: create(:user, :admin))
+
+    post '/api/v2/public/overlay/state', params: { token: read_token, state: { scoreboard_visible: false } },
+                                         as: :json
+
+    assert_response :forbidden
+  end
+
+  test 'Status und Zurueckziehen' do
+    login(create(:user, :vm, club_id: @guest_club.id))
+    get url
+    assert_equal false, response.parsed_body['active']
+
+    post url
+    token = response.parsed_body['token']
+    get url
+    assert_equal true, response.parsed_body['active']
+    assert_nil response.parsed_body['token']
+
+    delete url
+    get '/api/v2/public/overlay/live', params: { token: }
+    assert_response :gone
+  end
+
+  test 'eine Datumsaenderung am Spieltag zieht das Fenster mit' do
+    link, = GameDayOverlayReadLink.generate!(game_day: @game_day, club: @guest_club,
+                                             created_by: create(:user, :admin))
+    before = link.expires_at
+
+    @game_day.update!(date: (Date.iso8601(@game_day.date) + 14).iso8601)
+
+    assert_operator link.reload.expires_at, :>, before
+  end
+
+  private
+
+  def login(user)
+    post '/api/v2/login', params: { username: user.user_name, password: 'password123' }
+    assert_response :success
+  end
+end

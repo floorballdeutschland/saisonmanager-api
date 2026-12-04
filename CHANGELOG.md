@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- **Overlay-Lesetoken für die eigenen Spiele, auch auswärts** (feedback#82): Vereine, die ihre Spiele mit einem eigenen Overlay übertragen, kamen bisher nur am Heimspieltag an einen verzögerungsfreien Zugang, weil das Overlay-Token nur der Ausrichter erzeugt. Neu: `POST user/game_days/:game_day_id/teams/:team_id/overlay_read_link` (dazu `GET` für den Status und `DELETE` zum Zurückziehen) erzeugt ein Lesetoken, eines je Verein und Spieltag. Berechtigt sind Teammanager der Mannschaft, Vereinsmanager ihres Vereins oder ihrer Spielgemeinschaft, Admin und die zuständige SBK; die Mannschaft muss an dem Spieltag spielen. Das Token liest dieselben Endpunkte unter `public/overlay/` wie das Steuer-Token und gibt die Spiele des Spieltags frei, bekommt aber den Steuerzustand des Ausrichters nicht (`state` leer) und darf ihn nicht schreiben (403). Gültig im selben Fenster wie das Steuer-Token. Ein neues Token entwertet nur das alte desselben Vereins. Migration: neue Tabelle `game_day_overlay_read_links`.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu

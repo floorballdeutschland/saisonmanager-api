@@ -556,6 +556,11 @@ Rails.application.routes.draw do
       post   'user/game_days/:game_day_id/overlay_link', to: 'game_day_overlay_links#create'
       get    'user/game_days/:game_day_id/overlay_link', to: 'game_day_overlay_links#show'
       delete 'user/game_days/:game_day_id/overlay_link', to: 'game_day_overlay_links#destroy'
+      # Lesetoken eines Vereins fuer eigene Overlays (feedback#82), je Mannschaft
+      # aufgerufen, gespeichert je Verein und Spieltag.
+      post   'user/game_days/:game_day_id/teams/:team_id/overlay_read_link', to: 'game_day_overlay_read_links#create'
+      get    'user/game_days/:game_day_id/teams/:team_id/overlay_read_link', to: 'game_day_overlay_read_links#show'
+      delete 'user/game_days/:game_day_id/teams/:team_id/overlay_read_link', to: 'game_day_overlay_read_links#destroy'
 
       get  'user/team_game_days',                                     to: 'team_game_day_confirmations#index'
       post 'user/team_game_days/:game_day_id/teams/:team_id/confirm', to: 'team_game_day_confirmations#confirm'
