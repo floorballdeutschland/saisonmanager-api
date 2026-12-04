@@ -21,6 +21,25 @@ class PublicCourseRegistrationsController < ApplicationController
     render json: { status: result.registration.status }
   end
 
+  # GET /api/v2/public/course_registrations/claim/:token
+  # Link an die hinterlegte Adresse eines Schiris. Gezeigt wird sein eigener
+  # Name, nie der aus dem Formular.
+  def show_claim
+    registration = RefereeCourseRegistrar.find_by_claim_token(params[:token])
+    referee = registration && Referee.find_by(id: registration.referee_claim_referee_id, merged_into_id: nil)
+    return render_info(nil) if referee.nil?
+
+    render_info(registration, name: "#{referee.vorname} #{referee.nachname}")
+  end
+
+  # POST /api/v2/public/course_registrations/claim/:token
+  def claim
+    result = RefereeCourseRegistrar.claim_for_referee(params[:token])
+    return render json: { error: result.error }, status: :unprocessable_entity unless result.success?
+
+    render json: { status: result.registration.status }
+  end
+
   # GET /api/v2/public/course_registrations/cancel/:token
   def show_cancel
     registration = RefereeCourseRegistrar.find_by_cancel_token(params[:token])

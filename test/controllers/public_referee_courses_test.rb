@@ -143,6 +143,127 @@ class PublicRefereeCoursesTest < ActionDispatch::IntegrationTest
     assert_equal '4711', reg.stated_lizenznummer
   end
 
+  def register_with_foreign_address(extra = {})
+    post "/api/v2/public/referee_courses/#{@course.id}/registrations",
+         params: { registration: person({ lizenznummer: '4711', geburtsdatum: '1999-05-06',
+                                          email: 'andere@example.org' }.merge(extra)) }, as: :json
+    assert_response :created
+    RefereeCourseRegistration.last
+  end
+
+  def create_ada(extra = {})
+    create(:referee, { vorname: 'Ada', nachname: 'Muster', geburtsdatum: Date.new(1999, 5, 6),
+                       email: 'ada@hinterlegt.example', lizenznummer: 4711, club: @club }.merge(extra))
+  end
+
+  test 'fremde Adresse: Zuordnungslink an die hinterlegte Adresse, ohne Angaben aus dem Formular' do
+    referee = create_ada
+    assert_enqueued_emails 2 do
+      register_with_foreign_address(telefon: '0170 999')
+    end
+    reg = RefereeCourseRegistration.last
+    assert_equal referee.id, reg.referee_claim_referee_id
+    assert reg.referee_claim_token_digest.present?
+
+    mail = RefereeCourseMailer.referee_claim(reg, referee, 'tok')
+    assert_equal ['ada@hinterlegt.example'], mail.to
+    text = mail.text_part.decoded + mail.html_part.decoded
+    assert_includes text, '/kurs-anmeldung/zuordnen/tok'
+    assert_includes text, '4711'
+    assert_includes text, 'Hallo Ada'
+    %w[Neu Ling andere@example.org 0170 zoom.example].each { |w| assert_not_includes text, w }
+  end
+
+  test 'Zuordnung: GET aendert nichts, POST legt die Anmeldung auf das Profil und bestaetigt sie' do
+    referee = create_ada
+    user = create(:user, referee_id: referee.id)
+    reg = register_with_foreign_address
+    entered_token = token_from_last_mail('confirm_email')
+    claim_token = token_from_last_mail('referee_claim')
+
+    get "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :success
+    assert_equal 'Ada Muster', response.parsed_body['name']
+    assert_nil reg.reload.referee_id
+
+    assert_enqueued_emails 1 do
+      post "/api/v2/public/course_registrations/claim/#{claim_token}"
+    end
+    assert_response :success
+    reg.reload
+    assert_equal referee.id, reg.referee_id
+    assert_equal user.id, reg.user_id
+    assert_equal 'confirmed_existing', reg.identity_match
+    assert_equal [], reg.match_candidates
+    assert_equal 'ada@hinterlegt.example', reg.email
+    assert_equal 'Ada', reg.vorname
+    assert_equal 'registered', reg.status
+    assert reg.referee_claimed_at.present?
+    assert_nil reg.referee_claim_token_digest
+
+    # Der Link an die eingegebene Adresse und der Zuordnungslink sind verbraucht.
+    post "/api/v2/public/course_registrations/confirm/#{entered_token}"
+    assert_response :not_found
+    post "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :unprocessable_entity
+  end
+
+  test 'nur die eingegebene Adresse bestaetigt: kein Profil, Hinweis bleibt' do
+    create_ada
+    reg = register_with_foreign_address
+    post "/api/v2/public/course_registrations/confirm/#{token_from_last_mail('confirm_email')}"
+    assert_response :success
+    reg.reload
+    assert_nil reg.referee_id
+    assert_equal 'needs_review', reg.identity_match
+    assert_equal 'andere@example.org', reg.email
+  end
+
+  test 'erst eingegebene Adresse, dann Schiri: laufende Anmeldung wird zugeordnet, alter Abmeldelink verfaellt' do
+    referee = create_ada
+    reg = register_with_foreign_address
+    claim_token = token_from_last_mail('referee_claim')
+    post "/api/v2/public/course_registrations/confirm/#{token_from_last_mail('confirm_email')}"
+    old_cancel = token_from_last_mail('registered')
+    assert_equal 'registered', reg.reload.status
+
+    post "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :success
+    assert_equal referee.id, reg.reload.referee_id
+    assert_equal 'registered', reg.status
+    new_cancel = token_from_last_mail('registered')
+    assert_not_equal old_cancel, new_cancel
+
+    get "/api/v2/public/course_registrations/cancel/#{old_cancel}"
+    assert_response :not_found
+    get "/api/v2/public/course_registrations/cancel/#{new_cancel}"
+    assert_response :success
+  end
+
+  test 'Zuordnungslink abgelaufen oder ungueltig' do
+    create_ada
+    reg = register_with_foreign_address
+    claim_token = token_from_last_mail('referee_claim')
+    reg.update_columns(referee_claim_expires_at: 1.minute.ago)
+    get "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :not_found
+    post "/api/v2/public/course_registrations/claim/#{claim_token}"
+    assert_response :unprocessable_entity
+    assert_nil reg.reload.referee_id
+    post '/api/v2/public/course_registrations/claim/falsch'
+    assert_response :unprocessable_entity
+  end
+
+  test 'Schiri schon angemeldet: kein Zuordnungslink' do
+    referee = create_ada
+    @course.registrations.create!(referee: referee, vorname: 'Ada', nachname: 'Muster',
+                                  geburtsdatum: referee.geburtsdatum, status: 'registered', skip_required_answers: true)
+    assert_enqueued_emails 1 do
+      register_with_foreign_address
+    end
+    assert_nil RefereeCourseRegistration.last.referee_claim_token_digest
+  end
+
   test 'Treffer und Nicht-Treffer: gleiche Antwort, Mail an die eingegebene Adresse ohne Schiri-Daten' do
     create(:referee, vorname: 'Ada', nachname: 'Muster', geburtsdatum: Date.new(1999, 5, 6),
                      email: 'ada@hinterlegt.example', lizenznummer: 4711, club: create(:club, name: 'Hinterlegt FC'))

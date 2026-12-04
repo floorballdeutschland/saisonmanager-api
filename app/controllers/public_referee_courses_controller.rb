@@ -13,7 +13,18 @@
 #   Link ohnehin in seinem Postfach. So kann niemand fremde Schiris anmelden.
 # - Passen Lizenznummer und Geburtsdatum, die Adresse aber nicht, wird es wie
 #   eine neue Person behandelt; der Schiri steht als Hinweis fuer die RSK an der
-#   Anmeldung (needs_review), zugeordnet wird nicht automatisch.
+#   Anmeldung (needs_review). Zusaetzlich bekommt seine HINTERLEGTE Adresse
+#   einen eigenen Link (RefereeCourseRegistrar#request_referee_claim, ohne
+#   Angaben aus dem Formular). Nur sein Klick dort legt die Anmeldung auf sein
+#   Profil (confirmed_existing, seine Stammdaten und Adresse):
+#   - Bestaetigt nur die eingegebene Adresse, bleibt es eine Anmeldung ohne
+#     Profil mit Hinweis fuer die RSK.
+#   - Klickt nur der Schiri, gilt das als Bestaetigung der Anmeldung (sein
+#     Postfach ist geprueft); der Link an die eingegebene Adresse verfaellt.
+#   - Bestaetigt erst die eingegebene Adresse und klickt dann der Schiri, wird
+#     die laufende Anmeldung zugeordnet; der Abmeldelink geht neu an ihn, der
+#     alte verliert seine Wirkung.
+#   Ist der Schiri fuer den Kurs schon angemeldet, geht kein Zuordnungslink raus.
 # - Sonst ist es eine neue Person. Moegliche Bestandsschiris landen als Hinweis
 #   fuer die RSK an der Anmeldung (RefereeIdentityMatcher).
 # Antwort und Mail an die eingegebene Adresse sind in allen Faellen gleich,
@@ -93,8 +104,11 @@ class PublicRefereeCoursesController < ApplicationController
       custom_answers: answers_param || {},
       consent_version: CONSENT_VERSION, consent_at: Time.current, consent_ip: request.remote_ip
     )
-    result = RefereeCourseRegistrar.new(@course).register(attrs, source: 'public', confirm_email: true)
+    registrar = RefereeCourseRegistrar.new(@course)
+    result = registrar.register(attrs, source: 'public', confirm_email: true)
     return render json: { error: result.error }, status: :unprocessable_entity unless result.success?
+
+    registrar.request_referee_claim(result.registration, @claim_referee) if @claim_referee
 
     render json: { status: 'pending_email' }, status: :created
   end
@@ -176,6 +190,7 @@ class PublicRefereeCoursesController < ApplicationController
     # Nummer und Geburtsdatum passen, die Adresse nicht: nur als Hinweis, die
     # RSK ordnet zu. Die Anmeldung bleibt an der eingegebenen Adresse.
     if referee
+      @claim_referee = referee
       hints = [RefereeIdentityMatcher.hint(referee)] + hints.reject { |h| h['id'] == referee.id }
       hints = hints.first(RefereeIdentityMatcher::HINT_LIMIT)
     end
