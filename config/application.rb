@@ -29,6 +29,12 @@ module SaisonmanagerApi
     # nicht installiert ist – die kleine Logo-Variante schlug dadurch fehl.
     config.active_storage.variant_processor = :vips
 
+    # Die Routen der ActiveStorage-Engine zeichnet config/routes.rb selbst, und
+    # zwar nur die lesenden. Die Engine braechte sonst auch die Schreibwege fuer
+    # Direct Upload mit, die die App nicht nutzt: Hochgeladen wird ausschliesslich
+    # ueber die eigenen Controller mit ihrer Rechtepruefung.
+    config.active_storage.draw_routes = false
+
     # PaperTrail speichert `versions.object` als YAML und liest es mit YAML.safe_load.
     # Erlaubt sind nur diese Klassen; im Rails-Standard ist das allein Symbol. Damit
     # scheiterte `reify` an jeder Spielerversion mit Psych::DisallowedClass (Date aus

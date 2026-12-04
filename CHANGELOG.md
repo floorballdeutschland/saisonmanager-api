@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- Nicht genutzte Upload-Schnittstelle der Dateiablage abgeschaltet. Dateien werden weiterhin ausschließlich über die bestehenden Masken hochgeladen; der Abruf von Logos und Dokumenten bleibt unverändert.
+
 ## [2.10.0] - 2026-11-30
 
 ### Neu
