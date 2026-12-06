@@ -59,7 +59,7 @@ class SessionsController < ApplicationController
     if user&.archived?
       render json: { success: false, message: 'Dieses Benutzerkonto wurde archiviert.' }, status: :unauthorized
     elsif user
-      cookies.signed[:user_id] = { value: user.id, httponly: true, expires: 7.days }
+      cookies.signed[:user_id] = session_cookie(user)
       remember_login_device(user)
 
       render json: { success: true, user: user.login_hash }
@@ -151,6 +151,16 @@ class SessionsController < ApplicationController
     return nil if username.blank?
 
     User.where('LOWER(user_name) = ?', username).first
+  end
+
+  # Lax und nicht Strict: Frontend und API liegen auf derselben Site, ein Link
+  # von aussen in die Verwaltung soll die Anmeldung aber behalten. `secure` nur
+  # in production (das umfasst Staging), lokal laeuft die API ueber http.
+  # Den Ablauf bettet Rails zusaetzlich in den signierten Wert ein, ein
+  # aufbewahrtes Cookie verfaellt also auch serverseitig nach 7 Tagen.
+  def session_cookie(user)
+    { value: user.id, httponly: true, expires: 7.days,
+      secure: Rails.env.production?, same_site: :lax }
   end
 
   # Siehe LoginDevice.
