@@ -1,36 +1,10 @@
 Rails.application.routes.draw do
   # For details on the DSL available within this file, see https://guides.rubyonrails.org/routing.html
-  resources :arenas
-  # kein :index, siehe GamesController. Dieser Block ist von aussen ohnehin
-  # nicht erreichbar (nginx reicht nur /api und /verband an Rails durch), die
-  # gemessenen Zugriffe kamen alle ueber /api/v2/games weiter unten.
-  resources :games, except: [:index]
-  resources :game_day
-  # Nur :index ist implementiert; show/create/update/destroy/new/edit haben keine
-  # Controller-Action und wären tote Routen. Die genutzten Einzel-Endpunkte sind
-  # die Custom-Routen (leagues, by_shortname) sowie die api/v2-Routen weiter unten.
-  resources :game_operations, only: %i[index] do
-    member do
-      get :leagues, to: 'game_operations#index_leagues'
-    end
-
-    collection do
-      get 'by_shortname/:name', to: 'game_operations#by_shortname'
-    end
-  end
-  resources :leagues do
-    member do
-      get :schedule
-      get :table
-      get :scorer
-      get :meta
-    end
-  end
-  resources :players
-  resources :teams, except: [:destroy]
-  resources :users
-
-  resources :license_fees
+  # Keine Ressourcen-Routen auf Wurzelebene mehr (/players, /users, /teams,
+  # /arenas, /leagues, /games, /game_day, /game_operations, /license_fees).
+  # Sie spiegelten Teile von api/v2 ohne dessen Rollenprüfungen, und manche
+  # Actions dahinter lieferten ungefiltert alle Datensätze. Genutzt wird
+  # ausschließlich api/v2.
 
   # Kalender-Abos auf Wurzelebene: in Produktion NICHT erreichbar, weil nginx nur
   # /api und /verband an Rails weiterreicht. Sie bleiben für die lokale
@@ -109,8 +83,8 @@ Rails.application.routes.draw do
 
       post 'admin/leagues', to: 'leagues#admin_league_update'
 
-      # Bewusst nicht 'leagues#destroy': das globale `resources :leagues` weiter
-      # oben würde sonst zusätzlich ein DELETE /leagues/:id freischalten.
+      # Bewusst nicht 'leagues#destroy': das `resources :leagues` weiter oben
+      # würde sonst zusätzlich ein DELETE /api/v2/leagues/:id freischalten.
       delete 'admin/leagues/:id', to: 'leagues#admin_league_delete'
 
       post 'admin/leagues/import_schedule', to: 'leagues#admin_schedule_import_games'

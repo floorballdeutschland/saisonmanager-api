@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 - **Anmeldecookie strenger gesetzt**: Das Cookie, das nach dem Login die Anmeldung trägt, wird auf Staging und Produktion nur noch über HTTPS übertragen und von anderen Websites aus nicht mehr bei eingebetteten Anfragen mitgeschickt (SameSite=Lax). Wer bereits angemeldet ist, bleibt angemeldet; das neue Cookie gilt ab dem nächsten Login.
 - **Lokaler Entwicklungsserver nur noch außerhalb der Produktion freigegeben**: Die API beantwortet Anfragen mit Anmeldung aus dem lokalen Entwicklungsserver nur noch in der Entwicklungs- und Testumgebung.
+- **Veraltete Schnittstellen und nicht mehr genutzte Bibliotheken entfernt**: Die alten Adressen ohne `/api/v2` für Spieler, Benutzer, Mannschaften, Spielorte, Ligen, Spiele, Spieltage, Spielbetriebe und Lizenzgebührenberechnungen gibt es nicht mehr, ebenso die nur von ihnen genutzten Controller-Aktionen. Genutzt wurde ausschließlich `/api/v2`; die Kalender-Abos bleiben unverändert. Die Ligenliste verlinkt in `link`/`link_schedule` jetzt auf die `/api/v2`-Adressen. Entfernt sind außerdem ein mitgeliefertes Datenbank-Werkzeug, der nie aufgerufene PDF-Export der Lizenzliste samt der Bibliotheken `wicked_pdf` und `wkhtmltopdf-binary` sowie die ungenutzte Bibliothek `jwt`.
 
 ### Behoben
 

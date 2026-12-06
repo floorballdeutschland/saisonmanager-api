@@ -8,17 +8,8 @@ class PlayersController < ApplicationController
   include ClubListAccess
   include PlayerMasterDataAccess
 
-  before_action :set_player, only: %i[show update destroy]
   skip_before_action :authenticate_user, only: %i[transfers_public stats]
   before_action :authenticate_public_request, only: %i[transfers_public stats]
-
-  # GET /players
-  def index
-    @players = Player.all.order(:last_name).order(:first_name).where("last_name != '' AND first_name != ''").order(:birthdate)
-  end
-
-  # GET /players/1
-  def show; end
 
   def admin_players_index
     if current_user
@@ -2169,10 +2160,6 @@ class PlayersController < ApplicationController
       copy
     end
     restored
-  end
-
-  def set_player
-    @player = Player.find(params[:id])
   end
 
   def player_params
