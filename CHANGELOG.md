@@ -9,10 +9,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
-### Verbessert
-
-- **Sechs statt fünf Top-Ligen je Spielbetrieb** (feedback#79): `top_leagues` in `GET init` liefert jetzt die ersten sechs Ligen der laufenden Saison. Beim Bundesspielbetrieb steht der FD-Pokal Damen an sechster Stelle und fehlte bisher unter „Top Ligen“ auf der Startseite.
-
 ## [2.10.0] - 2026-11-30
 
 ### Neu
