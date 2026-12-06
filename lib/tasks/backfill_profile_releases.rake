@@ -304,7 +304,7 @@ namespace :transfers do
           # `created_at` traegt in der Uebersicht das Datum der Freigabe, und
           # `before_create` erzeugt einen Bestaetigungslink, der zu einem laufenden Antrag
           # gehoert. Beides ausserhalb der Validierungen nachziehen.
-          tr.update_columns(created_at: zeitpunkt, updated_at: zeitpunkt, player_confirmation_token: nil)
+          tr.update_columns(created_at: zeitpunkt, updated_at: zeitpunkt, player_confirmation_token_digest: nil)
         end
         nachgetragen += 1
       rescue StandardError => e

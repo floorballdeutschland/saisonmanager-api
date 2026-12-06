@@ -731,7 +731,7 @@ module Admin
       body = JSON.parse(response.body)
       assert_equal 'pending_player', body['status']
       assert_equal 'pending_player', tr.reload.status
-      assert tr.reload.player_confirmation_token.present?
+      assert tr.reload.player_confirmation_token_digest.present?
     end
 
     test 'VM des aufnehmenden Vereins darf approve_club nicht ausführen → 403' do
@@ -770,68 +770,6 @@ module Admin
       login(@vm_former)
       patch "/api/v2/admin/transfer_requests/#{tr.id}/reject_club"
       assert_response :unprocessable_entity
-    end
-
-    # ---------------------------------------------------------------------------
-    # GET /api/v2/admin/transfer_requests/player_approve?token=X (kein Auth)
-    # ---------------------------------------------------------------------------
-
-    test 'Spieler bestätigt via Token → 302 Redirect, Status pending_lv' do
-      tr = create_transfer_request(status: 'pending_player')
-      token = tr.player_confirmation_token
-      # Drei Sendungen: an den Landesverband, an die Vereine und -- davon
-      # getrennt -- an den Spieler selbst (TransferRequestMailer::AUDIENCES).
-      assert_emails 3 do
-        get "/api/v2/admin/transfer_requests/player_approve", params: { token: token }
-      end
-      assert_response :redirect
-      assert_match 'result=approved', response.location
-      assert_equal 'pending_lv', tr.reload.status
-    end
-
-    test 'player_approve mit ungültigem Token → 302 Redirect mit result=error' do
-      get '/api/v2/admin/transfer_requests/player_approve', params: { token: 'ungueltig' }
-      assert_response :redirect
-      assert_match 'result=error', response.location
-    end
-
-    test 'player_approve bei bereits genehmigtem Antrag → 302 Redirect mit already_approved' do
-      tr = create_transfer_request(status: 'pending_lv')
-      token = tr.player_confirmation_token
-      get '/api/v2/admin/transfer_requests/player_approve', params: { token: token }
-      assert_response :redirect
-      assert_match 'already_approved', response.location
-    end
-
-    # ---------------------------------------------------------------------------
-    # GET /api/v2/admin/transfer_requests/player_reject?token=X (kein Auth)
-    # ---------------------------------------------------------------------------
-
-    test 'Spieler lehnt via Token ab → 302 Redirect, Status rejected_by_player' do
-      tr = create_transfer_request(status: 'pending_player')
-      token = tr.player_confirmation_token
-      assert_emails 1 do
-        get '/api/v2/admin/transfer_requests/player_reject', params: { token: token }
-      end
-      assert_response :redirect
-      assert_match 'result=rejected', response.location
-      assert_equal 'rejected_by_player', tr.reload.status
-    end
-
-    test 'player_reject mit ungültigem Token → 302 Redirect mit result=error' do
-      get '/api/v2/admin/transfer_requests/player_reject', params: { token: 'ungueltig' }
-      assert_response :redirect
-      assert_match 'result=error', response.location
-    end
-
-    test 'player_reject bei bereits abgelehntem Antrag → 302 Redirect mit already_rejected' do
-      tr = create_transfer_request(status: 'rejected_by_player')
-      # Token wird bei rejected_by_player auf nil gesetzt; neuen erzeugen für Lookup-Test
-      tr.update_columns(player_confirmation_token: 'dummy_already_rejected')
-      get '/api/v2/admin/transfer_requests/player_reject',
-          params: { token: 'dummy_already_rejected' }
-      assert_response :redirect
-      assert_match 'already_rejected', response.location
     end
 
     # ---------------------------------------------------------------------------
@@ -1215,8 +1153,8 @@ module Admin
     # den Schritt sonst gar nicht an.
     test 'Bestätigung durch die Person liefert den Zeitpunkt ohne Konto' do
       tr = create_transfer_request(status: 'pending_player')
-      get '/api/v2/admin/transfer_requests/player_approve',
-          params: { token: tr.player_confirmation_token }
+      post '/api/v2/admin/transfer_requests/player_confirmation',
+           params: { token: tr.player_confirmation_token, decision: 'approve' }, as: :json
 
       login(@admin)
       get "/api/v2/admin/transfer_requests/#{tr.id}"

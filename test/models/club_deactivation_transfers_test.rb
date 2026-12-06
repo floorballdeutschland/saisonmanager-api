@@ -42,7 +42,7 @@ class ClubDeactivationTransfersTest < ActiveSupport::TestCase
 
     @requesting_club.deactivate!(@admin.id)
 
-    assert_nil tr.reload.player_confirmation_token
+    assert_nil tr.reload.player_confirmation_token_digest
   end
 
   # Eine Freigabe legt ueber add_secondary_club_membership! ebenfalls eine

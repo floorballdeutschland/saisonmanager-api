@@ -3,13 +3,19 @@ require 'csv'
 class LeaguesController < ApplicationController
   include IcalRenderable
 
-  # additional_references gehört trotz des öffentlich klingenden Musters in die
-  # Ausnahmeliste: Der Endpunkt liefert Vereins- und Spielort-Stammdaten für die
-  # Spielplanverwaltung und wird ausschließlich von Admin-Views aufgerufen. Ohne
-  # den Eintrag hier hätte ein reiner X-Api-Key gereicht.
-  COOKIE_ONLY_ACTIONS = %i[admin_league_index admin_league_delete admin_upload_banner admin_delete_banner
-                           admin_upload_logo admin_delete_logo
-                           additional_references].freeze
+  # Öffentliche Actions: die Website (anonyme Sitzung), der Prerender und
+  # externe Nutzer mit X-Api-Key. Alles andere verlangt eine Anmeldung, auch
+  # jede künftig hinzukommende Action, solange sie hier nicht eingetragen wird.
+  # Bis 12/2026 war es umgekehrt (Login nur für eine Ausnahmeliste), und
+  # Verwaltungsaktionen ohne eigene Anmeldeprüfung liefen mit einer anonymen
+  # Sitzung bis in `current_user.…` und endeten als 500.
+  #
+  # index und show: ältere Liga-Endpunkte, die externe Schlüsselinhaber
+  # abrufen können; bleiben deshalb vorsichtshalber öffentlich.
+  # penalties und penalty_codes liegen zwar unter user/, werden aber vom
+  # Spielbericht auch über den Sekretariats-Link (ohne Anmeldung) geladen.
+  PUBLIC_ACTIONS = %i[index show schedule game_day_schedule current_schedule table grouped_table
+                      scorer shot_stats meta penalties penalty_codes].freeze
 
   # Kalender-Abos kommen ohne API-Key, weil Kalender-Programme keine eigene
   # Kopfzeile mitschicken können. Begründung an TeamsController#calendar.
@@ -44,8 +50,8 @@ class LeaguesController < ApplicationController
   # einen 500er samt Sentry-Meldung. Ein Lesezeichen ohne Endung genügte dafür.
   SCHEDULE_EXPORT_FORMATS = %w[xlsx csv].freeze
 
-  skip_before_action :authenticate_user, except: COOKIE_ONLY_ACTIONS
-  before_action :authenticate_public_request, except: COOKIE_ONLY_ACTIONS + KEYLESS_ACTIONS
+  skip_before_action :authenticate_user, only: PUBLIC_ACTIONS + KEYLESS_ACTIONS
+  before_action :authenticate_public_request, only: PUBLIC_ACTIONS
   before_action -> { require_api_feature!(:league_shot_stats) }, only: :shot_stats
   after_action :track_public_view,
                only: %i[schedule current_schedule game_day_schedule table grouped_table scorer],
@@ -272,10 +278,8 @@ class LeaguesController < ApplicationController
     # gültigen Sitzung. Kein Randfall: In den 30 Tagen vor diesem Fix trugen auf
     # Produktion 11 von 12 Importversuchen `"file"=>""`.
     #
-    # Der Anmelde-Zweig bleibt nötig, obwohl der ApplicationController
-    # `authenticate_user` als before_action führt: Diese Action steht nicht in
-    # COOKIE_ONLY_ACTIONS, überspringt den Filter also und passiert
-    # `authenticate_public_request` bereits mit dem Frontend-API-Key.
+    # Die Anmeldung prüft seit 12/2026 `authenticate_user` (die Action steht
+    # nicht in PUBLIC_ACTIONS). Die Zeile bleibt als zweite Sicherung.
     return render json: { message: 'Nicht eingeloggt.' }, status: :unauthorized unless current_user
 
     if params[:file].blank?
@@ -1080,7 +1084,7 @@ class LeaguesController < ApplicationController
   private :buli_ok?
 
   # Das Liga-Logo hängt in /api/v2/init: GameOperation#short_hash gibt bis zu
-  # fünf Ligen als top_leagues aus, und dieser Eintrag steht eine halbe Stunde.
+  # GameOperation::TOP_LEAGUES_COUNT Ligen als top_leagues aus, und dieser Eintrag steht eine halbe Stunde.
   # Ohne das Verwerfen bliebe ein frisch hochgeladenes Zeichen so lange
   # unsichtbar. Gleiches Muster wie beim Verbandslogo
   # (Admin::StateAssociationsController).

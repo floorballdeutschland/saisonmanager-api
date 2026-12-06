@@ -248,6 +248,24 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'link', description: 'Link zur Bestätigung' }
       ]
     },
+    'RefereeCourseMailer#referee_claim' => {
+      mailer_class: 'RefereeCourseMailer',
+      action_name: 'referee_claim',
+      description: 'An die hinterlegte Adresse eines Schiris: Öffentliche Kursanmeldung auf seine Lizenznummer mit ' \
+                   'einer anderen Adresse, Link zum Zuordnen zum eigenen Profil. Enthält bewusst keine Angaben ' \
+                   'aus dem Anmeldeformular.',
+      default_subject: 'Kursanmeldung auf deine Lizenznummer: {{course_title}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'first_name', description: 'Vorname des Schiris laut Profil' },
+        { key: 'course_title', description: 'Titel des Kurses' },
+        { key: 'dates', description: 'Termine (ohne Online-Link)' },
+        { key: 'lizenznummer', description: 'Lizenznummer des Schiris' },
+        { key: 'submitted_at', description: 'Zeitpunkt der Anmeldung' },
+        { key: 'link', description: 'Link zum Zuordnen der Anmeldung' }
+      ]
+    },
     'RefereeCourseMailer#guardian_consent' => {
       mailer_class: 'RefereeCourseMailer',
       action_name: 'guardian_consent',
@@ -576,7 +594,9 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
       placeholders: [
         { key: 'request_noun', description: 'Bezeichnung der Anfrage (Transferanfrage/Spielerfreigabe-Anfrage)' },
         { key: 'player_noun', description: 'Bezeichnung der Person nach ihrem hinterlegten Geschlecht (Spieler/Spielerin/Spieler*in)' },
-        { key: 'player_name', description: 'Vor- und Nachname des Spielers' }
+        { key: 'player_name', description: 'Vor- und Nachname des Spielers' },
+        { key: 'approve_url', description: 'Link zur Bestaetigungsseite, Auswahl Zustimmen (die Person entscheidet dort per Klick)' },
+        { key: 'reject_url', description: 'Link zur Bestaetigungsseite, Auswahl Ablehnen (die Person entscheidet dort per Klick)' }
       ]
     },
     'TransferRequestMailer#pending_lv_notification' => {

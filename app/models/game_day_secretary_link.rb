@@ -103,6 +103,28 @@ class GameDaySecretaryLink < ApplicationRecord
     normalized
   end
 
+  # Zaehlschluessel fuer den Rack::Attack-Topf 'secretary/token': der Digest
+  # des Tokens, wenn er JETZT gueltig ist, sonst nil. Ein blosser Header darf
+  # niemanden aus der Grenze je Netz nehmen, deshalb echte Pruefung wie in
+  # SecretaryTokenAuthenticatable (find_by_token).
+  #
+  # Eine Minute gecacht wie ApiKey.cached_meta, damit ein Tablet im
+  # Spielbetrieb nicht bei jedem Abruf eine Abfrage mehr ausloest. Ein
+  # zurueckgezogener Link faellt damit bis zu einer Minute spaeter aus dem
+  # eigenen Topf; berechtigt ist er schon vorher nicht mehr, das prueft der
+  # Controller ungecacht.
+  THROTTLE_CACHE_TTL = 1.minute
+
+  def self.throttle_key_for(raw_token)
+    return nil if raw_token.blank?
+
+    digest = Digest::SHA256.hexdigest(raw_token)
+    valid = Rails.cache.fetch("secretary_link/valid/#{digest}", expires_in: THROTTLE_CACHE_TTL) do
+      find_by_token(raw_token).present?
+    end
+    valid ? digest : nil
+  end
+
   # Gepfeffert mit dem Anwendungsschluessel statt blank gehasht. `token_digest`
   # durfte ein nackter SHA256 sein, weil darunter 256 Zufallsbits liegen; acht
   # Zeichen aus 32 sind dagegen 40 Bit, und 1,1 Billionen SHA256 sind auf einer

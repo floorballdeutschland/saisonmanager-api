@@ -19,9 +19,11 @@ module Admin
       post "/api/v2/admin/transfer_requests/#{request.id}/resend_player_confirmation"
     end
 
-    test 'sendet die Bestaetigungsmail sofort erneut, der Link bleibt derselbe' do
-      token = @tr.player_confirmation_token
-      assert token.present?
+    # Den alten Link kennt niemand mehr, in der Datenbank steht nur sein Digest.
+    # Die erneute Mail traegt deshalb einen neuen Link, der alte verfaellt.
+    test 'sendet die Bestaetigungsmail sofort erneut, mit neuem Link' do
+      alter_token = @tr.player_confirmation_token
+      assert alter_token.present?
       login(@sbk)
 
       assert_emails 1 do
@@ -30,10 +32,13 @@ module Admin
 
       assert_response :success
       assert_equal 'pending_player', response.parsed_body['status']
-      assert_equal token, @tr.reload.player_confirmation_token
       mail = ActionMailer::Base.deliveries.last
       assert_equal [@player.email], mail.to
-      assert_includes mail.body.encoded, token
+      body = mail.body.decoded
+      assert_not_includes body, alter_token
+      neuer_token = body[/token=([A-Za-z0-9_-]+)/, 1]
+      assert_equal @tr, TransferRequest.find_by_player_confirmation_token(neuer_token)
+      assert_nil TransferRequest.find_by_player_confirmation_token(alter_token)
     end
 
     test 'VM beider Vereine und Admin duerfen, eine fremde SBK nicht' do
@@ -82,6 +87,25 @@ module Admin
       assert_equal 'pending_player', @tr.reload.status
     end
 
+    # Gerendert (und damit der neue Digest geschrieben) wird vor der Zustellung.
+    # Scheitert erst die Zustellung, muss der Link aus der ersten Mail weiter gelten.
+    test 'scheitert die Zustellung, gilt der bisherige Link weiter' do
+      erster_link = @tr.player_confirmation_token
+      login(@sbk)
+      original = TransferRequestMailer.method(:player_confirmation_request)
+      rendert_dann_scheitert = lambda do |tr|
+        original.call(tr).message # rendert, schreibt den neuen Digest
+        failing = Object.new
+        def failing.deliver_now = raise(Net::SMTPServerBusy, '421 Service not available')
+        failing
+      end
+
+      TransferRequestMailer.stub(:player_confirmation_request, rendert_dann_scheitert) { resend }
+
+      assert_response :bad_gateway
+      assert_equal @tr, TransferRequest.find_by_player_confirmation_token(erster_link)
+    end
+
     test 'haelt fest, wer erneut gesendet hat, und drosselt den naechsten Versuch' do
       login(@vm_requesting)
       assert_emails(1) { resend }
@@ -108,7 +132,7 @@ module Admin
     end
 
     test 'ohne Bestaetigungslink wird nichts versendet' do
-      @tr.update_columns(player_confirmation_token: nil)
+      @tr.update_columns(player_confirmation_token_digest: nil)
       login(@sbk)
 
       assert_no_emails { resend }

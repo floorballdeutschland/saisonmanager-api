@@ -87,7 +87,7 @@ module PlayerReleaseRecording
     # `before_create` erzeugt den Bestätigungslink des Spielers unbedingt. Der
     # gehört zu einem laufenden Antrag; auf jedem anderen Weg nach `approved`
     # wird er beim Abschluss geleert.
-    tr.update!(player_confirmation_token: nil)
+    tr.update!(player_confirmation_token_digest: nil)
     tr
   end
 
@@ -175,7 +175,7 @@ module PlayerReleaseRecording
 
     tr.update!(status: 'revoked', revoked_by: current_user.id, revoked_at: Time.current,
                revocation_reason: 'Freigabe im Spielerprofil beendet',
-               player_confirmation_token: nil)
+               player_confirmation_token_digest: nil)
     tr
   end
 

@@ -209,6 +209,16 @@ class PublicOverlayController < ApplicationController
   # CSRF greift hier nicht: ApplicationController#verified_request? lässt
   # Anfragen ohne angemeldeten Nutzer durch, wie beim Spielsekretariat.
   def set_state
+    # Nur JSON (feedback#82, CORS-Freigabe fuer fremde Herkunft): Ein Formular-
+    # oder Text-POST ist fuer den Browser eine "einfache" Anfrage ohne
+    # Vorabcheck und wuerde von jeder fremden Seite aus ausgefuehrt, egal was
+    # cors.rb erlaubt. JSON erzwingt den Vorabcheck, und den bekommt fremde
+    # Herkunft fuer diesen Pfad nicht. Das Bedienfeld schickt ohnehin JSON.
+    unless request.media_type == 'application/json'
+      return render json: { message: 'Der Steuerzustand wird als JSON geschickt.' },
+                    status: :unsupported_media_type
+    end
+
     incoming = params[:state]
     return render json: { message: 'Kein Zustand übergeben.' }, status: :bad_request if incoming.blank?
 
