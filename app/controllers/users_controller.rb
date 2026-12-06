@@ -1,18 +1,5 @@
 class UsersController < ApplicationController
   skip_before_action :authenticate_user, only: %i[reset_password_token]
-  # GET /users
-  def index
-    # Nur Admin/SBK dürfen die vollständige Benutzerliste abrufen (Legacy-Endpoint;
-    # das Frontend nutzt sonst admin/users). Ohne Gate leakt jeder eingeloggte
-    # Nutzer alle Konten inkl. sensibler Felder.
-    ph = current_user.permission_hash
-    return render json: { success: false, message: 'Nicht berechtigt' }, status: :forbidden unless ph[:admin].present? || ph[:sbk].present?
-
-    @users = User.all.order(:user_name)
-
-    # Passwort-Hash und Reset-Digest niemals ausliefern.
-    render json: @users.as_json(except: %i[password_digest password_reset_token_digest password_reset_expires_at password_reset_sent_at])
-  end
 
   def reset_password_token
     # Leere Tokens, abgelaufene Links und archivierte Konten weist

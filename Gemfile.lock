@@ -173,8 +173,6 @@ GEM
       activesupport (>= 7.0.0)
     json (2.19.9)
     json_schema (0.21.0)
-    jwt (3.2.0)
-      base64
     language_server-protocol (3.17.0.5)
     launchy (3.1.1)
       addressable (~> 2.8)
@@ -388,10 +386,6 @@ GEM
       base64
       websocket-extensions (>= 0.1.0)
     websocket-extensions (0.1.5)
-    wicked_pdf (2.8.2)
-      activesupport
-      ostruct
-    wkhtmltopdf-binary (0.12.6.10)
     xlsxtream (3.1.0)
       zip_kit (>= 6.2, < 7)
     zeitwerk (2.8.3)
@@ -418,7 +412,6 @@ DEPENDENCIES
   icalendar
   image_processing (>= 1.2)
   jbuilder (~> 2.15)
-  jwt
   letter_opener
   listen (~> 3.8)
   minitest (~> 5.27)
@@ -440,8 +433,6 @@ DEPENDENCIES
   spring
   spring-watcher-listen (~> 2.1.0)
   tzinfo-data
-  wicked_pdf
-  wkhtmltopdf-binary
   xlsxtream
 
 BUNDLED WITH
