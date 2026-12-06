@@ -9,10 +9,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
-### Behoben
-
-- **Zustimmung zum Vereinswechsel nur noch per Klick**: Der Link in der Mail an die Person, die einem Transfer oder einer Spielerfreigabe zustimmen soll, entscheidet beim bloßen Aufruf nichts mehr. Er öffnet die Bestätigungsseite, die zeigt, worum es geht; erst ein Klick auf „Zustimmen" oder „Ablehnen" wird gespeichert. Mailprogramme und Sicherheitsscanner, die Links vorab aufrufen, können so keine Entscheidung mehr auslösen. Links aus bereits verschickten Mails führen ebenfalls auf diese Seite. Der Bestätigungslink liegt wie alle anderen Einmal-Links nur noch als Prüfsumme in der Datenbank; vorhandene Links bleiben gültig. Wird die Bestätigungsmail erneut gesendet, enthält sie einen neuen Link, der vorherige verfällt. Gepflegte Mailvorlagen können die Links über die neuen Platzhalter `{{approve_url}}` und `{{reject_url}}` einbinden.
-
 ## [2.10.0] - 2026-11-30
 
 ### Neu
