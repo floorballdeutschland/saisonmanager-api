@@ -48,6 +48,42 @@ class TransferRequestTest < ActiveSupport::TestCase
     assert_not tr.player_confirmation_token.empty?
   end
 
+  test 'in der Datenbank steht nur der Digest des Bestaetigungslinks' do
+    tr = build_transfer_request
+    tr.save!
+    token = tr.player_confirmation_token
+
+    assert_equal Digest::SHA256.hexdigest(token), tr.reload.player_confirmation_token_digest
+    assert_not_includes TransferRequest.column_names, 'player_confirmation_token'
+    row = TransferRequest.connection.select_one("SELECT * FROM transfer_requests WHERE id = #{tr.id}")
+    assert_not_includes row.values.map(&:to_s), token, 'Klartext darf in keiner Spalte stehen'
+    assert_equal tr, TransferRequest.find_by_player_confirmation_token(token)
+  end
+
+  # Ein beendeter Antrag hat keinen Digest mehr. Die Suche nach einem leeren
+  # oder fehlenden Token darf ihn trotzdem nie finden.
+  test 'leeres, fehlendes oder fremdes Token findet keinen Antrag' do
+    tr = build_transfer_request
+    tr.save!
+    tr.update_columns(player_confirmation_token_digest: nil)
+
+    assert_nil TransferRequest.find_by_player_confirmation_token(nil)
+    assert_nil TransferRequest.find_by_player_confirmation_token('')
+    assert_nil TransferRequest.find_by_player_confirmation_token(['x'])
+    assert_nil TransferRequest.find_by_player_confirmation_token('falsch')
+  end
+
+  test 'ein neuer Link entwertet den vorherigen' do
+    tr = build_transfer_request
+    tr.save!
+    alt = tr.player_confirmation_token
+    neu = tr.issue_player_confirmation_token!
+
+    assert_not_equal alt, neu
+    assert_nil TransferRequest.find_by_player_confirmation_token(alt)
+    assert_equal tr, TransferRequest.find_by_player_confirmation_token(neu)
+  end
+
   # ---------------------------------------------------------------------------
   # 3. execute_transfer! überträgt den Spieler zum neuen Verein
   # ---------------------------------------------------------------------------

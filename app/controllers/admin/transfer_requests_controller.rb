@@ -3,10 +3,13 @@ module Admin
     # Mindestabstand zwischen zwei erneut gesendeten Bestaetigungsmails je Antrag (#916).
     RESEND_COOLDOWN = 10.minutes
 
+    PLAYER_CONFIRMATION_ACTIONS = %i[player_approve player_reject player_confirmation_preview
+                                     player_confirmation].freeze
+
     before_action :authenticate_user
     before_action :authorize_transfer_access!
-    skip_before_action :authenticate_user, only: %i[player_approve player_reject]
-    skip_before_action :authorize_transfer_access!, only: %i[player_approve player_reject]
+    skip_before_action :authenticate_user, only: PLAYER_CONFIRMATION_ACTIONS
+    skip_before_action :authorize_transfer_access!, only: PLAYER_CONFIRMATION_ACTIONS
 
     # Nur abgeschlossene Vorgaenge stehen in der Liste der eingehenden Transfers,
     # siehe #incoming.
@@ -345,7 +348,8 @@ module Admin
     # Antrag auf „wartet auf Spieler*in", die Person hat keinen Link, und im E-Mail-Log
     # steht nichts. Bisher half nur ein Runner-Skript.
     #
-    # Der Token bleibt gleich, ein schon zugestellter Link gilt also weiter. deliver_now
+    # Die Mail traegt einen NEUEN Link, der vorherige wird damit ungueltig: In der
+    # Datenbank steht nur der Digest, den alten Klartext kennt niemand mehr. deliver_now
     # statt deliver_later, damit ein Fehler in der Antwort steht statt still in Sentry.
     # Berechtigt sind Admin, die zustaendige SBK (wie approve_lv) und die VM beider Vereine.
     def resend_player_confirmation
@@ -369,9 +373,14 @@ module Admin
                       status: :too_many_requests
       end
 
+      # Der Mailer schreibt beim Rendern den Digest des neuen Links, zugestellt wird
+      # erst danach. Scheitert die Zustellung, bekommt die Person keinen neuen Link;
+      # dann muss der alte weiter gelten und nicht ins Leere laufen.
+      previous_digest = tr.player_confirmation_token_digest
       begin
         TransferRequestMailer.player_confirmation_request(tr).deliver_now
       rescue StandardError => e
+        tr.update_columns(player_confirmation_token_digest: previous_digest)
         Sentry.capture_exception(e) if defined?(Sentry)
         return render json: { error: 'Die E-Mail konnte nicht versendet werden. Bitte später erneut versuchen.' },
                       status: :bad_gateway
@@ -404,7 +413,7 @@ module Admin
         rejected_by: current_user.id,
         rejected_at: Time.current,
         rejection_reason: reason,
-        player_confirmation_token: nil
+        player_confirmation_token_digest: nil
       )
 
       TransferRequestMailer.rejected_notification(tr).deliver_later
@@ -525,7 +534,7 @@ module Admin
         rejected_by: current_user.id,
         rejected_at: Time.current,
         rejection_reason: reason,
-        player_confirmation_token: nil
+        player_confirmation_token_digest: nil
       )
 
       TransferRequestMailer.rejected_notification(tr).deliver_later
@@ -546,79 +555,58 @@ module Admin
       end
 
       tr.update!(status: 'withdrawn', withdrawn_by: current_user.id, withdrawn_at: Time.current,
-                 player_confirmation_token: nil)
+                 player_confirmation_token_digest: nil)
       render_transfer_request(tr)
     end
 
+    # Die Zustimmung der Person laeuft ueber den Link in ihrer Mail, ohne
+    # Anmeldung. Mail-Scanner und Link-Vorschauen rufen solche Links vorab ab;
+    # ein GET darf deshalb nichts entscheiden. Er zeigt nur, POST wirkt (wie
+    # beim Abholen eines API-Keys, ApiKeyApplicationsController).
+    #
+    # GET player_approve / player_reject: die Links aus bereits verschickten
+    # Mails. Sie leiten nur noch auf die Bestaetigungsseite weiter, die die
+    # Entscheidung mit einem Klick abfragt. Das Token reist dabei in der URL
+    # mit (anders geht es bei einem Altlink nicht), die Seite nimmt es sofort
+    # aus der Adresszeile.
     def player_approve
-      tr = TransferRequest.find_by(player_confirmation_token: params[:token])
-      base_url = "#{FrontendUrl.base}/transfer-bestaetigung"
-
-      unless tr
-        return redirect_to "#{base_url}?result=error", allow_other_host: true
-      end
-
-      # Status unter der Zeilensperre lesen UND schreiben, wie #expire! und
-      # .end_for_deactivated_club: Der Antrag hat inzwischen vier fremde
-      # Schreiber (Fristablauf, Vereinsdeaktivierung, Annullierung durch die
-      # SBK und seit den parallelen Freigaben auch der Vollzug eines Transfers,
-      # TransferRequest#annul_pending_releases!). Ohne die Sperre schrieb dieser
-      # Aufruf `pending_lv` in eine gerade annullierte Zeile zurueck -- der
-      # Vorgang waere wieder aktiv, trueg aber `withdrawn_at`, kein Konto und
-      # keinen Token mehr.
-      status_before = nil
-      updated = TransferRequest.transaction do
-        tr.lock!
-        status_before = tr.status
-        if tr.status == 'pending_player'
-          tr.update!(status: 'pending_lv', player_approved_at: Time.current)
-          true
-        else
-          false
-        end
-      end
-
-      unless updated
-        result = status_before.in?(%w[pending_lv scheduled approved]) ? 'already_approved' : 'error'
-        return redirect_to "#{base_url}?result=#{result}", allow_other_host: true
-      end
-
-      TransferRequestMailer.pending_lv_notification(tr).deliver_later
-      TransferRequestMailer.deliver_to_all_audiences(:clubs_informed_lv_pending, tr)
-
-      redirect_to "#{base_url}?result=approved", allow_other_host: true
+      redirect_to_player_confirmation_page('approve')
     end
 
     def player_reject
-      tr = TransferRequest.find_by(player_confirmation_token: params[:token])
-      base_url = "#{FrontendUrl.base}/transfer-bestaetigung"
+      redirect_to_player_confirmation_page('reject')
+    end
 
-      unless tr
-        return redirect_to "#{base_url}?result=error", allow_other_host: true
+    # GET /api/v2/admin/transfer_requests/player_confirmation?token=X
+    # Vorschau fuer die Bestaetigungsseite: worum es geht und ob noch eine
+    # Entscheidung aussteht. Bewusst knapp, ohne Geburtsdatum und Adressen.
+    def player_confirmation_preview
+      tr = TransferRequest.find_by_player_confirmation_token(params[:token])
+      return render json: { result: 'error' }, status: :not_found unless tr
+
+      render json: {
+        state: player_confirmation_state(tr),
+        request_type: tr.request_type,
+        player_first_name: tr.player.first_name,
+        former_club_name: tr.former_club.name,
+        requesting_club_name: tr.requesting_club.name,
+        effective_date: tr.effective_date&.iso8601
+      }
+    end
+
+    # POST /api/v2/admin/transfer_requests/player_confirmation
+    # Body: { token:, decision: 'approve' | 'reject' }. Antwortet mit dem
+    # Ergebniscode, den die Bestaetigungsseite kennt (`result`).
+    def player_confirmation
+      decision = params[:decision].to_s
+      unless decision.in?(%w[approve reject])
+        return render json: { result: 'error' }, status: :unprocessable_entity
       end
 
-      # Dieselbe Sperre wie in #player_approve, aus demselben Grund.
-      status_before = nil
-      updated = TransferRequest.transaction do
-        tr.lock!
-        status_before = tr.status
-        if tr.status == 'pending_player'
-          tr.update!(status: 'rejected_by_player', player_rejected_at: Time.current,
-                     player_confirmation_token: nil)
-          true
-        else
-          false
-        end
-      end
+      tr = TransferRequest.find_by_player_confirmation_token(params[:token])
+      return render json: { result: 'error' }, status: :not_found unless tr
 
-      unless updated
-        result = status_before == 'rejected_by_player' ? 'already_rejected' : 'error'
-        return redirect_to "#{base_url}?result=#{result}", allow_other_host: true
-      end
-
-      TransferRequestMailer.player_rejected_clubs_notification(tr).deliver_later
-
-      redirect_to "#{base_url}?result=rejected", allow_other_host: true
+      decision == 'approve' ? confirm_by_player(tr) : reject_by_player(tr)
     end
 
     # POST /api/v2/admin/transfer_requests/direct_assign
@@ -752,11 +740,82 @@ module Admin
       end
 
       tr.update!(status: 'withdrawn', withdrawn_by: current_user.id, withdrawn_at: Time.current,
-                 player_confirmation_token: nil)
+                 player_confirmation_token_digest: nil)
       render_transfer_request(tr)
     end
 
     private
+
+    def redirect_to_player_confirmation_page(decision)
+      base_url = "#{FrontendUrl.base}/transfer-bestaetigung"
+      token = params[:token]
+      unless token.is_a?(String) && token.present?
+        return redirect_to "#{base_url}?result=error", allow_other_host: true
+      end
+
+      redirect_to TransferRequest.player_confirmation_url(token, decision), allow_other_host: true
+    end
+
+    def player_confirmation_state(transfer_request)
+      case transfer_request.status
+      when 'pending_player' then 'pending'
+      when 'pending_lv', 'scheduled', 'approved' then 'already_approved'
+      when 'rejected_by_player' then 'already_rejected'
+      else 'error'
+      end
+    end
+
+    # Status unter der Zeilensperre lesen UND schreiben, wie #expire! und
+    # .end_for_deactivated_club: Der Antrag hat inzwischen vier fremde
+    # Schreiber (Fristablauf, Vereinsdeaktivierung, Annullierung durch die
+    # SBK und seit den parallelen Freigaben auch der Vollzug eines Transfers,
+    # TransferRequest#annul_pending_releases!). Ohne die Sperre schrieb dieser
+    # Aufruf `pending_lv` in eine gerade annullierte Zeile zurueck -- der
+    # Vorgang waere wieder aktiv, trueg aber `withdrawn_at`, kein Konto und
+    # keinen Token mehr.
+    def confirm_by_player(transfer_request)
+      status_before, updated = decide_by_player(transfer_request) do
+        transfer_request.update!(status: 'pending_lv', player_approved_at: Time.current)
+      end
+
+      unless updated
+        result = status_before.in?(%w[pending_lv scheduled approved]) ? 'already_approved' : 'error'
+        return render json: { result: }, status: :conflict
+      end
+
+      TransferRequestMailer.pending_lv_notification(transfer_request).deliver_later
+      TransferRequestMailer.deliver_to_all_audiences(:clubs_informed_lv_pending, transfer_request)
+      render json: { result: 'approved' }
+    end
+
+    # Dieselbe Sperre wie in #confirm_by_player, aus demselben Grund.
+    def reject_by_player(transfer_request)
+      status_before, updated = decide_by_player(transfer_request) do
+        transfer_request.update!(status: 'rejected_by_player', player_rejected_at: Time.current,
+                                 player_confirmation_token_digest: nil)
+      end
+
+      unless updated
+        result = status_before == 'rejected_by_player' ? 'already_rejected' : 'error'
+        return render json: { result: }, status: :conflict
+      end
+
+      TransferRequestMailer.player_rejected_clubs_notification(transfer_request).deliver_later
+      render json: { result: 'rejected' }
+    end
+
+    # Fuehrt den Block nur aus, wenn der Antrag unter der Sperre noch auf die
+    # Person wartet. Liefert den Status davor und ob geschrieben wurde.
+    def decide_by_player(transfer_request)
+      TransferRequest.transaction do
+        transfer_request.lock!
+        status_before = transfer_request.status
+        next [status_before, false] unless status_before == 'pending_player'
+
+        yield
+        [status_before, true]
+      end
+    end
 
     # Welche Antragsarten sind fuer diesen Spieler gerade gesperrt?
     #
@@ -862,9 +921,9 @@ module Admin
     # und Vollziehen, damit sie in jedem Fall greift. Die Direktzuweisung nutzt
     # dieselbe Meldung, damit es eine Begründung bleibt.
     #
-    # Nicht geprüft wird in #player_approve: Der Spieler bestätigt dort über
-    # einen Mail-Link ohne Anmeldung, und die Aktion antwortet mit einem
-    # Redirect, nicht mit JSON. Der Riegel bei #approve_lv greift danach.
+    # Nicht geprüft wird in #player_confirmation: Der Spieler bestätigt dort
+    # über einen Mail-Link ohne Anmeldung. Der Riegel bei #approve_lv greift
+    # danach.
     #
     # Bewusst hier und nicht in TransferRequest#execute_transfer!: Ein `raise`
     # dort wäre die eine Quelle, ließe #approve_lv und #execute aber in einen
@@ -1117,7 +1176,7 @@ module Admin
 
     def resend_player_confirmation_error(transfer_request)
       return 'Der Antrag wartet nicht auf die Zustimmung der Person.' unless transfer_request.status == 'pending_player'
-      return 'Für den Antrag gibt es keinen Bestätigungslink.' if transfer_request.player_confirmation_token.blank?
+      return 'Für den Antrag gibt es keinen Bestätigungslink.' if transfer_request.player_confirmation_token_digest.blank?
       return 'Für das Spielerprofil ist keine E-Mailadresse hinterlegt.' if transfer_request.player.email.blank?
       # Erneutes Senden verlaengert die Frist nicht. Nach Ablauf entwertet der naechste
       # Lauf von transfers:expire den Link -- die Person bekaeme einen toten Link.

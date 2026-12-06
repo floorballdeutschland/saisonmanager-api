@@ -441,8 +441,14 @@ Rails.application.routes.draw do
           collection do
             get :incoming
             get :search_player
+            # Links aus der Mail an die Person. GET entscheidet nichts (Mail-
+            # Scanner rufen Links vorab ab): player_approve/player_reject leiten
+            # nur auf die Bestaetigungsseite weiter, die Vorschau zeigt, worum
+            # es geht, erst POST stimmt zu oder lehnt ab.
             get :player_approve
             get :player_reject
+            get :player_confirmation, action: :player_confirmation_preview
+            post :player_confirmation
             post :direct_assign
           end
           member do

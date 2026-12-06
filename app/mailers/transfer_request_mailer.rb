@@ -122,6 +122,13 @@ class TransferRequestMailer < ApplicationMailer
     # Art. 14 Abs. 3 lit. b DSGVO die Unterrichtung spaetestens verlangt.
     enable_privacy_notice!
 
+    # Das Token entsteht hier und nicht beim Aufrufer: Als Argument von
+    # deliver_later laege der Klartext sonst in der Job-Warteschlange. Jede
+    # erzeugte Mail traegt damit einen neuen Link, der vorherige verfaellt.
+    token = transfer_request.issue_player_confirmation_token!
+    @approve_url = TransferRequest.player_confirmation_url(token, 'approve')
+    @reject_url = TransferRequest.player_confirmation_url(token, 'reject')
+
     subject_prefix = release?(transfer_request) ? 'Spielerfreigabe-Anfrage' : 'Transferanfrage'
     templated_mail(
       to: recipient,
@@ -129,7 +136,9 @@ class TransferRequestMailer < ApplicationMailer
       placeholders: {
         request_noun: subject_prefix,
         player_name: player_name(transfer_request),
-        player_noun: player_noun(transfer_request)
+        player_noun: player_noun(transfer_request),
+        approve_url: @approve_url,
+        reject_url: @reject_url
       }
     )
   end
