@@ -677,6 +677,49 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     refute_includes player.keys, 'gender'
   end
 
+  # is_adult ersetzt fuer Abnehmer das Geburtsdatum: nur zwei Zustaende,
+  # unbekannt zaehlt wie minderjaehrig, Stichtag ist der Jahrgang (damit ein
+  # taegliches Abfragen den Geburtstag nicht verraet).
+  test 'GET players/:id/stats liefert is_adult nur fuer nachweislich volljaehrige Jahrgaenge' do
+    travel_to Time.utc(2026, 6, 15, 12) do
+      cases = {
+        Date.new(2007, 12, 31) => true,  # 19 im laufenden Jahr
+        Date.new(2008, 1, 1) => false,   # seit Januar 18, aber Jahrgang noch nicht
+        nil => false
+      }
+      cases.each do |birthdate, expected|
+        @player.update_columns(birthdate:)
+        get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+        assert_response :success
+        assert_equal expected, JSON.parse(response.body)['player']['is_adult'], "birthdate=#{birthdate.inspect}"
+      end
+    end
+  end
+
+  # Silvester 23:30 UTC ist in Deutschland schon Neujahr: Der Jahrgang 2008
+  # wird volljaehrig gemeldet. Mit dem UTC-Datum waere es noch false.
+  test 'GET players/:id/stats bestimmt den Jahreswechsel fuer is_adult in deutscher Zeit' do
+    @player.update_columns(birthdate: Date.new(2008, 12, 31))
+    travel_to Time.utc(2026, 12, 31, 23, 30) do
+      get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+      assert_equal true, JSON.parse(response.body)['player']['is_adult']
+    end
+  end
+
+  # Mit echtem Store: Ein ausgeblendeter Nachname muss sofort false ergeben und
+  # darf nicht mit den gecachten Aggregaten eine Woche lang true bleiben.
+  test 'GET players/:id/stats liefert is_adult am Cache vorbei' do
+    @player.update_columns(birthdate: Date.new(1990, 1, 1))
+    with_real_cache do
+      get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+      assert_equal true, JSON.parse(response.body)['player']['is_adult']
+
+      @player.update_columns(public_last_name_hidden_at: Time.current)
+      get "/api/v2/players/#{@player.id}/stats", headers: { 'X-Api-Key' => 'test-key-for-smoke-tests' }
+      assert_equal false, JSON.parse(response.body)['player']['is_adult']
+    end
+  end
+
   # 9. Nicht nur Tore: Assists und Strafminuten (2/4/5/10/25-Multiplikatoren)
   # sind die fehleranfälligsten Aggregate und werden hier explizit geprüft.
   test 'GET players/:id/stats aggregiert Assists und Strafminuten' do
