@@ -135,7 +135,7 @@ module Admin
       assert_equal 'withdrawn', release.reload.status
       assert_equal @admin.id, release.withdrawn_by
       assert_not_nil release.withdrawn_at
-      assert_nil release.player_confirmation_token,
+      assert_nil release.player_confirmation_token_digest,
                  'der Bestaetigungslink des beendeten Antrags darf nicht weiter gelten'
     end
 

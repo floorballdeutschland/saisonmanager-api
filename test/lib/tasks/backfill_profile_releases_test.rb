@@ -84,7 +84,7 @@ class BackfillProfileReleasesTest < ActiveSupport::TestCase
     assert_equal @sbk.id, tr.created_by
     assert_equal @sbk.id, tr.approved_by_lv_user_id
     assert_equal 18, tr.season_id
-    assert_nil tr.player_confirmation_token
+    assert_nil tr.player_confirmation_token_digest
     assert_in_delta @freigabe_am.to_i, tr.created_at.to_i, 5,
                     'der Vorgang trägt das Datum der Freigabe, nicht das des Laufs'
   end
