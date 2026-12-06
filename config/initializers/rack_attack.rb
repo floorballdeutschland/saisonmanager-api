@@ -60,7 +60,9 @@ module Rack
     #
     # IPv6 je /64 gebuendelt (PublicSession.issuer_key): Ein Anschluss bekommt
     # ein ganzes /64, jede Adresse daraus einzeln zu zaehlen gaebe einem Skript
-    # beliebig viele Toepfe.
+    # beliebig viele Toepfe. Das gilt fuer JEDEN Topf in dieser Datei, der nach
+    # Absender zaehlt; ein blankes `req.ip` als Zaehlschluessel waere bei IPv6
+    # wirkungslos.
     throttle('mail-trigger/ip', limit: 10, period: 1.hour) do |req|
       ::PublicSession.issuer_key(req.ip) if req.post? && req.path.match?(MAIL_TRIGGER_PATH)
     end
@@ -91,22 +93,18 @@ module Rack
     # Endpunkt braucht weder Login noch API-Key, fällt also ebenfalls nicht unter
     # den Key-Throttle weiter unten.
     throttle('referee-feedback-invitation/ip', limit: 30, period: 1.hour) do |req|
-      req.ip if req.path.start_with?('/api/v2/referee_feedback_invitations')
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/referee_feedback_invitations')
     end
 
     # Upload-Links der Protestparteien, aus demselben Grund.
     throttle('protest-upload/ip', limit: 30, period: 1.hour) do |req|
-      req.ip if req.path.start_with?('/api/v2/protests/')
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/protests/')
     end
 
-    # Antrag auf einen API-Zugang. Löst Mail an ein festes Postfach aus, gehört
-    # damit in dieselbe Kategorie wie MAIL_TRIGGER_PATH. Der Key-Throttle weiter
-    # unten hilft hier nicht: Er greift nur bei Keys mit gesetztem Rate-Limit,
-    # und das Formular kommt ohne Key über die anonyme Website-Sitzung.
     # Einwilligung der Erziehungsberechtigten zu einer Kursanmeldung. Der Token
     # ist die Berechtigung, also gegen Durchprobieren drosseln.
     throttle('course-guardian-consent/ip', limit: 30, period: 1.hour) do |req|
-      req.ip if req.path.start_with?('/api/v2/public/course_guardian_consents')
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/public/course_guardian_consents')
     end
 
     # Oeffentliche Kursanmeldung: jede Anmeldung loest eine Mail aus, die
@@ -114,16 +112,21 @@ module Rack
     # API-Key erreichbar (Einbettung auf Verbandsseiten) und bekommt eine
     # grosszuegige Drossel gegen Abgrasen.
     throttle('course-registration/ip', limit: 10, period: 1.hour) do |req|
-      req.ip if req.post? && req.path.match?(%r{\A/api/v2/public/referee_courses/\d+/registrations})
+      next unless req.post? && req.path.match?(%r{\A/api/v2/public/referee_courses/\d+/registrations})
+
+      ::PublicSession.issuer_key(req.ip)
     end
     throttle('course-registration-link/ip', limit: 30, period: 1.hour) do |req|
-      req.ip if req.path.start_with?('/api/v2/public/course_registrations')
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/public/course_registrations')
     end
     throttle('course-list/ip', limit: 120, period: 1.minute) do |req|
-      req.ip if req.get? && req.path.start_with?('/api/v2/public/referee_courses')
+      ::PublicSession.issuer_key(req.ip) if req.get? && req.path.start_with?('/api/v2/public/referee_courses')
     end
 
-    # Antrag auf einen API-Zugang, IPv6 je /64 gebuendelt wie beim Mail-Topf.
+    # Antrag auf einen API-Zugang. Löst Mail an ein festes Postfach aus, gehört
+    # damit in dieselbe Kategorie wie MAIL_TRIGGER_PATH. Der Key-Throttle weiter
+    # unten hilft hier nicht: Er greift nur bei Keys mit gesetztem Rate-Limit,
+    # und das Formular kommt ohne Key über die anonyme Website-Sitzung.
     throttle('api-key-application/ip', limit: 10, period: 1.hour) do |req|
       next unless req.post? && req.path.match?(%r{\A/+api/+v2/+api_key_applications(?:\.[^/]*)?/*\z})
 
@@ -136,7 +139,9 @@ module Rack
     # Schrägstrich am Ende: Der Router nimmt jedes `(.:format)` und räumt `/`
     # weg, ein exakter Vergleich liesse `…/tablet_feedback.xml` ungezählt durch.
     throttle('tablet-feedback/ip', limit: 10, period: 1.hour) do |req|
-      req.ip if req.post? && req.path.match?(%r{\A/+api/+v2/+games/+[^/]+/+tablet_feedback(\.[^/]*)?/*\z})
+      next unless req.post? && req.path.match?(%r{\A/+api/+v2/+games/+[^/]+/+tablet_feedback(\.[^/]*)?/*\z})
+
+      ::PublicSession.issuer_key(req.ip)
     end
 
     # Highlights bearbeiten (fe#560). Die Anfrage beim Beenden des Tabletmodus
@@ -146,11 +151,13 @@ module Rack
     # Kalibrierung bleiben weit unter der Grenze. Pfade offen gegen Endung und
     # Schrägstrich, wie beim Feedback oben.
     throttle('highlight-request/ip', limit: 10, period: 1.hour) do |req|
-      req.ip if req.post? && req.path.match?(%r{\A/+api/+v2/+games/+[^/]+/+highlight_request(\.[^/]*)?/*\z})
+      next unless req.post? && req.path.match?(%r{\A/+api/+v2/+games/+[^/]+/+highlight_request(\.[^/]*)?/*\z})
+
+      ::PublicSession.issuer_key(req.ip)
     end
 
     throttle('highlight-editor/ip', limit: 120, period: 1.hour) do |req|
-      req.ip if req.path.match?(%r{\A/+api/+v2/+highlight_editor(\.[^/]*)?/*\z})
+      ::PublicSession.issuer_key(req.ip) if req.path.match?(%r{\A/+api/+v2/+highlight_editor(\.[^/]*)?/*\z})
     end
 
     # Abholen des genehmigten Keys über den Einmal-Link. Bewusst ein eigener,
@@ -159,7 +166,7 @@ module Rack
     # selbst vom eigenen Schlüssel aussperren – der lässt sich nur ein einziges
     # Mal abholen. Grenze wie beim Feedback-Einmal-Link.
     throttle('api-key-reveal/ip', limit: 30, period: 1.hour) do |req|
-      req.ip if req.path.start_with?('/api/v2/api_key_applications/reveal')
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/api_key_applications/reveal')
     end
 
     # Kurzcode des Spielsekretariats. Acht Zeichen aus 32 sind 40 Bit; ohne
@@ -186,11 +193,11 @@ module Rack
     SECRETARY_REDEEM_PATH = '/api/v2/public/secretary/redeem'.freeze
 
     throttle('secretary-code/ip', limit: 10, period: 1.minute) do |req|
-      req.ip if req.post? && req.path.start_with?(SECRETARY_REDEEM_PATH)
+      ::PublicSession.issuer_key(req.ip) if req.post? && req.path.start_with?(SECRETARY_REDEEM_PATH)
     end
 
     throttle('secretary-code/ip/hour', limit: 60, period: 1.hour) do |req|
-      req.ip if req.post? && req.path.start_with?(SECRETARY_REDEEM_PATH)
+      ::PublicSession.issuer_key(req.ip) if req.post? && req.path.start_with?(SECRETARY_REDEEM_PATH)
     end
 
     # Kalender-Abos (ICS). Der einzige öffentliche Bereich, der WEDER ein Cookie
@@ -216,7 +223,7 @@ module Rack
     throttle('calendar/ip', limit: 30, period: 1.minute) do |req|
       next unless req.get? || req.head?
 
-      req.ip if req.path.start_with?('/api/v2/calendar/', '/calendar/')
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/calendar/', '/calendar/')
     end
 
     # Suchmaschinen und Skript-Clients stellen den größten Teil des Verkehrs auf
@@ -305,7 +312,7 @@ module Rack
       # Kostenbremse zu umgehen, solange er nicht deaktiviert ist.
       next if ApiKey.cached_meta(req.get_header('HTTP_X_API_KEY'))&.[](:rate_limit)
 
-      req.ip if CRAWLER_USER_AGENTS.match?(req.user_agent.to_s)
+      ::PublicSession.issuer_key(req.ip) if CRAWLER_USER_AGENTS.match?(req.user_agent.to_s)
     end
 
     # Throttle requests by API key using each key's individual rate_limit (requests/minute).
@@ -361,7 +368,8 @@ module Rack
     # gar nicht über sie. Die Anmeldung wird dabei über die Signatur geprüft und
     # nicht nur über das Vorhandensein des Cookies. Sonst genügte ein
     # erfundenes `user_id`, um am Topf vorbeizukommen, während der Controller
-    # den Request trotzdem über die Sitzung annimmt.
+    # den Request trotzdem über die Sitzung annimmt. Angemeldete zählt
+    # stattdessen 'user/id' weiter unten.
     throttle('public-session/id',
              limit: ->(_req) { ::PublicSession::RATE_LIMIT_PER_MINUTE },
              period: 1.minute) do |req|
@@ -371,6 +379,129 @@ module Rack
       next if ActionDispatch::Request.new(req.env).cookie_jar.signed[:user_id]
 
       session.id
+    end
+
+    # Obergrenze je Netz über ALLE anonymen Abrufe der API, egal mit wie vielen
+    # Sitzungen oder ganz ohne. Die Töpfe oben zählen je Sitzung und begrenzen
+    # das Ausstellen; zusammen ließen sie einer einzigen Adresse rechnerisch
+    # Hunderttausende Abrufe pro Minute (Rechnung und Wert an
+    # PublicSession::ANONYMOUS_LIMIT_PER_NETWORK_PER_MINUTE).
+    #
+    # Gezählt wird je Netz (IPv4-Adresse, IPv6 je /64), weil eine Sitzung
+    # nichts kostet und die Adresse das Einzige ist, was ein Absender nicht
+    # beliebig vervielfachen kann.
+    #
+    # Nicht hier gezählt wird, was einen eigenen Topf hat:
+    #
+    # - ein GÜLTIGER API-Key. Keys mit eigener Grenze zählt 'api/key' weiter
+    #   unten, Keys ohne Grenze (Prerender, Lasttests, Partner nach
+    #   Vereinbarung) sind bewusst unbegrenzt. Ein bloßer Header genügt nicht:
+    #   Ein erfundener Key schaltete sonst diese Grenze ab, während der
+    #   Controller den Request über die Sitzung annimmt.
+    # - Angemeldete, über die SIGNATUR des user_id-Cookies (nicht dessen
+    #   bloßes Vorhandensein), ein HMAC ohne Datenbankabfrage. Sie zählt
+    #   'user/id' je Konto. Admins hinter einem Vereins-NAT bremsen so die
+    #   Zuschauer derselben Adresse nicht aus und umgekehrt, und ein Konto
+    #   bekommt trotzdem keinen unbegrenzten Zugang.
+    # - Overlays (OVERLAY_PATH_PREFIX), gezählt in 'overlay/net' und
+    #   'overlay/token'. Ein voller Liveticker in derselben Halle soll nicht
+    #   mitten in der Übertragung die Anzeigetafel anhalten.
+    # - ein GÜLTIGER Sekretariats-Token im Header, gezählt in
+    #   'secretary/token'. Sonst bekäme das Tablet am Spieltisch 429 auf
+    #   Spielberichtseinträge, sobald das Hallen-WLAN den Topf ausschöpft.
+    # - Anmeldung und Einlösen des Sekretariats-Codes. Beide haben eigene,
+    #   viel engere Töpfe je Netz; hier mitgezählt, könnte ein ausgeschöpfter
+    #   Topf (auch absichtlich) jede Anmeldung in der Halle verhindern.
+    #
+    # Reihenfolge der Prüfungen nach Kosten: Pfad, Key (Cache), Cookie-Signatur,
+    # zuletzt der Sekretariats-Token (Cache, sonst eine Abfrage).
+    ANONYMOUS_THROTTLED_PATH = %r{\A/+api/+v2/}
+
+    def self.anonymous_api_request?(req)
+      return false unless req.path.match?(ANONYMOUS_THROTTLED_PATH)
+      return false if req.path.start_with?(OVERLAY_PATH_PREFIX)
+      return false if req.post? && (req.path.match?(LOGIN_PATH) || req.path.start_with?(SECRETARY_REDEEM_PATH))
+      return false if ApiKey.cached_meta(req.get_header('HTTP_X_API_KEY'))
+      return false if signed_user_id(req)
+
+      true
+    end
+
+    def self.signed_user_id(req)
+      ActionDispatch::Request.new(req.env).cookie_jar.signed[:user_id]
+    end
+
+    # Den Token liest nur der Header, wie ihn der Interceptor des Frontends
+    # setzt. Ein Token im Query-String zählt als anonym; den Body anzufassen
+    # verbietet sich hier (siehe 'overlay/token').
+    def self.secretary_throttle_key(req)
+      ::GameDaySecretaryLink.throttle_key_for(req.get_header('HTTP_X_SECRETARY_TOKEN'))
+    end
+
+    throttle('anonymous/net',
+             limit: ->(_req) { ::PublicSession.anonymous_limit_per_network },
+             period: 1.minute) do |req|
+      next unless anonymous_api_request?(req)
+      next if secretary_throttle_key(req)
+
+      ::PublicSession.issuer_key(req.ip)
+    end
+
+    # Angemeldete, je Konto. Ohne diesen Topf wäre jedes gültig signierte
+    # Cookie, auch das eines Vereins- oder Teammanagers oder eines
+    # archivierten Kontos, ein Freibrief an allen Grenzen je Netz und je
+    # Sitzung vorbei.
+    #
+    # 600 pro Minute, das Doppelte der Grenze je anonymer Sitzung: Die
+    # Verwaltungsmasken laden beim Öffnen einzelne bis wenige Dutzend Abrufe,
+    # die öffentlichen Seiten fragen im 30-Sekunden-Takt nach, auch mit
+    # mehreren offenen Tabs bleibt ein Mensch weit darunter. Gezählt wird
+    # bewusst überall, nicht nur unter /api/v2: Das Konto ist dasselbe.
+    USER_LIMIT_PER_MINUTE = 600
+
+    def self.user_limit_per_minute
+      USER_LIMIT_PER_MINUTE
+    end
+
+    throttle('user/id', limit: ->(_req) { user_limit_per_minute }, period: 1.minute) do |req|
+      signed_user_id(req)&.to_s
+    end
+
+    # Spielsekretariat ohne Konto, je gültigem Token (Digest, nicht Klartext,
+    # damit der Token nicht als Cache-Schlüssel herumliegt). Ein Token gilt
+    # hallenweit, also für mehrere Spieltische und Registerkarten zugleich;
+    # ein Tisch mit Schusserfassung kommt in Spitzen auf ein paar Abrufe pro
+    # Sekunde. 600 pro Minute trägt mehrere Tische.
+    SECRETARY_TOKEN_LIMIT_PER_MINUTE = 600
+
+    def self.secretary_token_limit_per_minute
+      SECRETARY_TOKEN_LIMIT_PER_MINUTE
+    end
+
+    throttle('secretary/token', limit: ->(_req) { secretary_token_limit_per_minute }, period: 1.minute) do |req|
+      next unless req.path.match?(ANONYMOUS_THROTTLED_PATH)
+
+      secretary_throttle_key(req)
+    end
+
+    # Overlays je Netz. 'overlay/token' unten zählt je Token-Wert; mit
+    # wechselnden, erfundenen Tokens liefe dort jeder Abruf in einen neuen
+    # Topf, und jeder kostet im Controller eine Abfrage. Dieser Topf steht
+    # davor und deckelt das je Absender.
+    #
+    # Rechnung: Ein Overlay fragt im Sekundentakt (overlay.js, 60 pro Minute),
+    # das Bedienfeld alle zwei Sekunden (dock.js, 30), Tabelle und Torschützen
+    # alle 30 Sekunden. Mit zwei, drei Overlay-Quellen in OBS kommt ein
+    # Regie-Rechner auf gut 200 pro Minute. 1200 tragen also mehrere
+    # Übertragungen aus derselben Halle samt zweitem Regie-Rechner.
+    OVERLAY_LIMIT_PER_NETWORK_PER_MINUTE = 1200
+
+    def self.overlay_limit_per_network
+      OVERLAY_LIMIT_PER_NETWORK_PER_MINUTE
+    end
+
+    throttle('overlay/net', limit: ->(_req) { overlay_limit_per_network }, period: 1.minute) do |req|
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?(OVERLAY_PATH_PREFIX)
     end
 
     # Grenze je Overlay-Token. Die Abrufe tragen keinen API-Key, fielen also

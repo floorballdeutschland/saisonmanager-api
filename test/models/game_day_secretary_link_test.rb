@@ -123,4 +123,21 @@ class GameDaySecretaryLinkTest < ActiveSupport::TestCase
   test 'normalize_code laesst das gespeicherte Format unveraendert' do
     assert_equal 'ABCD2345', GameDaySecretaryLink.normalize_code('ABCD2345')
   end
+
+  # Zaehlschluessel fuer Rack::Attack ('secretary/token'): nur ein gueltiger
+  # Token nimmt aus der Grenze je Netz heraus, und zwar als Digest.
+  test 'throttle_key_for liefert den Digest nur fuer einen gueltigen Token' do
+    _link, raw_token, = GameDaySecretaryLink.generate!(game_days: [@game_day], created_by: @user)
+
+    assert_equal Digest::SHA256.hexdigest(raw_token), GameDaySecretaryLink.throttle_key_for(raw_token)
+    assert_nil GameDaySecretaryLink.throttle_key_for('erfunden')
+    assert_nil GameDaySecretaryLink.throttle_key_for(nil)
+  end
+
+  test 'throttle_key_for nimmt einen zurueckgezogenen Link nicht an' do
+    link, raw_token, = GameDaySecretaryLink.generate!(game_days: [@game_day], created_by: @user)
+    link.destroy!
+
+    assert_nil GameDaySecretaryLink.throttle_key_for(raw_token)
+  end
 end
