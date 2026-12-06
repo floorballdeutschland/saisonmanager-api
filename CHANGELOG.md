@@ -9,10 +9,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
-### Verbessert
-
-- **Overlay-Daten aus fremden Browser-Overlays abrufbar** (feedback#82): Die lesenden Endpunkte unter `/api/v2/public/overlay/` antworten jetzt jeder Herkunft mit `Access-Control-Allow-Origin: *`, ohne Credentials. Vereine können damit eigene Einblendungen bauen, die direkt im Browser abfragen, auch als lokale Datei in OBS oder Streamlabs. Bisher blockte der Browser die Antwort trotz gültigem Token. Der Zugang hängt weiter allein am Token. Alle übrigen Endpunkte bleiben auf die eigenen Domains beschränkt. `POST public/overlay/state` nimmt nur noch JSON an (sonst 415): Ein Formular-POST braucht im Browser keinen Vorabcheck und hätte den Steuerzustand von jeder fremden Seite aus ändern können, wenn sie das Token kennt.
-
 ## [2.10.0] - 2026-11-30
 
 ### Neu
