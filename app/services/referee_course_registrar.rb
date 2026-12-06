@@ -19,6 +19,12 @@ class RefereeCourseRegistrar
   GUARDIAN_TOKEN_VALIDITY = 14.days
   # Oeffentliche Anmeldung: so lange gilt der Bestaetigungslink.
   EMAIL_TOKEN_VALIDITY = 3.days
+  # So lange gilt der Link an die hinterlegte Adresse eines Schiris, mit dem er
+  # eine oeffentliche Anmeldung seinem Profil zuordnet (#request_referee_claim).
+  CLAIM_TOKEN_VALIDITY = 7.days
+  # Anmeldungen, die ein Schiri noch uebernehmen kann.
+  CLAIMABLE_STATUSES = %w[pending_email pending_guardian pending_club registered waitlisted].freeze
+  INVALID_LINK = 'Der Link ist ungültig oder abgelaufen'.freeze
 
   Error = Class.new(StandardError)
 
@@ -130,6 +136,13 @@ class RefereeCourseRegistrar
     duplicate = false
     RefereeCourse.transaction do
       registration.referee_course.lock!
+      # Zwischen Laden und Sperre kann die Zeile anders bestaetigt oder einem
+      # Schiri zugeordnet worden sein (#claim_for_referee): neu lesen und pruefen.
+      registration.lock!
+      if registration.status != 'pending_email' || registration.email_confirmation_token_digest.blank?
+        raise Error, 'Der Link ist ungültig oder abgelaufen'
+      end
+
       registration.skip_required_answers = true
       attrs = { email_confirmed_at: Time.current, email_confirmation_token_digest: nil }
       if registrar.needs_guardian?(registration)
@@ -151,6 +164,120 @@ class RefereeCourseRegistrar
 
     registrar.notify_registered(registration, guardian_token)
     Result.new(registration: registration)
+  rescue Error => e
+    Result.new(error: e.message)
+  end
+
+  # Oeffentliche Anmeldung mit Lizenznummer und Geburtsdatum eines Schiris, aber
+  # einer anderen als der hinterlegten Adresse: Die hinterlegte Adresse bekommt
+  # einen Link, mit dem der Schiri die Anmeldung seinem Profil zuordnet. Ist er
+  # fuer den Kurs schon angemeldet, gibt es nichts zuzuordnen und keine Mail.
+  def request_referee_claim(registration, referee)
+    return if referee.email.blank?
+    return if @course.registrations.blocking.where(referee_id: referee.id).exists?
+
+    raw = SecureRandom.urlsafe_base64(32)
+    registration.update_columns(referee_claim_token_digest: digest(raw), referee_claim_referee_id: referee.id,
+                                referee_claim_expires_at: Time.current + CLAIM_TOKEN_VALIDITY)
+    RefereeCourseMailer.referee_claim(registration, referee, raw).deliver_later
+  rescue StandardError => e
+    Rails.logger.warn("RefereeCourseRegistrar: Zuordnungsmail fuer Anmeldung #{registration.id} fehlgeschlagen: " \
+                      "#{e.message}")
+  end
+
+  def self.find_by_claim_token(raw_token)
+    return nil if raw_token.blank?
+
+    RefereeCourseRegistration.where(status: CLAIMABLE_STATUSES, referee_id: nil)
+                             .where('referee_course_registrations.referee_claim_expires_at > ?', Time.current)
+                             .joins(:referee_course)
+                             .where(referee_courses: { status: OPEN_COURSE_STATUSES })
+                             .find_by(referee_claim_token_digest: Digest::SHA256.hexdigest(raw_token))
+  end
+
+  # Der Schiri bestaetigt ueber seine hinterlegte Adresse: Die Anmeldung kommt
+  # auf sein Profil, mit seinen Stammdaten und seiner Adresse, wie bei einer
+  # direkten Zuordnung. Wartete sie noch auf die Bestaetigung der eingegebenen
+  # Adresse (oder der Erziehungsberechtigten), gilt sein Klick als Bestaetigung,
+  # denn er kommt aus seinem eigenen Postfach. Der Link an die eingegebene
+  # Adresse und ein dorthin geschickter Abmeldelink verlieren damit ihre
+  # Wirkung; den neuen Abmeldelink bekommt die hinterlegte Adresse.
+  def self.claim_for_referee(raw_token)
+    registration = find_by_claim_token(raw_token)
+    return Result.new(error: INVALID_LINK) if registration.nil?
+
+    referee = Referee.find_by(id: registration.referee_claim_referee_id, merged_into_id: nil)
+    return Result.new(error: INVALID_LINK) if referee.nil? || referee.email.blank?
+
+    registrar = new(registration.referee_course)
+    replaced = false
+    held_seat = false
+    RefereeCourse.transaction do
+      registration.referee_course.lock!
+      registration.lock!
+      raise Error, INVALID_LINK unless registration.referee_id.nil? && CLAIMABLE_STATUSES.include?(registration.status)
+      if registration.referee_course.registrations.blocking.where(referee_id: referee.id).exists?
+        raise Error, 'Für diesen Kurs liegt schon eine Anmeldung von dir vor'
+      end
+
+      held_seat = RefereeCourseRegistration::SEAT_STATUSES.include?(registration.status)
+      replaced = registrar.assign_claim(registration, referee)
+      registration.save!
+    end
+    replaced ? registrar.notify_registered(registration, nil) : registrar.notify_claimed(registration)
+    registrar.promote_waitlist if held_seat && !RefereeCourseRegistration::SEAT_STATUSES.include?(registration.status)
+    Result.new(registration: registration)
+  rescue Error => e
+    Result.new(error: e.message)
+  rescue ActiveRecord::RecordNotUnique
+    Result.new(error: 'Für diesen Kurs liegt schon eine Anmeldung von dir vor')
+  end
+
+  # Nach der Zuordnung einer schon laufenden Anmeldung: Bestaetigung samt neuem
+  # Abmeldelink an die hinterlegte Adresse.
+  def notify_claimed(registration)
+    cancel_token = issue_cancel_token(registration)
+    if registration.status == 'pending_club'
+      RefereeCourseMailer.awaiting_club(registration, cancel_token).deliver_later
+    else
+      RefereeCourseMailer.registered(registration, cancel_token).deliver_later
+    end
+  rescue StandardError => e
+    Rails.logger.warn("RefereeCourseRegistrar: Mail fuer Anmeldung #{registration.id} fehlgeschlagen: #{e.message}")
+  end
+
+  # Uebernimmt Profil, Stammdaten, Adresse und Verein des Schiris (wie
+  # confirmed_existing). Was aus dem Formular nur die anmeldende Person
+  # betrifft und ungeprueft ist, faellt weg: Telefon, Erziehungsberechtigte,
+  # Rechnungsadresse und der eingegebene Verein (zahlen soll der Verein des
+  # Schiris). Bemerkung, Antworten und gewuenschte Stufe bleiben; die zeigt der
+  # Zuordnungslink vor dem Klick an (PublicCourseRegistrationsController).
+  # Liefert true, wenn die Anmeldung neu eingeplant wurde (dann volle
+  # Benachrichtigung wie nach einer Bestaetigung).
+  def assign_claim(registration, referee)
+    club_changed = registration.billing_club_id != referee.club_id
+    registration.skip_required_answers = true
+    registration.assign_attributes(
+      referee: referee, user_id: User.where(referee_id: referee.id).pick(:id), identity_match: 'confirmed_existing',
+      match_candidates: [], vorname: referee.vorname, nachname: referee.nachname, geburtsdatum: referee.geburtsdatum,
+      email: referee.email, club_id: referee.club_id, billing_club_id: referee.club_id, billing_address: nil,
+      telefon: nil, guardian_name: nil, guardian_email: nil, cancel_token_digest: nil,
+      referee_claim_token_digest: nil, referee_claimed_at: Time.current
+    )
+    registration.assign_attributes(club_confirmed_at: nil, club_confirmed_by_user_id: nil) if club_changed
+
+    if %w[pending_email pending_guardian pending_club].include?(registration.status)
+      registration.assign_attributes(email_confirmed_at: registration.email_confirmed_at || Time.current,
+                                     email_confirmation_token_digest: nil, guardian_token_digest: nil)
+      registration.status = placement_status(registration)
+    elsif club_changed && club_confirmation_required?(registration)
+      # Schon eingeplant, aber ein anderer Verein zahlt jetzt und muss
+      # bestaetigen: Die Anmeldung wartet wieder auf ihn.
+      registration.status = 'pending_club'
+    else
+      return false
+    end
+    true
   end
 
   # Abmeldung ueber den Link aus der Bestaetigungsmail (Anmeldung ohne Konto).

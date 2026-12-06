@@ -1,0 +1,7 @@
+<p>Hallo <%= @first_name %>,</p>
+<p>am <%= @submitted_at %> Uhr ist über die öffentliche Kursseite eine Anmeldung zum Schiedsrichterkurs <strong><%= @course.title %></strong> eingegangen, die deine Lizenznummer <%= @lizenznummer %> nennt, aber eine andere E-Mail-Adresse als die bei uns hinterlegte.</p>
+<p>Termine:</p>
+<%= render 'sessions' %>
+<p>Warst du das? <a href="<%= @link %>">Dann ordne die Anmeldung hier deinem Profil zu.</a></p>
+<p>Damit gilt die Anmeldung als bestätigt, und alle weiteren Mails zum Kurs kommen an diese Adresse. Der Link ist sieben Tage gültig.</p>
+<p>Warst du es nicht, musst du nichts tun: Ohne deinen Klick wird die Anmeldung nicht automatisch deinem Profil zugeordnet.</p>

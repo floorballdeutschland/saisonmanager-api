@@ -6,14 +6,30 @@
 # Rack::Attack.
 #
 # Anmeldung ohne Konto (RefereeCourseRegistrar mit confirm_email):
-# - Mit Lizenznummer UND passendem Geburtsdatum eines Bestandsschiris mit
-#   hinterlegter Adresse geht der Bestaetigungslink an diese Adresse, nicht an
-#   die eingegebene. So kann niemand fremde Schiris anmelden.
+# - Der Bestaetigungslink geht immer an die eingegebene Adresse, und die Mail
+#   enthaelt nur die eingegebenen Angaben.
+# - Direkt dem Bestandsschiri zugeordnet wird nur, wenn Lizenznummer,
+#   Geburtsdatum UND die eingegebene Adresse zum Schiri passen: Dann landet der
+#   Link ohnehin in seinem Postfach. So kann niemand fremde Schiris anmelden.
+# - Passen Lizenznummer und Geburtsdatum, die Adresse aber nicht, wird es wie
+#   eine neue Person behandelt; der Schiri steht als Hinweis fuer die RSK an der
+#   Anmeldung (needs_review). Zusaetzlich bekommt seine HINTERLEGTE Adresse
+#   einen eigenen Link (RefereeCourseRegistrar#request_referee_claim, ohne
+#   Angaben aus dem Formular). Nur sein Klick dort legt die Anmeldung auf sein
+#   Profil (confirmed_existing, seine Stammdaten und Adresse):
+#   - Bestaetigt nur die eingegebene Adresse, bleibt es eine Anmeldung ohne
+#     Profil mit Hinweis fuer die RSK.
+#   - Klickt nur der Schiri, gilt das als Bestaetigung der Anmeldung (sein
+#     Postfach ist geprueft); der Link an die eingegebene Adresse verfaellt.
+#   - Bestaetigt erst die eingegebene Adresse und klickt dann der Schiri, wird
+#     die laufende Anmeldung zugeordnet; der Abmeldelink geht neu an ihn, der
+#     alte verliert seine Wirkung.
+#   Ist der Schiri fuer den Kurs schon angemeldet, geht kein Zuordnungslink raus.
 # - Sonst ist es eine neue Person. Moegliche Bestandsschiris landen als Hinweis
-#   fuer die RSK an der Anmeldung (RefereeIdentityMatcher), zugeordnet wird nie
-#   automatisch.
-# Die Antwort ist in beiden Faellen gleich, damit sich nicht abfragen laesst,
-# ob eine Lizenznummer zu einem Geburtsdatum passt.
+#   fuer die RSK an der Anmeldung (RefereeIdentityMatcher).
+# Antwort und Mail an die eingegebene Adresse sind in allen Faellen gleich,
+# damit sich nicht abfragen laesst, ob eine Lizenznummer zu einem
+# Geburtsdatum passt.
 class PublicRefereeCoursesController < ApplicationController
   skip_before_action :authenticate_user
 
@@ -88,8 +104,11 @@ class PublicRefereeCoursesController < ApplicationController
       custom_answers: answers_param || {},
       consent_version: CONSENT_VERSION, consent_at: Time.current, consent_ip: request.remote_ip
     )
-    result = RefereeCourseRegistrar.new(@course).register(attrs, source: 'public', confirm_email: true)
+    registrar = RefereeCourseRegistrar.new(@course)
+    result = registrar.register(attrs, source: 'public', confirm_email: true)
     return render json: { error: result.error }, status: :unprocessable_entity unless result.success?
+
+    registrar.request_referee_claim(result.registration, @claim_referee) if @claim_referee
 
     render json: { status: 'pending_email' }, status: :created
   end
@@ -158,7 +177,7 @@ class PublicRefereeCoursesController < ApplicationController
       stated_lizenznummer: input[:lizenznummer].to_s.strip.presence
     }
     referee = known_referee(base[:stated_lizenznummer], base[:geburtsdatum])
-    if referee
+    if referee && same_address?(referee.email, base[:email])
       return base.merge(referee: referee, identity_match: 'confirmed_existing',
                         user_id: User.where(referee_id: referee.id).pick(:id),
                         vorname: referee.vorname, nachname: referee.nachname, geburtsdatum: referee.geburtsdatum,
@@ -168,7 +187,18 @@ class PublicRefereeCoursesController < ApplicationController
 
     hints = RefereeIdentityMatcher.hints(vorname: base[:vorname], nachname: base[:nachname],
                                          geburtsdatum: parse_date(base[:geburtsdatum]), email: base[:email])
+    # Nummer und Geburtsdatum passen, die Adresse nicht: nur als Hinweis, die
+    # RSK ordnet zu. Die Anmeldung bleibt an der eingegebenen Adresse.
+    if referee
+      @claim_referee = referee
+      hints = [RefereeIdentityMatcher.hint(referee)] + hints.reject { |h| h['id'] == referee.id }
+      hints = hints.first(RefereeIdentityMatcher::HINT_LIMIT)
+    end
     base.merge(identity_match: hints.any? ? 'needs_review' : 'new_person', match_candidates: hints)
+  end
+
+  def same_address?(stored, entered)
+    stored.to_s.strip.casecmp?(entered.to_s.strip)
   end
 
   # Nur mit Lizenznummer, passendem Geburtsdatum und hinterlegter Adresse. Eine
