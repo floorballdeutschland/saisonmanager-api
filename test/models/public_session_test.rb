@@ -71,6 +71,13 @@ class PublicSessionTest < ActiveSupport::TestCase
     assert_not_equal PublicSession.issuer_key('2001:db8:1:2::1'), PublicSession.issuer_key('2001:db8:1:3::1')
   end
 
+  # Ohne Rueckwandlung landeten alle IPv4-Absender in demselben /64 (::/64)
+  # und teilten sich jeden Topf, auch die Grenze je Netz.
+  test 'eine IPv4-Adresse in IPv6-Schreibweise zaehlt als IPv4-Adresse' do
+    assert_equal '203.0.113.7', PublicSession.issuer_key('::ffff:203.0.113.7')
+    assert_not_equal PublicSession.issuer_key('::ffff:203.0.113.7'), PublicSession.issuer_key('::ffff:198.51.100.9')
+  end
+
   test 'erneuert wird erst nach der Haelfte der Laufzeit' do
     _value, payload = PublicSession.issue
 

@@ -154,18 +154,4 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
       assert_response :ok
     end
   end
-
-  test 'Benutzerliste liefert weder Passwort-Hash noch Reset-Digest aus' do
-    admin = create(:user, :admin)
-    post '/api/v2/login', params: { username: admin.user_name, password: 'password123' }
-
-    get '/users'
-
-    assert_response :success
-    entry = response.parsed_body.find { |u| u['id'] == @user.id }
-    assert entry
-    %w[password_digest password_reset_token_digest password_reset_expires_at].each do |key|
-      assert_not entry.key?(key), key
-    end
-  end
 end

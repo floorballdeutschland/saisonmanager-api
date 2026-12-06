@@ -8,17 +8,8 @@ class PlayersController < ApplicationController
   include ClubListAccess
   include PlayerMasterDataAccess
 
-  before_action :set_player, only: %i[show update destroy]
   skip_before_action :authenticate_user, only: %i[transfers_public stats]
   before_action :authenticate_public_request, only: %i[transfers_public stats]
-
-  # GET /players
-  def index
-    @players = Player.all.order(:last_name).order(:first_name).where("last_name != '' AND first_name != ''").order(:birthdate)
-  end
-
-  # GET /players/1
-  def show; end
 
   def admin_players_index
     if current_user
@@ -560,15 +551,17 @@ class PlayersController < ApplicationController
     end
   end
 
+  # Nur Admins: fix_player_licenses! behaelt je Mannschaft den ersten Eintrag und
+  # verwirft spaetere ohne Blick auf Status und Historie. Ein falscher Aufruf
+  # loescht damit still eine genehmigte Lizenz.
   def handle_license_doublication
-    if current_user && %w[jho_admin buettner_sbk mguenther].include?(current_user.user_name)
-      player = Player.find(params[:id])
-      player.fix_player_licenses!
-
-      render json: { success: true }
-    else
-      render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    unless user_permission_hash[:admin].present?
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
+
+    player = Player.find(params[:id])
+    player.fix_player_licenses!
+    render json: { success: true }
   end
 
   def admin_licenses
@@ -1166,7 +1159,6 @@ class PlayersController < ApplicationController
     total_games = seasons.sum { |s| s[:leagues].sum { |l| l[:games] } }
     scorer_leagues = seasons.flat_map { |s| s[:leagues] }.reject { |l| l[:goals].nil? }
     scorer_games, total_goals, total_assists = %i[games goals assists].map { |k| scorer_leagues.sum { |l| l[k] } }
-    last_season   = seasons.first
 
     # Bewusst ohne birthdate und gender: Der Endpunkt ist per X-Api-Key
     # erreichbar und die Spieler-ID frei durchzählbar, ein Geburtsdatum je Name
@@ -1183,7 +1175,8 @@ class PlayersController < ApplicationController
         id:             player.id,
         first_name:     public_first_name,
         last_name:      public_last_name,
-        deactivated_at: player.deactivated_at
+        deactivated_at: player.deactivated_at,
+        is_adult:       player.public_adult?
       },
       seasons:,
       totals: {
@@ -1192,7 +1185,7 @@ class PlayersController < ApplicationController
         assists:        total_assists,
         scorer_points:  total_goals + total_assists,
         scorer_per_game: scorer_games > 0 ? ((total_goals + total_assists).to_f / scorer_games).round(2) : 0,
-        last_season:    last_season&.dig(:season_name)
+        last_season:    seasons.first&.dig(:season_name)
       }
     }
   end
@@ -2167,10 +2160,6 @@ class PlayersController < ApplicationController
       copy
     end
     restored
-  end
-
-  def set_player
-    @player = Player.find(params[:id])
   end
 
   def player_params

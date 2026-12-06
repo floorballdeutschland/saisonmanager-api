@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_04_100000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -893,6 +893,10 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_100000) do
     t.datetime "club_confirmed_at"
     t.bigint "club_confirmed_by_user_id"
     t.text "club_decline_reason"
+    t.string "referee_claim_token_digest"
+    t.datetime "referee_claim_expires_at"
+    t.bigint "referee_claim_referee_id"
+    t.datetime "referee_claimed_at"
     t.index "referee_course_id, lower((email)::text), geburtsdatum, lower((vorname)::text)", name: "idx_course_registrations_unique_person", unique: true, where: "((email IS NOT NULL) AND ((status)::text <> ALL ((ARRAY['cancelled_by_participant'::character varying, 'cancelled_by_organizer'::character varying, 'pending_email'::character varying, 'declined_by_club'::character varying])::text[])))"
     t.index ["awarded_license_level_id"], name: "index_referee_course_registrations_on_awarded_license_level_id"
     t.index ["billing_club_id"], name: "index_referee_course_registrations_on_billing_club_id"
@@ -904,6 +908,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_100000) do
     t.index ["email_confirmation_token_digest"], name: "idx_on_email_confirmation_token_digest_ab16d1dcc9", unique: true
     t.index ["guardian_token_digest"], name: "index_referee_course_registrations_on_guardian_token_digest", unique: true
     t.index ["referee_course_id", "referee_id"], name: "idx_course_registrations_unique_referee", unique: true, where: "((referee_id IS NOT NULL) AND ((status)::text <> ALL ((ARRAY['cancelled_by_participant'::character varying, 'cancelled_by_organizer'::character varying, 'pending_email'::character varying, 'declined_by_club'::character varying])::text[])))"
+    t.index ["referee_claim_token_digest"], name: "index_course_registrations_on_referee_claim_digest", unique: true
     t.index ["referee_course_id"], name: "index_referee_course_registrations_on_referee_course_id"
     t.index ["referee_id"], name: "index_referee_course_registrations_on_referee_id"
     t.index ["registered_by_user_id"], name: "index_referee_course_registrations_on_registered_by_user_id"
@@ -1362,10 +1367,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_100000) do
     t.datetime "withdrawn_at"
     t.datetime "player_confirmation_resent_at"
     t.integer "player_confirmation_resent_by"
-    t.string "player_confirmation_token_digest"
     t.index ["former_club_id"], name: "index_transfer_requests_on_former_club_id"
     t.index ["player_confirmation_token"], name: "index_transfer_requests_on_player_confirmation_token", unique: true
-    t.index ["player_confirmation_token_digest"], name: "index_transfer_requests_on_player_confirmation_token_digest", unique: true
     t.index ["player_id", "requesting_club_id"], name: "index_transfer_requests_on_player_id_active_release", unique: true, where: "(((status)::text = ANY (ARRAY[('pending_club'::character varying)::text, ('pending_player'::character varying)::text, ('pending_lv'::character varying)::text, ('scheduled'::character varying)::text])) AND ((request_type)::text = 'release'::text))"
     t.index ["player_id"], name: "index_transfer_requests_on_player_id"
     t.index ["player_id"], name: "index_transfer_requests_on_player_id_active_transfer", unique: true, where: "(((status)::text = ANY (ARRAY[('pending_club'::character varying)::text, ('pending_player'::character varying)::text, ('pending_lv'::character varying)::text, ('scheduled'::character varying)::text])) AND ((request_type)::text = 'transfer'::text))"

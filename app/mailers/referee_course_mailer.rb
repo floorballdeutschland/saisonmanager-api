@@ -29,6 +29,29 @@ class RefereeCourseMailer < ApplicationMailer
     )
   end
 
+  # An die hinterlegte Adresse eines Schiris: Auf seine Lizenznummer liegt eine
+  # oeffentliche Anmeldung mit einer anderen Adresse vor. Bewusst nur Kurs,
+  # Termine, Lizenznummer und Eingangszeit: Name, Adresse und alles Weitere aus
+  # dem Formular koennen von einer fremden Person stammen und gehoeren nicht an
+  # den Schiri. Wer sich selbst angemeldet hat, erkennt die Anmeldung an Kurs
+  # und Zeitpunkt.
+  def referee_claim(registration, referee, raw_token)
+    @course = registration.referee_course
+    @first_name = referee.vorname
+    @lizenznummer = referee.lizenznummer.to_s
+    @submitted_at = registration.created_at.in_time_zone('Europe/Berlin').strftime('%d.%m.%Y %H:%M')
+    # Ohne Online-Link: Die Anmeldung ist noch nicht bestaetigt.
+    @sessions = Array(@course.sessions).map { |s| session_line(s.except('online_url')) }
+    @link = "#{FrontendUrl.base}/kurs-anmeldung/zuordnen/#{raw_token}"
+    templated_mail(
+      to: referee.email,
+      subject: "Kursanmeldung auf deine Lizenznummer: #{@course.title}",
+      default_reply_to: @course.contact_email.presence,
+      placeholders: { first_name: @first_name.to_s, course_title: @course.title, dates: @sessions.join("\n"),
+                      lizenznummer: @lizenznummer, submitted_at: @submitted_at, link: @link }
+    )
+  end
+
   # Selbstanmeldung, die noch auf den zahlenden Verein wartet. Eigene Vorlage,
   # damit eine angepasste Bestaetigungsvorlage nie einen Platz zusagt.
   def awaiting_club(registration, cancel_token = nil)

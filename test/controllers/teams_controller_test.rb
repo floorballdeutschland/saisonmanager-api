@@ -570,20 +570,6 @@ class TeamsControllerTest < ActionDispatch::IntegrationTest
 
   private
 
-  # Der Streamschlüssel sendet auf den Verbandskanal. Die Sperre sitzt in
-  # `Team#serializable_hash`, wirken muss sie DORT, wo roh serialisiert wird:
-  # `index` rendert `render json: @teams` über den gesamten Bestand, und zwar
-  # für jede angemeldete Person -- der breiteste denkbare Leck-Pfad.
-  test 'die Mannschaftsliste fuehrt keinen stream_key' do
-    @team.update!(stream_key: 'abcd-efgh-ijkl-mnop-qrst')
-    login(create(:user, :sbk_scoped, game_operation_id: @go.id))
-
-    get '/teams.json'
-
-    assert_response :success
-    assert_not_includes response.body, 'abcd-efgh'
-  end
-
   # Ein Vereinsmanager legt Mannschaften an und bekommt sie roh zurück. Ohne die
   # Sperre stünde der Schlüssel seiner eigenen Mannschaft im Antwortkörper.
   test 'das Anlegen einer Mannschaft gibt keinen stream_key zurueck' do

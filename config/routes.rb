@@ -1,36 +1,10 @@
 Rails.application.routes.draw do
   # For details on the DSL available within this file, see https://guides.rubyonrails.org/routing.html
-  resources :arenas
-  # kein :index, siehe GamesController. Dieser Block ist von aussen ohnehin
-  # nicht erreichbar (nginx reicht nur /api und /verband an Rails durch), die
-  # gemessenen Zugriffe kamen alle ueber /api/v2/games weiter unten.
-  resources :games, except: [:index]
-  resources :game_day
-  # Nur :index ist implementiert; show/create/update/destroy/new/edit haben keine
-  # Controller-Action und wären tote Routen. Die genutzten Einzel-Endpunkte sind
-  # die Custom-Routen (leagues, by_shortname) sowie die api/v2-Routen weiter unten.
-  resources :game_operations, only: %i[index] do
-    member do
-      get :leagues, to: 'game_operations#index_leagues'
-    end
-
-    collection do
-      get 'by_shortname/:name', to: 'game_operations#by_shortname'
-    end
-  end
-  resources :leagues do
-    member do
-      get :schedule
-      get :table
-      get :scorer
-      get :meta
-    end
-  end
-  resources :players
-  resources :teams, except: [:destroy]
-  resources :users
-
-  resources :license_fees
+  # Keine Ressourcen-Routen auf Wurzelebene mehr (/players, /users, /teams,
+  # /arenas, /leagues, /games, /game_day, /game_operations, /license_fees).
+  # Sie spiegelten Teile von api/v2 ohne dessen Rollenprüfungen, und manche
+  # Actions dahinter lieferten ungefiltert alle Datensätze. Genutzt wird
+  # ausschließlich api/v2.
 
   # Kalender-Abos auf Wurzelebene: in Produktion NICHT erreichbar, weil nginx nur
   # /api und /verband an Rails weiterreicht. Sie bleiben für die lokale
@@ -109,8 +83,8 @@ Rails.application.routes.draw do
 
       post 'admin/leagues', to: 'leagues#admin_league_update'
 
-      # Bewusst nicht 'leagues#destroy': das globale `resources :leagues` weiter
-      # oben würde sonst zusätzlich ein DELETE /leagues/:id freischalten.
+      # Bewusst nicht 'leagues#destroy': das `resources :leagues` weiter oben
+      # würde sonst zusätzlich ein DELETE /api/v2/leagues/:id freischalten.
       delete 'admin/leagues/:id', to: 'leagues#admin_league_delete'
 
       post 'admin/leagues/import_schedule', to: 'leagues#admin_schedule_import_games'
@@ -586,6 +560,8 @@ Rails.application.routes.draw do
       post   'public/referee_courses/:id/registrations',  to: 'public_referee_courses#register'
       get    'public/course_registrations/confirm/:token', to: 'public_course_registrations#show_confirm'
       post   'public/course_registrations/confirm/:token', to: 'public_course_registrations#confirm'
+      get    'public/course_registrations/claim/:token',   to: 'public_course_registrations#show_claim'
+      post   'public/course_registrations/claim/:token',   to: 'public_course_registrations#claim'
       get    'public/course_registrations/cancel/:token',  to: 'public_course_registrations#show_cancel'
       post   'public/course_registrations/cancel/:token',  to: 'public_course_registrations#cancel'
       get    'public/course_guardian_consents/:token', to: 'public_course_guardian_consents#show'
@@ -653,11 +629,78 @@ Rails.application.routes.draw do
       get 'init', to: 'settings#init'
       get 'version', to: 'version#show'
 
-      get 'admin/fixer/players/:id/fix_double_license', to: 'players#handle_license_doublication'
-      get 'admin/fixer/games/:id/reopen', to: 'games#reopen_game'
+      # POST, nicht GET: beide aendern Daten, und CSRF-Schutz greift bei GET nicht.
+      post 'admin/fixer/players/:id/fix_double_license', to: 'players#handle_license_doublication'
+      post 'admin/fixer/games/:id/reopen', to: 'games#reopen_game'
     end
   end
 
   post 'login' => 'sessions#login'
+
+  # ActiveStorage: nur die lesenden Routen der Engine (draw_routes = false, siehe
+  # config/application.rb). Uebernommen aus activestorage 8.1 config/routes.rb mit
+  # denselben Namen, damit rails_blob_url, rails_storage_proxy_path, url_for(variant)
+  # und die Disk-Service-URLs unveraendert funktionieren. Bewusst weggelassen:
+  # PUT disk/:encoded_token und POST direct_uploads (Direct Upload, nicht genutzt).
+  # Bei einem Rails-Update mit der Engine-Datei abgleichen.
+  scope ActiveStorage.routes_prefix do
+    get '/blobs/redirect/:signed_id/*filename' => 'active_storage/blobs/redirect#show', as: :rails_service_blob
+    get '/blobs/proxy/:signed_id/*filename' => 'active_storage/blobs/proxy#show', as: :rails_service_blob_proxy
+    get '/blobs/:signed_id/*filename' => 'active_storage/blobs/redirect#show'
+
+    get '/representations/redirect/:signed_blob_id/:variation_key/*filename' =>
+          'active_storage/representations/redirect#show', as: :rails_blob_representation
+    get '/representations/proxy/:signed_blob_id/:variation_key/*filename' =>
+          'active_storage/representations/proxy#show', as: :rails_blob_representation_proxy
+    get '/representations/:signed_blob_id/:variation_key/*filename' => 'active_storage/representations/redirect#show'
+
+    get '/disk/:encoded_key/*filename' => 'active_storage/disk#show', as: :rails_disk_service
+  end
+
+  direct :rails_representation do |representation, options|
+    route_for(ActiveStorage.resolve_model_to_route, representation, options)
+  end
+
+  resolve('ActiveStorage::Variant') { |variant, options| route_for(ActiveStorage.resolve_model_to_route, variant, options) }
+  resolve('ActiveStorage::VariantWithRecord') do |variant, options|
+    route_for(ActiveStorage.resolve_model_to_route, variant, options)
+  end
+  resolve('ActiveStorage::Preview') { |preview, options| route_for(ActiveStorage.resolve_model_to_route, preview, options) }
+
+  direct :rails_blob do |blob, options|
+    route_for(ActiveStorage.resolve_model_to_route, blob, options)
+  end
+
+  resolve('ActiveStorage::Blob') { |blob, options| route_for(ActiveStorage.resolve_model_to_route, blob, options) }
+  resolve('ActiveStorage::Attachment') do |attachment, options|
+    route_for(ActiveStorage.resolve_model_to_route, attachment.blob, options)
+  end
+
+  direct :rails_storage_proxy do |model, options|
+    expires_in = options.delete(:expires_in) { ActiveStorage.urls_expire_in }
+    expires_at = options.delete(:expires_at)
+
+    if model.respond_to?(:signed_id)
+      route_for(:rails_service_blob_proxy, model.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.filename, options)
+    else
+      route_for(:rails_blob_representation_proxy, model.blob.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.variation.key, model.blob.filename, options)
+    end
+  end
+
+  direct :rails_storage_redirect do |model, options|
+    expires_in = options.delete(:expires_in) { ActiveStorage.urls_expire_in }
+    expires_at = options.delete(:expires_at)
+
+    if model.respond_to?(:signed_id)
+      route_for(:rails_service_blob, model.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.filename, options)
+    else
+      route_for(:rails_blob_representation, model.blob.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.variation.key, model.blob.filename, options)
+    end
+  end
+
   # For details on the DSL available within this file, see http://guides.rubyonrails.org/routing.html
 end

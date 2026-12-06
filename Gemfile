@@ -30,8 +30,6 @@ gem 'rack-attack'
 # Use Rack CORS for handling Cross-Origin Resource Sharing (CORS), making cross-origin AJAX possible
 gem 'rack-cors'
 
-gem 'jwt'
-
 gem 'dotenv-rails'
 
 group :development, :test do
@@ -77,10 +75,6 @@ gem 'tzinfo-data', platforms: %i[mingw mswin x64_mingw jruby]
 
 # xlsx export
 gem 'xlsxtream'
-
-# pdf rendering
-gem 'wicked_pdf'
-gem 'wkhtmltopdf-binary'
 
 # 6.0 update
 gem 'bootsnap'

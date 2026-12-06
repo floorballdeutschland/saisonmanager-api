@@ -159,7 +159,7 @@ module Admin
       assert_equal 'sbk-nord', neu.path
       assert_equal neu.path, neu.slug
 
-      get "/game_operations/by_shortname/#{neu.path}", headers: api_key_header
+      get "/api/v2/game_operations/by_shortname/#{neu.path}", headers: api_key_header
       assert_response :success
       assert_equal neu.id, JSON.parse(response.body)['id']
     end
