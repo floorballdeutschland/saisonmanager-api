@@ -649,8 +649,9 @@ Rails.application.routes.draw do
       get 'init', to: 'settings#init'
       get 'version', to: 'version#show'
 
-      get 'admin/fixer/players/:id/fix_double_license', to: 'players#handle_license_doublication'
-      get 'admin/fixer/games/:id/reopen', to: 'games#reopen_game'
+      # POST, nicht GET: beide aendern Daten, und CSRF-Schutz greift bei GET nicht.
+      post 'admin/fixer/players/:id/fix_double_license', to: 'players#handle_license_doublication'
+      post 'admin/fixer/games/:id/reopen', to: 'games#reopen_game'
     end
   end
 
