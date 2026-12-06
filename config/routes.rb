@@ -655,5 +655,71 @@ Rails.application.routes.draw do
   end
 
   post 'login' => 'sessions#login'
+
+  # ActiveStorage: nur die lesenden Routen der Engine (draw_routes = false, siehe
+  # config/application.rb). Uebernommen aus activestorage 8.1 config/routes.rb mit
+  # denselben Namen, damit rails_blob_url, rails_storage_proxy_path, url_for(variant)
+  # und die Disk-Service-URLs unveraendert funktionieren. Bewusst weggelassen:
+  # PUT disk/:encoded_token und POST direct_uploads (Direct Upload, nicht genutzt).
+  # Bei einem Rails-Update mit der Engine-Datei abgleichen.
+  scope ActiveStorage.routes_prefix do
+    get '/blobs/redirect/:signed_id/*filename' => 'active_storage/blobs/redirect#show', as: :rails_service_blob
+    get '/blobs/proxy/:signed_id/*filename' => 'active_storage/blobs/proxy#show', as: :rails_service_blob_proxy
+    get '/blobs/:signed_id/*filename' => 'active_storage/blobs/redirect#show'
+
+    get '/representations/redirect/:signed_blob_id/:variation_key/*filename' =>
+          'active_storage/representations/redirect#show', as: :rails_blob_representation
+    get '/representations/proxy/:signed_blob_id/:variation_key/*filename' =>
+          'active_storage/representations/proxy#show', as: :rails_blob_representation_proxy
+    get '/representations/:signed_blob_id/:variation_key/*filename' => 'active_storage/representations/redirect#show'
+
+    get '/disk/:encoded_key/*filename' => 'active_storage/disk#show', as: :rails_disk_service
+  end
+
+  direct :rails_representation do |representation, options|
+    route_for(ActiveStorage.resolve_model_to_route, representation, options)
+  end
+
+  resolve('ActiveStorage::Variant') { |variant, options| route_for(ActiveStorage.resolve_model_to_route, variant, options) }
+  resolve('ActiveStorage::VariantWithRecord') do |variant, options|
+    route_for(ActiveStorage.resolve_model_to_route, variant, options)
+  end
+  resolve('ActiveStorage::Preview') { |preview, options| route_for(ActiveStorage.resolve_model_to_route, preview, options) }
+
+  direct :rails_blob do |blob, options|
+    route_for(ActiveStorage.resolve_model_to_route, blob, options)
+  end
+
+  resolve('ActiveStorage::Blob') { |blob, options| route_for(ActiveStorage.resolve_model_to_route, blob, options) }
+  resolve('ActiveStorage::Attachment') do |attachment, options|
+    route_for(ActiveStorage.resolve_model_to_route, attachment.blob, options)
+  end
+
+  direct :rails_storage_proxy do |model, options|
+    expires_in = options.delete(:expires_in) { ActiveStorage.urls_expire_in }
+    expires_at = options.delete(:expires_at)
+
+    if model.respond_to?(:signed_id)
+      route_for(:rails_service_blob_proxy, model.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.filename, options)
+    else
+      route_for(:rails_blob_representation_proxy, model.blob.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.variation.key, model.blob.filename, options)
+    end
+  end
+
+  direct :rails_storage_redirect do |model, options|
+    expires_in = options.delete(:expires_in) { ActiveStorage.urls_expire_in }
+    expires_at = options.delete(:expires_at)
+
+    if model.respond_to?(:signed_id)
+      route_for(:rails_service_blob, model.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.filename, options)
+    else
+      route_for(:rails_blob_representation, model.blob.signed_id(expires_in: expires_in, expires_at: expires_at),
+                model.variation.key, model.blob.filename, options)
+    end
+  end
+
   # For details on the DSL available within this file, see http://guides.rubyonrails.org/routing.html
 end
