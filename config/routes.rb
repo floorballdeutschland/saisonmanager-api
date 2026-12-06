@@ -580,6 +580,8 @@ Rails.application.routes.draw do
       post   'public/referee_courses/:id/registrations',  to: 'public_referee_courses#register'
       get    'public/course_registrations/confirm/:token', to: 'public_course_registrations#show_confirm'
       post   'public/course_registrations/confirm/:token', to: 'public_course_registrations#confirm'
+      get    'public/course_registrations/claim/:token',   to: 'public_course_registrations#show_claim'
+      post   'public/course_registrations/claim/:token',   to: 'public_course_registrations#claim'
       get    'public/course_registrations/cancel/:token',  to: 'public_course_registrations#show_cancel'
       post   'public/course_registrations/cancel/:token',  to: 'public_course_registrations#cancel'
       get    'public/course_guardian_consents/:token', to: 'public_course_guardian_consents#show'
