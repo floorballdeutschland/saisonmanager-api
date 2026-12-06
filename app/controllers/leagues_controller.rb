@@ -1084,7 +1084,7 @@ class LeaguesController < ApplicationController
   private :buli_ok?
 
   # Das Liga-Logo hängt in /api/v2/init: GameOperation#short_hash gibt bis zu
-  # fünf Ligen als top_leagues aus, und dieser Eintrag steht eine halbe Stunde.
+  # GameOperation::TOP_LEAGUES_COUNT Ligen als top_leagues aus, und dieser Eintrag steht eine halbe Stunde.
   # Ohne das Verwerfen bliebe ein frisch hochgeladenes Zeichen so lange
   # unsichtbar. Gleiches Muster wie beim Verbandslogo
   # (Admin::StateAssociationsController).

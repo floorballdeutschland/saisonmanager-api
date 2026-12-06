@@ -39,6 +39,19 @@ class GameOperationTest < ActiveSupport::TestCase
     assert_not_includes go.meta_hash.keys, 'logo_quad_url'
   end
 
+  # feedback#79: Der Damen-Pokal steht beim Bundesspielbetrieb an sechster
+  # Stelle und fiel mit fuenf Top-Ligen von der Startseite.
+  test 'top_leagues liefert die ersten sechs Ligen der Saison in Reihenfolge' do
+    create(:setting, current_season_id: '18')
+    go = create(:game_operation)
+    (1..7).to_a.reverse.each do |n|
+      create(:league, game_operation: go, season_id: '18', order_key: n.to_s, name: "Liga #{n}")
+    end
+    create(:league, game_operation: go, season_id: '17', order_key: '0', name: 'Vorsaison')
+
+    assert_equal (1..6).map { |n| "Liga #{n}" }, go.top_leagues.map(&:name)
+  end
+
   private
 
   # Kleinstes gültiges PNG (1x1, schwarz), damit der Test ohne Bildbibliothek auskommt.
