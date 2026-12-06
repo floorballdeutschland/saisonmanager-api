@@ -1,5 +1,7 @@
 class Club < ApplicationRecord
   has_many :game_days
+  # Lesetoken fuer eigene Overlays (feedback#82); ohne Verein ohne Zweck.
+  has_many :game_day_overlay_read_links, dependent: :delete_all
   belongs_to :state_association, optional: true
 
   has_one_attached :logo

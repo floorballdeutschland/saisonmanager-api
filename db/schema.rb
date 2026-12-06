@@ -222,6 +222,21 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
     t.index ["token_digest"], name: "index_game_day_overlay_links_on_token_digest", unique: true
   end
 
+  create_table "game_day_overlay_read_links", force: :cascade do |t|
+    t.bigint "game_day_id", null: false
+    t.bigint "club_id", null: false
+    t.bigint "created_by_id", null: false
+    t.string "token_digest", null: false
+    t.datetime "valid_from"
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["club_id"], name: "index_game_day_overlay_read_links_on_club_id"
+    t.index ["created_by_id"], name: "index_game_day_overlay_read_links_on_created_by_id"
+    t.index ["game_day_id", "club_id"], name: "index_game_day_overlay_read_links_on_game_day_id_and_club_id", unique: true
+    t.index ["token_digest"], name: "index_game_day_overlay_read_links_on_token_digest", unique: true
+  end
+
   create_table "game_day_referee_confirmations", force: :cascade do |t|
     t.bigint "game_day_id", null: false
     t.bigint "referee_id", null: false
@@ -1443,6 +1458,9 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
   add_foreign_key "feedback_theme_taggings", "referee_feedbacks"
   add_foreign_key "game_day_overlay_links", "game_days"
   add_foreign_key "game_day_overlay_links", "users", column: "created_by_id"
+  add_foreign_key "game_day_overlay_read_links", "clubs"
+  add_foreign_key "game_day_overlay_read_links", "game_days"
+  add_foreign_key "game_day_overlay_read_links", "users", column: "created_by_id"
   add_foreign_key "game_day_referee_confirmations", "game_days"
   add_foreign_key "game_day_referee_confirmations", "referees"
   add_foreign_key "game_day_secretary_link_game_days", "game_day_secretary_links"

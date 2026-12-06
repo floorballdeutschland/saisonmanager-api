@@ -10,6 +10,7 @@ class GameDay < ApplicationRecord
   # Ohne diese Zeile scheiterte das Löschen eines spielfreien Spieltags mit
   # Overlay-Zugang am Fremdschlüssel (500 statt Löschung, Spieltag 20264).
   has_one :game_day_overlay_link, dependent: :destroy
+  has_many :game_day_overlay_read_links, dependent: :destroy
   belongs_to :league
   # arena/club sind bewusst optional: Der Spielplan-Import erlaubt lückenhafte
   # Vorlagen (Halle/Ausrichter noch offen -> nil). DB-Spalten sind nullable und
@@ -211,6 +212,7 @@ class GameDay < ApplicationRecord
 
   def refresh_link_windows
     GameDayOverlayLink.active.where(game_day_id: id).find_each(&:refresh_window!)
+    GameDayOverlayReadLink.active.where(game_day_id: id).find_each(&:refresh_window!)
     game_day_secretary_links.merge(GameDaySecretaryLink.active).find_each(&:refresh_window!)
   end
 

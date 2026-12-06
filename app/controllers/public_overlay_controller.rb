@@ -27,6 +27,8 @@ class PublicOverlayController < ApplicationController
 
   skip_before_action :authenticate_user
   before_action :load_link
+  # Das Lesetoken eines Vereins (GameDayOverlayReadLink, feedback#82) liest nur.
+  before_action :reject_read_only, only: :set_state
 
   # GET /api/v2/public/overlay/live?token=XXX&game_id=123&v=<updated_at>
   #
@@ -38,9 +40,12 @@ class PublicOverlayController < ApplicationController
     game = resolve_game
     return render json: { message: 'Kein Spiel für diesen Spieltag.' }, status: :not_found if game.nil?
 
+    # Der Steuerzustand gehoert der Regie des Ausrichters (Uhr, Einblendungen,
+    # Farben). Ein Lesetoken bekommt ihn nicht: Er ist fuer das Overlay des
+    # Ausrichters gemacht und sagt einem fremden Overlay nichts Verlaessliches.
     body = {
-      state: @link.state || {},
-      state_updated_at: @link.state_updated_at&.to_f,
+      state: read_only? ? {} : (@link.state || {}),
+      state_updated_at: read_only? ? nil : @link.state_updated_at&.to_f,
       game_id: game.id,
       game_version: game.updated_at.to_f,
       server_time: (Time.current.to_f * 1000).round
@@ -255,7 +260,10 @@ class PublicOverlayController < ApplicationController
     raw_token = params[:token]
     return render json: { message: 'Kein Token angegeben.' }, status: :bad_request if raw_token.blank?
 
-    @link = GameDayOverlayLink.find_unexpired_by_token(raw_token)
+    # Zuerst das Steuer-Token des Ausrichters, dann das Lesetoken eines Vereins.
+    # Beide haengen am selben Spieltag und geben dieselben Spiele frei.
+    @link = GameDayOverlayLink.find_unexpired_by_token(raw_token) ||
+            GameDayOverlayReadLink.find_unexpired_by_token(raw_token)
     if @link.nil?
       return render json: { message: 'Dieser Link ist ungültig oder abgelaufen.' }, status: :gone
     end
@@ -269,6 +277,16 @@ class PublicOverlayController < ApplicationController
            status: :forbidden
   end
 
+  def read_only?
+    @link.is_a?(GameDayOverlayReadLink)
+  end
+
+  def reject_read_only
+    return unless read_only?
+
+    render json: { message: 'Dieser Zugang ist nur zum Lesen.' }, status: :forbidden
+  end
+
   # Ohne game_id das Spiel, das das Dock zuletzt gewählt hat; ohne diese Wahl
   # das erste des Spieltags. So zeigt eine frisch eingerichtete Browser-Quelle
   # sofort etwas an, auch bevor das Dock einmal geöffnet wurde.
@@ -276,7 +294,7 @@ class PublicOverlayController < ApplicationController
     scope = @link.game_day.games
     # `state` ist zwar seit der Prüfung in set_state immer ein Objekt, ein
     # Altbestand aus der Zeit davor könnte aber noch etwas anderes enthalten.
-    stored = @link.state.is_a?(Hash) ? @link.state['active_game_id'] : nil
+    stored = !read_only? && @link.state.is_a?(Hash) ? @link.state['active_game_id'] : nil
     requested = params[:game_id].presence || stored
 
     (requested.present? && scope.find_by(id: requested)) || scope.order(:start_time).first
