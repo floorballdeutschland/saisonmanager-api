@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- **Schussbild für Livestream-Overlays**: `GET public/overlay/shots?token=…&game_id=…` liefert die im Tabletmodus erfassten Schüsse des Spiels für ein Vollbild in der Drittelpause: Team, Abschnitt, Position, Ergebnis und die Kennungen Strafschuss und leeres Tor, ohne Namen von Schützen oder Torhütern. Freischläge und vorgemerkte Szenen sind nicht dabei. Zugang wie bei allen übrigen Overlay-Daten über das Spieltags-Token, auch das Lesetoken eines Vereins, in Echtzeit und ohne das Zusatzpaket `detailed_stats`. Ohne Tabletmodus antwortet der Endpunkt mit `available: false` statt mit einem Fehler, damit das Vollbild von selbst umschaltet, sobald die Erfassung beginnt. `field_size` gibt die Feldgröße für die Grafik an.
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu
