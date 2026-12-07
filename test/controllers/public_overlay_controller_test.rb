@@ -979,6 +979,66 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, heim['goals_received']
   end
 
+  # ── Schussbild ───────────────────────────────────────────────────────────
+
+  test 'ohne Tabletmodus meldet das Schussbild keine Daten statt eines Fehlers' do
+    get '/api/v2/public/overlay/shots', params: { token: @token }
+
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal @game.id, body['game_id']
+    assert_equal false, body['available']
+    assert_equal [], body['shots']
+  end
+
+  test 'das Schussbild liefert die Schuesse ohne Namen, ohne Freischlaege und vorgemerkte Szenen' do
+    schussbild_erfassen(@game)
+
+    get '/api/v2/public/overlay/shots', params: { token: @token }
+
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal true, body['available']
+    assert_equal @league.effective_field_size, body['field_size']
+
+    schuesse = body['shots']
+    assert_equal %w[goal saved], schuesse.map { |s| s['result'] }, 'nur Schuesse, keine Freischlaege oder Szenen'
+    assert_equal %w[empty_net from_penalty_shot period result team x y], schuesse.first.keys.sort,
+                 'keine Schuetzen- oder Torhueternamen im Overlay'
+    assert_in_delta 0.8, schuesse.first['x']
+    assert_equal 'home', schuesse.first['team']
+    assert_equal 2, schuesse.second['period']
+  end
+
+  test 'das Schussbild braucht kein Zusatzpaket und steht auch dem Lesetoken offen' do
+    schussbild_erfassen(@game)
+    _link, lesetoken = GameDayOverlayReadLink.generate!(game_day: @game_day, club: @guest.club, created_by: @user)
+
+    get '/api/v2/public/overlay/shots', params: { token: lesetoken }
+
+    assert_response :success
+    assert_equal 2, JSON.parse(response.body)['shots'].size
+  end
+
+  test 'das Schussbild zeigt kein Spiel eines fremden Spieltags' do
+    fremdes = create(:game, game_day: create(:game_day, league: @league), home_team: @home, guest_team: @guest,
+                            started: true)
+    schussbild_erfassen(fremdes)
+
+    get '/api/v2/public/overlay/shots', params: { token: @token, game_id: fremdes.id }
+
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal @game.id, body['game_id']
+    assert_equal false, body['available']
+  end
+
+  test 'das Schussbild braucht ein gueltiges Token' do
+    get '/api/v2/public/overlay/shots', params: { token: 'falsch' }
+
+    assert_response :gone
+  end
+
   private
 
   # Ein winziges, gültiges PNG. Die Tempfile-Referenz muss leben bleiben:
@@ -1019,5 +1079,19 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
                   events: [{ 'row' => 1, 'period' => 1, 'time' => '05:00',
                              'home_goals' => heim ? eigene : fremde,
                              'guest_goals' => heim ? fremde : eigene }])
+  end
+
+  # Zwei Schüsse, ein Freischlag und eine vorgemerkte Szene im Tabletmodus.
+  def schussbild_erfassen(game)
+    game.update!(tablet_capture_at: Time.current)
+    t0 = 10.minutes.ago
+    GameShot.create!(game: game, client_uuid: "sb-#{game.id}-1", kind: 'shot', team: 'home', period: 1,
+                     game_time: '05:00', tapped_at: t0, x: 0.8, y: 0.4, result: 'goal')
+    GameShot.create!(game: game, client_uuid: "sb-#{game.id}-2", kind: 'shot', team: 'guest', period: 2,
+                     game_time: '01:00', tapped_at: t0 + 60, x: 0.7, y: 0.6, result: 'saved')
+    GameShot.create!(game: game, client_uuid: "sb-#{game.id}-3", kind: 'free_hit', team: 'home', period: 2,
+                     game_time: '02:00', tapped_at: t0 + 120, x: 0.5, y: 0.5)
+    GameShot.create!(game: game, client_uuid: "sb-#{game.id}-4", kind: 'mark', team: nil, period: 2,
+                     game_time: '03:00', tapped_at: t0 + 180)
   end
 end

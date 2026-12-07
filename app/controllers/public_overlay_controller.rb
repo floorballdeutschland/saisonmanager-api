@@ -199,6 +199,29 @@ class PublicOverlayController < ApplicationController
     )
   end
 
+  # GET /api/v2/public/overlay/shots?token=XXX&game_id=123
+  #
+  # Schüsse des aktiven Spiels für das Vollbild „Schussbild" (Drittelpause).
+  # Steht jedem offen, der die übrigen Overlay-Daten des Spieltags bekommt,
+  # also auch dem Lesetoken eines Vereins, und anders als
+  # `games/:id/detailed_stats` OHNE das Zusatzpaket `detailed_stats`: Das
+  # Overlay zeichnet daraus nur eine Grafik des übertragenen Spiels.
+  #
+  # Bewusst schmal: Position, Ergebnis, Abschnitt und Team, keine Namen von
+  # Schützen oder Torhütern. Die Grafik braucht sie nicht, und das Token wird
+  # an Streamer weitergegeben.
+  #
+  # Ohne Tabletmodus kein 404, sondern `available: false`: Das Vollbild fragt
+  # regelmäßig nach und soll von selbst umschalten, sobald jemand mit der
+  # Erfassung beginnt, statt einen Fehler zu protokollieren.
+  def shots
+    game = resolve_game
+    return render json: { message: 'Kein Spiel für diesen Spieltag.' }, status: :not_found if game.nil?
+
+    expires_in 10.seconds
+    render json: overlay_shots(game)
+  end
+
   # POST /api/v2/public/overlay/state?token=XXX
   #
   # Das Dock schreibt den kompletten Zustand, nicht einzelne Felder: Die
@@ -308,6 +331,21 @@ class PublicOverlayController < ApplicationController
     Rails.cache.fetch("games/#{game.id}/overlay/#{game.updated_at.to_f}", expires_in: 1.minute) do
       OverlayPayload.new(game).as_json
     end
+  end
+
+  # Aus dem Cache der ausführlichen Statistik (in Echtzeit, wie alles hier),
+  # der bei jedem Schreibvorgang an Schüssen geleert wird. Ein eigener
+  # Eintrag wäre ein zweiter Bestand, der genauso geleert werden müsste.
+  def overlay_shots(game)
+    frame = { game_id: game.id, field_size: game.league&.effective_field_size }
+    return frame.merge(available: false, complete: false, shots: []) unless game.tablet_capture?
+
+    stats = GameShotStats.cached(game, delayed: false)
+    frame.merge(
+      available: true,
+      complete: stats[:complete],
+      shots: stats[:shots].map { |shot| shot.slice(:team, :period, :x, :y, :result, :from_penalty_shot, :empty_net) }
+    )
   end
 
   def league
