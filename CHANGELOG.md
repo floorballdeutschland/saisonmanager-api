@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Verbessert
+
+- **Spielerprofil zeigt Scorerpunkte aus Jugendligen wieder, sobald der Spieler aus U13 heraus ist**: Seit 2.10.0 liefert `players/:id/stats` für Ligen ohne Scorerliste (`enable_scorer`, U13 und jünger) keine Tore und Vorlagen. Spieler, die nur dort gespielt haben, standen dauerhaft ohne Punkte da. Jetzt erscheinen diese Werte wieder, auch in Summe und Schnitt, sobald der Spieler im laufenden Jahr 14 wird. Stichtag ist wie bei `is_adult` der Jahrgang in deutscher Zeit, nicht der Geburtstag. Das gilt nur für abgeschlossene Saisons: Die laufende Saison bleibt verborgen, auch bei älteren Spielern mit Ausnahmegenehmigung, sonst würde ein Teil der aktuellen U13-Scorerliste öffentlich. Ohne Geburtsdatum bleibt es verborgen. Der Jahrgang wird bei jedem Abruf geprüft, nicht im Cache.
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu
