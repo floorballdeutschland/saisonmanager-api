@@ -631,6 +631,8 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   # Gefiltert wird NACH dem Cache: Eine abgeschlossene Saison liegt eine Woche
   # im Cache, ein Umschalten der Liga muss trotzdem sofort wirken.
   test 'GET players/:id/stats folgt enable_scorer trotz gecachter Vorsaison' do
+    # Jung genug, dass die Altersausnahme (scorer_age_reached?) nicht greift.
+    @player.update_columns(birthdate: Date.new(Date.current.year - 10, 6, 1))
     old_league = create(:league, :previous_season, game_operation: @game_operation, enable_scorer: true)
     create_stats_game(old_league, create(:team, league: old_league, club: @club),
                       [{ 'period' => 1, 'home_goals' => 1, 'guest_goals' => 0, 'home_number' => 7, 'row' => 1 }])

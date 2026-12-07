@@ -198,6 +198,24 @@ class Player < ApplicationRecord
     birthdate.year <= Time.find_zone!('Europe/Berlin').today.year - 19
   end
 
+  # Ab diesem Jahrgang ist ein Spieler aus U13 heraus (vgl. MAX_AGE in
+  # lib/tasks/hide_scorer_youth.rake): Er wird im laufenden Jahr 14.
+  SCORER_REVEAL_AGE = 14
+
+  # Darf die oeffentliche Spielerseite Tore und Vorlagen aus Ligen ohne
+  # Scorerliste (U13 und juenger) zeigen? Erst wenn der Spieler aus der
+  # Altersklasse herausgewachsen ist. Stichtag ist wie bei public_adult? der
+  # Jahrgang, nicht der Geburtstag, damit ein taegliches Abfragen den Geburtstag
+  # nicht verraet. Unbekanntes Geburtsdatum zaehlt als zu jung.
+  #
+  # Live berechnet und nie in den Stats-Cache legen, sonst wechselte der Wert
+  # erst mit dem Ablauf des Wochen-Caches. Jahr in deutscher Zeit.
+  def scorer_age_reached?
+    return false if birthdate.blank?
+
+    birthdate.year <= Time.find_zone!('Europe/Berlin').today.year - SCORER_REVEAL_AGE
+  end
+
   # Setting.current, nicht Setting.first: full_hash nimmt nation_string in JEDE
   # Zeile auf, und Setting.first ist eine ungepufferte Abfrage. In der
   # Lizenzliste des Verbandes lief sie damit einmal je Lizenzzeile.

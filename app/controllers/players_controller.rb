@@ -1143,11 +1143,15 @@ class PlayersController < ApplicationController
     team_ids = by_season.values.flat_map { |leagues| leagues.values.map { |e| e[:team_id] } }.compact.uniq
     team_names = Team.where(id: team_ids).pluck(:id, :name).to_h
 
+    # Live, nicht aus dem Cache: Der Jahrgangswechsel soll am 1.1. wirken.
+    scorer_age_reached = player.scorer_age_reached?
+
     seasons = by_season
               .sort_by { |season_id, _| -season_id }
               .map do |season_id, leagues|
       sorted = leagues.values.sort_by { |e| -e[:games] }
-      league_entries = sorted.map { |entry| entry_with_names(entry, leagues_by_id, team_names) }
+      reveal_hidden = scorer_age_reached && season_id < current_season_id
+      league_entries = sorted.map { |entry| entry_with_names(entry, leagues_by_id, team_names, reveal_hidden:) }
       {
         season_id:,
         season_name: seasons_map[season_id] || season_id.to_s,
@@ -1630,14 +1634,20 @@ class PlayersController < ApplicationController
   # Tore und Vorlagen, sonst ergäbe sich über die durchzählbaren Spieler-IDs
   # die Liste, die leagues#scorer nicht ausliefert. Nach dem Cache, damit ein
   # Umschalten der Liga sofort wirkt.
-  def entry_with_names(entry, leagues_by_id, team_names)
+  #
+  # Ausnahme reveal_hidden: Der Spieler ist aus U13 herausgewachsen
+  # (Player#scorer_age_reached?) und die Saison ist abgeschlossen. Die laufende
+  # Saison bleibt verborgen, sonst gäbe ein älterer Spieler mit
+  # Ausnahmegenehmigung in einer U13-Liga einen Teil ihrer aktuellen
+  # Scorerliste preis.
+  def entry_with_names(entry, leagues_by_id, team_names, reveal_hidden: false)
     league = leagues_by_id[entry[:league_id]]
     entry.merge(
       league_name:    league&.name,
       league_slug:    league && "#{league.id}-#{league.short_name&.parameterize}",
       game_operation: league&.game_operation&.short_name,
       team_name:      team_names[entry[:team_id]]
-    ).merge(league&.enable_scorer ? {} : { goals: nil, assists: nil })
+    ).merge(league&.enable_scorer || reveal_hidden ? {} : { goals: nil, assists: nil })
   end
 
   # Wer eine Vereinszugehörigkeit angelegt oder beendet hat, wird beim Anlegen
