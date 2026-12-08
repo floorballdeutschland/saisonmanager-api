@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_08_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -465,6 +465,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
     t.text "report_review_comment"
     t.jsonb "protest_parties", default: [], null: false, comment: "Protestparteien: host, home, guest, referees, other"
     t.bigint "stream_key_team_id"
+    t.integer "decides_place", comment: "Platzierungsspiel: Platz des Siegers, der Verlierer erhält den nächsten (#998)"
     t.index ["checklist_veto_token_digest"], name: "index_games_on_checklist_veto_token_digest", unique: true, where: "(checklist_veto_token_digest IS NOT NULL)"
     t.index ["game_day_id"], name: "index_games_on_game_day_id"
     t.index ["guest_team_id"], name: "index_games_on_guest_team_id"
@@ -535,6 +536,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
     t.integer "female_overage_years", comment: "Overage-Regel: Spielerinnen (gender W) duerfen so viele Jahre aelter sein als der Stichtag \"geboren ab\" erlaubt; nil = keine Ausnahme. Nur bei before_deadline = false."
     t.bigint "league_ids_preround", default: [], null: false, array: true
     t.string "preround_transfer_scope"
+    t.string "final_standing_tiebreak", default: "shared", null: false, comment: "Endplatzierung: shared oder compare (#998)"
     t.index ["game_operation_id"], name: "index_leagues_on_game_operation_id"
     t.index ["legacy_ref"], name: "index_leagues_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"
   end
