@@ -14,7 +14,7 @@ class LeaguesController < ApplicationController
   # abrufen können; bleiben deshalb vorsichtshalber öffentlich.
   # penalties und penalty_codes liegen zwar unter user/, werden aber vom
   # Spielbericht auch über den Sekretariats-Link (ohne Anmeldung) geladen.
-  PUBLIC_ACTIONS = %i[index show schedule game_day_schedule current_schedule table grouped_table
+  PUBLIC_ACTIONS = %i[index show schedule game_day_schedule current_schedule table grouped_table final_standing
                       scorer shot_stats meta penalties penalty_codes].freeze
 
   # Kalender-Abos kommen ohne API-Key, weil Kalender-Programme keine eigene
@@ -54,7 +54,7 @@ class LeaguesController < ApplicationController
   before_action :authenticate_public_request, only: PUBLIC_ACTIONS
   before_action -> { require_api_feature!(:league_shot_stats) }, only: :shot_stats
   after_action :track_public_view,
-               only: %i[schedule current_schedule game_day_schedule table grouped_table scorer],
+               only: %i[schedule current_schedule game_day_schedule table grouped_table final_standing scorer],
                if: -> { response.successful? }
 
   # GET /leagues
@@ -571,7 +571,7 @@ class LeaguesController < ApplicationController
     preround_point_modus preround_transfer_scope preround_scorer_modus female enable_scorer field_size
     periods period_length overtime_length order_key before_deadline minimum_age
     female_overage_years direct_comparison required_documents age_group parental_consent_required
-    game_duration_minutes referee_feedback_enabled
+    game_duration_minutes referee_feedback_enabled final_standing_tiebreak
   ].freeze
 
   # POST /admin/leagues/:id/copy
@@ -819,6 +819,20 @@ class LeaguesController < ApplicationController
 
     expires_in 30.seconds, public: true
     render json: grouped_table
+  end
+
+  # Endplatzierung eines Turniers aus den Platzierungsspielen (#998), siehe
+  # LeagueFinalStanding. Gecacht und invalidiert wie grouped_table
+  # (Game#flush_league_caches).
+  def final_standing
+    id = params[:id]
+
+    standing = Rails.cache.fetch("leagues/#{id}/final_standing", expires_in: 5.minutes) do
+      League.find(id).final_standing
+    end
+
+    expires_in 30.seconds, public: true
+    render json: standing
   end
 
   def meta
@@ -1223,7 +1237,7 @@ class LeaguesController < ApplicationController
                                    :league_id_preround, :has_preround, :preround_point_modus, :preround_transfer_scope,
                                    :preround_scorer_modus, :league_id_direct_encounters,
                                    :table_modus, :direct_comparison, :periods, :period_length, :overtime_length,
-                                   :game_duration_minutes,
+                                   :game_duration_minutes, :final_standing_tiebreak,
                                    :banner_link_url, :parental_consent_required,
                                    :referee_feedback_enabled, :stream_playlist,
                                    required_documents: [], league_ids_preround: [])

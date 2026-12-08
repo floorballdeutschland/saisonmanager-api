@@ -8,6 +8,7 @@ class League < ApplicationRecord
   include LeagueCompetition
   include LeaguePrerounds
   include LeagueLicenseSuspensions
+  include LeagueFinalStanding
 
   has_many :game_days
   has_many :qualifications, class_name: 'LeagueQualification',
@@ -410,6 +411,7 @@ class League < ApplicationRecord
       period_length:,
       overtime_length:,
       game_duration_minutes:,
+      final_standing_tiebreak:,
       required_documents: required_documents || [],
       qualifications: sorted_qualifications.map do |q|
         {

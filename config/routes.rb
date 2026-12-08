@@ -72,6 +72,7 @@ Rails.application.routes.draw do
           get :schedule
           get :table
           get :grouped_table
+          get :final_standing
           get :scorer
           get :shot_stats
           get :meta
