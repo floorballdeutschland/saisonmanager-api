@@ -575,6 +575,41 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  # --- final_standing: Endplatzierung (#998) ---
+
+  test 'GET /leagues/:id/final_standing – Plätze aus dem Platzierungsspiel, öffentlich mit X-Api-Key' do
+    Game.create!(
+      game_day: @game_day, home_team: @home, guest_team: @guest, game_number: '9', series_title: 'Finale',
+      decides_place: 1, started: true, ended: true, forfait: 0, overtime: false, legacy: false,
+      events: [{ 'period' => 1, 'home_goals' => 0, 'guest_goals' => 2, 'row' => 1 }]
+    )
+
+    get "/api/v2/leagues/#{@league.id}/final_standing", headers: { 'X-Api-Key' => API_KEY }
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert body['available']
+    assert body['complete']
+    assert_equal([%w[1. Gast], %w[2. Heim]], body['places'].map { |p| [p['place_label'], p['team_name']] })
+    assert_equal 'Finale', body['places'].first['source']['title']
+  end
+
+  test 'GET /leagues/:id/final_standing – ohne Auth 401' do
+    get "/api/v2/leagues/#{@league.id}/final_standing"
+    assert_response :unauthorized
+  end
+
+  test 'admin_copy: final_standing_tiebreak wird kopiert' do
+    create(:setting)
+    source = create(:league, :previous_season, game_operation: create(:game_operation),
+                                               final_standing_tiebreak: 'compare')
+
+    login_as create(:user, :admin)
+
+    post "/api/v2/admin/leagues/#{source.id}/copy", as: :json
+    assert_response :created
+    assert_equal 'compare', League.find(JSON.parse(response.body)['id']).final_standing_tiebreak
+  end
+
   def scorer_game
     Game.create!(
       game_day: @game_day, home_team: @home, guest_team: @guest,
