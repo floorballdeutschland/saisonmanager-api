@@ -1073,7 +1073,9 @@ class Game < ApplicationRecord
     return if home_team_filling_rule.blank?
 
     if home_team_filling_rule.start_with?('game')
-      source_game = league.games.select { |game| game.id == home_team_filling_parameter }.first
+      # Der Parameter ist eine String-Spalte: ohne to_i fand der Vergleich mit
+      # der Integer-ID nie ein Spiel, und die Anzeige lautete „Fehler“ (#1000).
+      source_game = league.games.find { |game| game.id == home_team_filling_parameter.to_i }
 
       if source_game.present?
         if source_game.series_title.present?
@@ -1100,7 +1102,7 @@ class Game < ApplicationRecord
     return if guest_team_filling_rule.blank?
 
     if guest_team_filling_rule.start_with?('game')
-      source_game = league.games.select { |game| game.id == guest_team_filling_parameter }.first
+      source_game = league.games.find { |game| game.id == guest_team_filling_parameter.to_i }
 
       if source_game.present?
         if source_game.series_title.present?

@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- **Autobelegung „Gewinner/Verlierer Spiel“ zeigte im Spielplan „Fehler“** (#1000): Unter Platzierungsspielen stand „Fehler vs. Fehler“ statt „Gewinner Halbfinale 1 vs. Gewinner Halbfinale 2“. Die ID des Bezugsspiels steht als Text in der Datenbank, verglichen wurde sie mit der Zahl, und das passte nie. Die Autobelegung selbst, also das Eintragen der Teams, war nicht betroffen.
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu
