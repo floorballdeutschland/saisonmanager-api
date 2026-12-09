@@ -11,7 +11,7 @@ class RefereeGameDayConfirmationsControllerTest < ActionDispatch::IntegrationTes
     @state_association.checklist_items.create!(question: 'Halle rechtzeitig offen?')
     @game_operation = create(:game_operation, state_association_id: @state_association.id)
     @league = create(:league, game_operation: @game_operation)
-    @game_day = create(:game_day, league: @league, date: (Date.today - 1).to_s)
+    @game_day = create(:game_day, league: @league, date: (berlin_today - 1).to_s)
     @game = create(:game, game_day: @game_day, start_time: '14:00')
 
     @referee = create(:referee)
@@ -73,7 +73,7 @@ class RefereeGameDayConfirmationsControllerTest < ActionDispatch::IntegrationTes
   test 'fremder Schiedsrichter sieht die Spielinformationen nicht' do
     publish_assignment(referee1: @partner, referee2: create(:referee))
     @game.update!(referee_notes: 'Nur für das angesetzte Gespann')
-    other_game_day = create(:game_day, league: @league, date: (Date.today - 1).to_s)
+    other_game_day = create(:game_day, league: @league, date: (berlin_today - 1).to_s)
     other_game = create(:game, game_day: other_game_day, start_time: '16:00')
     RefereeAssignment.create!(game: other_game, referee1: @referee, status: 'published')
 
@@ -134,7 +134,7 @@ class RefereeGameDayConfirmationsControllerTest < ActionDispatch::IntegrationTes
   test 'Kontaktdaten verschwinden nach dem Tag nach dem Spieltag, die Namen bleiben' do
     @partner.update!(email: 'partner@example.com', telefonnummer: '0170 2', share_contact_with_officials: true)
     @referee.update!(share_contact_with_officials: true)
-    @game_day.update!(date: (Date.today - 2).to_s)
+    @game_day.update!(date: (berlin_today - 2).to_s)
     publish_assignment(referee1: @referee, referee2: @partner)
 
     login(referee_user(@referee))
@@ -162,7 +162,7 @@ class RefereeGameDayConfirmationsControllerTest < ActionDispatch::IntegrationTes
   test 'kommender Spieltag liefert die freigegebenen Kontaktdaten' do
     @partner.update!(email: 'partner@example.com', share_contact_with_officials: true)
     @referee.update!(share_contact_with_officials: true)
-    @game_day.update!(date: (Date.today + 5).to_s)
+    @game_day.update!(date: (berlin_today + 5).to_s)
     publish_assignment(referee1: @referee, referee2: @partner)
 
     login(referee_user(@referee))
@@ -207,5 +207,12 @@ class RefereeGameDayConfirmationsControllerTest < ActionDispatch::IntegrationTes
   def login(user)
     post '/api/v2/login', params: { username: user.user_name, password: 'password123' }
     assert_response :success
+  end
+
+  # Das Kontaktfenster rechnet mit deutscher Zeit (contact_window_open?). Mit
+  # Date.today (UTC) lagen die Testdaten zwischen 0 und 1 Uhr einen Tag
+  # daneben (#1003).
+  def berlin_today
+    Time.find_zone!('Europe/Berlin').today
   end
 end
