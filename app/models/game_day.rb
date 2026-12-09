@@ -70,10 +70,15 @@ class GameDay < ApplicationRecord
 
   # Die Phase gilt je Spieltagsnummer einer Liga, nicht je Datensatz: Ein
   # Viertelfinale in zwei Hallen sind zwei Spieltage mit derselben Nummer, und
-  # die Reiter kennen nur die Nummer. Ein neuer Spieltag (oder einer, der die
-  # Nummer wechselt) ohne eigene Angabe übernimmt deshalb die Phase seiner
-  # Nummer; wer sie an einem setzt oder leert, tut es für alle.
-  before_save :inherit_stage, if: -> { stage.blank? && (new_record? || will_save_change_to_number?) && !will_save_change_to_stage? }
+  # die Reiter kennen nur die Nummer. Ein neuer Spieltag ohne eigene Angabe
+  # übernimmt deshalb die Phase seiner Nummer; wer sie an einem setzt oder
+  # leert, tut es für alle.
+  #
+  # Wer nur die Nummer wechselt, sortiert den Spieltag in eine bestehende Runde
+  # ein und will deren Phase nicht ändern: Hat die neue Nummer eine Phase, gilt
+  # sie auch dann, wenn der Spieltag eine andere mitbringt. Nur wer im selben
+  # Speichern die Phase ausdrücklich ändert, setzt sie für die neue Nummer.
+  before_save :inherit_stage, if: -> { (new_record? || will_save_change_to_number?) && !will_save_change_to_stage? }
   after_save :sync_stage_to_siblings, if: -> { saved_change_to_stage? || saved_change_to_number? }
 
   # Die Zugangslinks gelten im Fenster um den Spieltag (GameDayLinkWindow).
@@ -257,7 +262,8 @@ class GameDay < ApplicationRecord
   def inherit_stage
     return if number.blank? || league_id.blank?
 
-    self.stage = siblings.where.not(stage: nil).order(:id).pick(:stage)
+    target = siblings.where.not(stage: nil).order(:id).pick(:stage)
+    self.stage = target if target
   end
 
   # update_all: ohne Callbacks, sonst stieße jeder Geschwister-Spieltag die

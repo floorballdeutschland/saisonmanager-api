@@ -67,6 +67,45 @@ class GameDayStageTest < ActiveSupport::TestCase
     assert_equal 'final', wechsler.reload.stage
   end
 
+  # Nachtrag zu #1007: Die Zielnummer gibt die Phase vor, der umgezogene
+  # Spieltag überschreibt sie nicht.
+  test 'wer die Nummer wechselt, überschreibt die Phase der neuen Nummer nicht' do
+    achtelfinale = spieltag(4, stage: 'round_of_16')
+    wechsler = spieltag(5, stage: 'quarterfinal')
+
+    wechsler.update!(number: 4)
+
+    assert_equal 'round_of_16', wechsler.reload.stage
+    assert_equal 'round_of_16', achtelfinale.reload.stage
+  end
+
+  test 'ändert jemand Nummer und Phase zugleich, gilt die neue Phase für alle' do
+    achtelfinale = spieltag(4, stage: 'round_of_16')
+    wechsler = spieltag(5, stage: 'quarterfinal')
+
+    wechsler.update!(number: 4, stage: 'semifinal')
+
+    assert_equal 'semifinal', wechsler.reload.stage
+    assert_equal 'semifinal', achtelfinale.reload.stage
+  end
+
+  test 'hat die neue Nummer keine Phase, bringt der Spieltag seine mit' do
+    ohne = spieltag(6)
+    wechsler = spieltag(5, stage: 'quarterfinal')
+
+    wechsler.update!(number: 6)
+
+    assert_equal 'quarterfinal', wechsler.reload.stage
+    assert_equal 'quarterfinal', ohne.reload.stage
+  end
+
+  test 'ein neuer Spieltag mit eigener Phase setzt sie für seine Nummer' do
+    halle_a = spieltag(7, stage: 'semifinal')
+    spieltag(7, stage: 'final')
+
+    assert_equal 'final', halle_a.reload.stage
+  end
+
   test 'die Spielseite und der Kalendertitel nennen die Phase' do
     gd = spieltag(4, stage: 'final')
 
