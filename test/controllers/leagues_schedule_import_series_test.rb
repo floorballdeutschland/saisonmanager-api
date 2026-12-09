@@ -35,6 +35,18 @@ class LeaguesScheduleImportSeriesTest < ActionDispatch::IntegrationTest
     assert_equal ['1', '2', nil], games.map(&:series_number)
   end
 
+  # Die Vorlage kennt die Phase je Spieltag nicht (#1007). Ein erneuter Import
+  # baut die Spieltage neu auf; die Phase der Nummer bleibt dabei erhalten.
+  test 'ein erneuter Import behält die Phase je Spieltagsnummer' do
+    import!([row(game_day: 1, game_number: 1, group: 1), row(game_day: 2, game_number: 2, group: 2)])
+    @league.game_days.find_by(number: 1).update!(stage: 'semifinal')
+
+    import!([row(game_day: 1, game_number: 1, group: 1), row(game_day: 2, game_number: 2, group: 2)])
+
+    assert_response :success
+    assert_equal({ 1 => 'semifinal', 2 => nil }, @league.game_days.reload.to_h { |gd| [gd.number, gd.stage] })
+  end
+
   test 'leere Spalten K/L bleiben nil statt Leerstring' do
     import!([row(game_day: 1, game_number: 1, group: 1)])
 

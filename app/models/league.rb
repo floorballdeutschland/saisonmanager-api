@@ -889,38 +889,72 @@ class League < ApplicationRecord
     gameday_whitelist = Setting.game_day_for_league id, season_id
 
     temp = {}
+    stages = {}
     game_days.where(number: gameday_whitelist).includes(:games).each do |gd|
       temp[gd.number] ||= []
       temp[gd.number] << gd.game_ids
       temp[gd.number].flatten!
+      stages[gd.number] ||= gd.stage
     end
 
     temp.map do |k, v|
       {
         gameDayNumber: k,
-        title: game_day_title(k.to_s),
+        title: game_day_title(k.to_s, stage: stages[k].to_s),
         games: v
       }
     end.sort { |a, b| a[:gameDayNumber] <=> b[:gameDayNumber] }
   end
 
   def game_day_titles
-    titles = []
-    game_day_numbers.each do |game_day_number|
-      titles << game_day_title_hash(game_day_number)
+    stages = game_day_stages
+    game_day_numbers.map do |game_day_number|
+      game_day_title_hash(game_day_number, stage: stages[game_day_number.to_i].to_s)
     end
-
-    titles
   end
 
-  def game_day_title_hash(game_day_number)
-    { game_day_number:, title: game_day_title(game_day_number) }
+  def game_day_title_hash(game_day_number, stage: nil)
+    { game_day_number:, title: game_day_title(game_day_number, stage:) }
   end
 
-  def game_day_title(game_day_number)
-    return game_day_title_cup(game_day_number.to_s) if %w[3 4].include?(league_category_id)
+  # Beschriftung eines Spieltags (Reiter, Spielseite, Kalender, Ticker):
+  #   1. die Phase der Spieltagsnummer (#1007), etwa „Viertelfinale“,
+  #   2. sonst bei einem Pokal die alte feste Zuordnung (game_day_title_cup),
+  #   3. sonst „N. Spieltag“.
+  #
+  # `stage`: die Phase, wenn der Aufrufer sie schon kennt (auch '' für „keine“).
+  # nil heißt „nicht bekannt“ und kostet eine Abfrage.
+  def game_day_title(game_day_number, stage: nil)
+    stage = game_day_stages[game_day_number.to_i] if stage.nil?
+    title = GameDay.stage_title(stage, game_day_number) if stage.present?
+    return title if title.present?
+    return game_day_title_cup(game_day_number.to_s) if cup_game_day_titles?
 
     "#{game_day_number}. Spieltag"
+  end
+
+  # Phase je Spieltagsnummer: { 3 => 'quarterfinal' }. Die Phase ist über
+  # alle Spieltage einer Nummer gleich (GameDay#sync_stage_to_siblings); bei
+  # Altbeständen mit Abweichung gilt die des ältesten Spieltags.
+  def game_day_stages
+    pairs = if game_days.loaded?
+              game_days.sort_by(&:id).map { |gd| [gd.number, gd.stage] }
+            else
+              game_days.where.not(stage: nil).order(:id).pluck(:number, :stage)
+            end
+    pairs.each_with_object({}) do |(number, stage), result|
+      result[number.to_i] ||= stage if stage.present?
+    end
+  end
+
+  # Die feste Pokal-Zuordnung nur für Ligen, die tatsächlich Pokal sind. Bis
+  # #1007 hing sie allein an den Kategorien 3 und 4; Kategorie 3 heißt
+  # inzwischen „Halbfeld“, eine neue Halbfeld-Liga hätte dann „Runde 1“ und ab
+  # dem vierten Spieltag „Achtelfinale“ bis „Finale“ geheißen. Im Bestand
+  # (Staging, 09.12.2026) sind alle 317 Ligen der beiden Kategorien Pokale;
+  # für sie ändert sich nichts.
+  def cup_game_day_titles?
+    %w[3 4].include?(league_category_id.to_s) && league_type.to_s == 'cup'
   end
 
   def game_day_title_cup(game_day_number)
@@ -942,7 +976,7 @@ class League < ApplicationRecord
     else
       case game_day_number
       when '4'
-        'Achtenfinale'
+        'Achtelfinale'
       when '5'
         'Viertelfinale'
       when '6'

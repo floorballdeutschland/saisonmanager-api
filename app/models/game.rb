@@ -1309,7 +1309,7 @@ class Game < ApplicationRecord
       start_time:,
       actual_start_time:,
       date: game_day.date,
-      game_day: league.game_day_title_hash(game_day.number),
+      game_day: league.game_day_title_hash(game_day.number, stage: game_day.stage.to_s),
       # Die Kennung zusätzlich zum Titel: Der Spielbericht braucht sie, um den
       # Overlay-Zugang für den Spieltag anzufordern. Neu offengelegt wird damit
       # nichts, `schedule_item` nennt sie längst.
@@ -1996,7 +1996,7 @@ class Game < ApplicationRecord
     begegnung = "#{home_team_name} - #{guest_team_name} (#{league.name}, #{league.game_operation.short_name})"
     return begegnung unless game_day&.number&.positive?
 
-    "#{league.game_day_title(game_day.number)}, #{begegnung}"
+    "#{league.game_day_title(game_day.number, stage: game_day.stage.to_s)}, #{begegnung}"
   end
 
   # Öffentliche Spielseite; im öffentlichen Bereich sitzt unterhalb des

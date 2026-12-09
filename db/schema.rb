@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_09_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -305,6 +305,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_04_150000) do
     t.datetime "team_confirmation_notified_at"
     t.datetime "scan_reminder_sent_at"
     t.integer "scan_reminder_attempts", default: 0, null: false
+    t.string "stage", comment: "Phase (#1007): round, round_of_16, quarterfinal, semifinal, final; leer = N. Spieltag"
     t.index ["arena_id"], name: "index_game_days_on_arena_id"
     t.index ["club_id"], name: "index_game_days_on_club_id"
     t.index ["date"], name: "index_game_days_on_date"

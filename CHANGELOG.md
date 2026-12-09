@@ -9,6 +9,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- Phase je Spieltag (#1007).
+  - Neue Spalte `game_days.stage`: Runde (`round`, „Runde N“), Achtelfinale, Viertelfinale, Halbfinale, Finale. Sie beschriftet Reiter, Spielseite, Kalendertermine und Ticker statt „N. Spieltag“.
+  - Die Phase gilt je Spieltagsnummer einer Liga. Wer sie an einem Spieltag setzt oder leert, tut es für alle mit derselben Nummer; ein neuer Spieltag übernimmt sie.
+  - Der Spielplan-Import behält sie beim Neuaufbau.
+
+### Behoben
+
+- Die feste Pokal-Beschriftung („Runde N“, ab Spieltag 4 Achtelfinale bis Finale) hing allein an den Kategorien 3 und 4. Kategorie 3 heißt inzwischen „Halbfeld“, eine künftige Halbfeld-Liga hätte also „Runde 1“ geheißen. Sie gilt jetzt nur für Pokale dieser Kategorien. Bestehende Ligen ändern sich nicht: Alle 317 Ligen der beiden Kategorien sind Pokale (#1007).
+- „Achtenfinale“ heißt jetzt „Achtelfinale“ (#1007).
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu

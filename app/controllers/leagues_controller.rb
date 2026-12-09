@@ -1415,9 +1415,12 @@ class LeaguesController < ApplicationController
   # umgebende Transaktion zurückrollt. Erwartet die vom Parser aufgebauten
   # game_days-/games-Hashes; hinterlegt je Spieltag den erzeugten Record.
   def rebuild_schedule!(league, game_days, games)
+    # Die Phase je Spieltagsnummer (#1007) kennt die Importvorlage nicht. Sie
+    # überlebt den Neuaufbau, sonst wäre sie nach jedem Import neu zu setzen.
+    stages = league.game_day_stages
     delete_existing_schedule!(league)
 
-    game_days.each { |k, v| game_days[k][:gd] = GameDay.create!(v) }
+    game_days.each { |k, v| game_days[k][:gd] = GameDay.create!(v.merge(stage: stages[v[:number].to_i])) }
 
     # Verbandsoption „Standardmäßig durch Ansetzer*in" gilt auch für importierte
     # Spielpläne – einmal pro Import ermittelt, nicht je Spiel.
