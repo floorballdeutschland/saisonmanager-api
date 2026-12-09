@@ -350,6 +350,36 @@ class League < ApplicationRecord
     dob <= reference_date.to_date.advance(years: -minimum_age.to_i)
   end
 
+  # „Lizenzen kostenfrei“ (#1005) ist eine Abrechnungsfrage des Verbandes. Das
+  # Feld sehen und setzen nur bundesweite Admins, damit es keine Anfragen
+  # „könnt ihr unsere Liga kostenfrei stellen“ nach sich zieht; die Vereine
+  # sehen in der Abrechnung, was kostenfrei war. Deshalb fehlt es in full_hash
+  # (öffentlich) und in der JSON-Ausgabe des Datensatzes (`render json:
+  # league` nach dem Speichern und Kopieren); nur admin_user_leagues reicht es
+  # an diese Admins durch.
+  ADMIN_ONLY_ATTRIBUTES = %w[license_fee_exempt].freeze
+
+  def self.license_fee_exempt_editor?(user)
+    user.present? && Array(user.permission_hash[:admin]).include?(0)
+  end
+
+  # Mannschaften kostenfreier Ligen der Saison mit dem Namen der Liga, für die
+  # Gebührenrechnung. Nur direkt zugeordnete (league_id): Eine
+  # Vereinsmannschaft, die über cup_leagues bei einem kostenfreien Turnier
+  # mitspielt, bleibt mit ihrer Lizenz kostenpflichtig.
+  def self.license_fee_exempt_team_leagues(season_id)
+    Team.joins(:league)
+        .where(leagues: { season_id: season_id.to_s, license_fee_exempt: true })
+        .pluck('teams.id', 'leagues.name')
+        .to_h
+  end
+
+  def serializable_hash(options = nil)
+    options = (options || {}).dup
+    options[:except] = Array(options[:except]).map(&:to_s) + ADMIN_ONLY_ATTRIBUTES
+    super(options)
+  end
+
   def full_hash(include_similar_leagues = false)
     result = {
       id:,
@@ -1523,9 +1553,14 @@ class League < ApplicationRecord
       go_ids.flatten!
     end
 
+    show_license_fee_exempt = license_fee_exempt_editor?(user)
     GameOperation.includes(state_association: { logo_attachment: :blob }).find(go_ids).each do |go|
       item = go.meta_hash
-      item[:leagues] = leagues.where(game_operation_id: go.id).map(&:full_hash)
+      item[:leagues] = leagues.where(game_operation_id: go.id).map do |league|
+        hash = league.full_hash
+        hash[:license_fee_exempt] = league.license_fee_exempt if show_license_fee_exempt
+        hash
+      end
       result << item
     end
 

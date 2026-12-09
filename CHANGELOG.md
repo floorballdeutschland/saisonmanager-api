@@ -9,6 +9,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- Lizenzen kostenfrei je Liga, etwa für Auswahlturniere wie die U17 Trophy (#1005).
+  - Neue Ligaeinstellung `license_fee_exempt`. Sehen und setzen dürfen sie nur bundesweite Admins; von allen anderen wird der Wert beim Speichern verworfen.
+  - Die öffentliche Liga-Antwort und die JSON-Ausgabe des Datensatzes enthalten das Feld nicht.
+  - Die Lizenzgebührenberechnung lässt Lizenzen von Mannschaften solcher Ligen weg: Sie werden weder Haupt- noch Zusatzlizenz.
+  - Sie stehen gesondert in `…_kostenfrei.json`/`.xlsx`, mit der Liga als Grund.
+  - Beim Kopieren einer Liga wird die Einstellung übernommen.
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu

@@ -100,6 +100,7 @@ class LeaguesController < ApplicationController
       if create_modus && GameOperation.find(params[:game_operation_id])&.user_permissions(current_user)&.include?(:create_league) # create
 
         lp = league_params
+        drop_license_fee_exempt_unless_permitted!(lp)
         if BUNDESLIGA_CLASSES.include?(lp[:league_class_id]) && !buli_permitted?(current_user)
           return render json: { message: 'Keine Berechtigung für diese Ligaklasse' }, status: :forbidden
         end
@@ -120,6 +121,7 @@ class LeaguesController < ApplicationController
       elsif !create_modus && League.find(params[:id])&.user_permissions(current_user)&.include?(:update_league) # update
         league = League.find(params[:id])
         lp = league_params
+        drop_license_fee_exempt_unless_permitted!(lp)
         effective_class = lp[:league_class_id] || league.league_class_id
         if BUNDESLIGA_CLASSES.include?(effective_class) && !buli_permitted?(current_user)
           return render json: { message: 'Keine Berechtigung für diese Ligaklasse' }, status: :forbidden
@@ -571,7 +573,7 @@ class LeaguesController < ApplicationController
     preround_point_modus preround_transfer_scope preround_scorer_modus female enable_scorer field_size
     periods period_length overtime_length order_key before_deadline minimum_age
     female_overage_years direct_comparison required_documents age_group parental_consent_required
-    game_duration_minutes referee_feedback_enabled
+    game_duration_minutes referee_feedback_enabled license_fee_exempt
   ].freeze
 
   # POST /admin/leagues/:id/copy
@@ -1225,8 +1227,17 @@ class LeaguesController < ApplicationController
                                    :table_modus, :direct_comparison, :periods, :period_length, :overtime_length,
                                    :game_duration_minutes,
                                    :banner_link_url, :parental_consent_required,
-                                   :referee_feedback_enabled, :stream_playlist,
+                                   :referee_feedback_enabled, :stream_playlist, :license_fee_exempt,
                                    required_documents: [], league_ids_preround: [])
+  end
+
+  # „Lizenzen kostenfrei“ (#1005) setzen nur bundesweite Admins. Von allen
+  # anderen wird der Wert still verworfen, nicht abgewiesen: Das Formular
+  # schickt die ganze Liga, und ein SBK soll dabei nicht scheitern, nur das eine
+  # Feld nicht ändern können. Sehen kann er es ohnehin nicht (League#
+  # serializable_hash, League.admin_user_leagues).
+  def drop_license_fee_exempt_unless_permitted!(league_params)
+    league_params.delete(:license_fee_exempt) unless League.license_fee_exempt_editor?(current_user)
   end
 
   # Alle Spiele der Liga als flache Zeilen in der Spaltenfolge von
