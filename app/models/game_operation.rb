@@ -18,6 +18,8 @@ class GameOperation < ApplicationRecord
   ].freeze
 
   has_many :leagues
+  # Gruppen der Navigation (api#1012); mit dem Spielbetrieb weg.
+  has_many :league_groups, dependent: :destroy
   belongs_to :state_association, optional: true
   has_one_attached :banner
 

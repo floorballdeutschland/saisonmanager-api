@@ -574,6 +574,7 @@ class LeaguesController < ApplicationController
     periods period_length overtime_length order_key before_deadline minimum_age
     female_overage_years direct_comparison required_documents age_group parental_consent_required
     game_duration_minutes referee_feedback_enabled final_standing_tiebreak license_fee_exempt
+    league_group_id
   ].freeze
 
   # POST /admin/leagues/:id/copy
@@ -1241,7 +1242,7 @@ class LeaguesController < ApplicationController
                                    :table_modus, :direct_comparison, :periods, :period_length, :overtime_length,
                                    :game_duration_minutes, :final_standing_tiebreak,
                                    :banner_link_url, :parental_consent_required,
-                                   :referee_feedback_enabled, :stream_playlist, :license_fee_exempt,
+                                   :referee_feedback_enabled, :stream_playlist, :license_fee_exempt, :league_group_id,
                                    required_documents: [], league_ids_preround: [])
   end
 

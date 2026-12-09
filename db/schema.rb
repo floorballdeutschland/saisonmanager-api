@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_09_120000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_09_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -477,6 +477,15 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_120000) do
     t.index ["referee_ids"], name: "index_games_on_referee_ids", using: :gin
   end
 
+  create_table "league_groups", force: :cascade do |t|
+    t.bigint "game_operation_id", null: false
+    t.string "name", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index "game_operation_id, lower((name)::text)", name: "index_league_groups_on_go_and_lower_name", unique: true
+    t.index ["game_operation_id"], name: "index_league_groups_on_game_operation_id"
+  end
+
   create_table "league_qualifications", force: :cascade do |t|
     t.bigint "source_league_id", null: false
     t.bigint "target_league_id"
@@ -539,7 +548,9 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_120000) do
     t.string "preround_transfer_scope"
     t.string "final_standing_tiebreak", default: "shared", null: false, comment: "Endplatzierung: shared oder compare (#998)"
     t.boolean "license_fee_exempt", default: false, null: false, comment: "Lizenzen dieser Liga kostenfrei (#1005), nur bundesweite Admins"
+    t.bigint "league_group_id", comment: "Gruppe in der Navigation (api#1012); nil = ungruppiert"
     t.index ["game_operation_id"], name: "index_leagues_on_game_operation_id"
+    t.index ["league_group_id"], name: "index_leagues_on_league_group_id"
     t.index ["legacy_ref"], name: "index_leagues_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"
   end
 
@@ -1482,9 +1493,11 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_120000) do
   add_foreign_key "game_scans", "users", column: "uploaded_by_id"
   add_foreign_key "game_shots", "games", on_delete: :cascade
   add_foreign_key "games", "game_days"
+  add_foreign_key "league_groups", "game_operations"
   add_foreign_key "league_qualifications", "leagues", column: "source_league_id"
   add_foreign_key "league_qualifications", "leagues", column: "target_league_id"
   add_foreign_key "leagues", "game_operations"
+  add_foreign_key "leagues", "league_groups", on_delete: :nullify
   add_foreign_key "license_documents", "players"
   add_foreign_key "license_documents", "users", column: "archived_by_id"
   add_foreign_key "license_documents", "users", column: "uploaded_by_id"
