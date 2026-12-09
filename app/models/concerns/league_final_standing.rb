@@ -104,6 +104,8 @@ module LeagueFinalStanding
     def placement_entries(placement_games)
       placement_games.group_by(&:decides_place).sort.flat_map do |place, games|
         count = games.size
+        next [] if beyond_teams?(place, count, games)
+
         if count > 1
           numbers = games.map(&:game_number).sort_by(&:to_i).join(', ')
           @issues << issue('info', "Platz #{place} wird von #{count} Spielen gemeinsam vergeben " \
@@ -113,6 +115,21 @@ module LeagueFinalStanding
 
         games.flat_map { |game| entries_for_game(game, place, count) }
       end
+    end
+
+    # Ein Platz jenseits der Teamzahl ist ein Tippfehler (33 statt 3) oder ein
+    # vergessenes Team. Die Spiele vergeben dann nichts, ihre Teams bleiben für
+    # sie reserviert und deren Plätze offen, statt hinten anzuhängen (Fachtest
+    # Staging).
+    def beyond_teams?(place, count, games)
+      last = place + (2 * count) - 1
+      return false if last <= @teams.size
+
+      numbers = games.map(&:game_number).sort_by(&:to_i).join(', ')
+      label = count > 1 ? "Spiele #{numbers} vergeben" : "Spiel #{numbers} vergibt"
+      @issues << issue('error', "#{label} Platz #{range_label(place, last)}, das Turnier hat aber nur " \
+                                "#{@teams.size} Teams. Bitte „Entscheidet Platz“ prüfen; die Plätze bleiben offen.")
+      true
     end
 
     def entries_for_game(game, place, count)
