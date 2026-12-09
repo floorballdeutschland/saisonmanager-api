@@ -16,6 +16,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Die Phase gilt je Spieltagsnummer einer Liga. Wer sie an einem Spieltag setzt oder leert, tut es für alle mit derselben Nummer; ein neuer Spieltag übernimmt sie.
   - Der Spielplan-Import behält sie beim Neuaufbau.
   - Wer einen Spieltag nur umnummeriert, übernimmt die Phase der neuen Nummer, statt sie für die anderen Spieltage dort zu überschreiben. Nur wer im selben Speichern auch die Phase ändert, setzt sie für alle.
+- Änderungshistorie für Spieltage und Spiele (#921).
+  - Spieltag: Ausrichter, Halle, Datum, Nummer und Phase. Auch die Angleichung der Phase an die anderen Spieltage derselben Nummer steht dort, mit dem Bearbeiter, der sie ausgelöst hat.
+  - Spiel: nur die Stammdaten (Spieltag, Teams, Spielnummer, Anstoß, Serie, Autobelegung). Eintragungen im Spielbericht erzeugen keine Version. Die gespeicherte Fassung enthält weder Aufstellung und Ereignisse noch Freitexte mit Personenbezug.
+  - Gelesen wird die Historie vorerst per Skript, eine Ansicht gibt es noch nicht.
 
 ### Behoben
 

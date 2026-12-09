@@ -16,6 +16,28 @@ class Game < ApplicationRecord
   # Zone der Anwendung (UTC), und die ICS-Dateien müssen das auch sagen.
   ICAL_TIMEZONE = 'Europe/Berlin'.freeze
 
+  # Änderungshistorie der Stammdaten (#921): Spieltag, Teams, Spielnummer,
+  # Anstoß, Serie, Autobelegung. Der Spielbericht (Aufstellung, Ereignisse,
+  # Unterschriften) löst keine Version aus; er wird live und oft geschrieben und
+  # hat eigene Nachweise (record_updated_by).
+  HISTORY_ATTRIBUTES = %w[
+    game_day_id home_team_id guest_team_id game_number start_time
+    series_title series_number group_identifier decides_place playoff
+    home_team_filling_rule home_team_filling_parameter
+    guest_team_filling_rule guest_team_filling_parameter
+  ].freeze
+  # Nicht in die gespeicherte Fassung: die großen Berichtsspalten, Freitexte
+  # mit Personenbezug und der Digest des Widerspruchslinks. Die Historie soll
+  # Stammdaten belegen und keine Kopien von Spielberichten anhäufen.
+  HISTORY_SKIPPED_ATTRIBUTES = %w[
+    events players starting_players home_team_coaches guest_team_coaches awards
+    checklist_answers checklist_veto_answers checklist_veto_token_digest protest_parties
+    record_comment referee_notes report_review_comment special_event_string notice_string
+    referee1_string referee2_string nominated_referee_string time_keeper_string
+    record_keeper_string home_timeout_string guest_timeout_string
+  ].freeze
+  has_paper_trail only: HISTORY_ATTRIBUTES, skip: HISTORY_SKIPPED_ATTRIBUTES
+
   belongs_to :home_team, class_name: 'Team', optional: true
   belongs_to :guest_team, class_name: 'Team', optional: true
   belongs_to :game_day, inverse_of: :games
