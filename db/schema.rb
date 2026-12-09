@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_09_150000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_09_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -549,6 +549,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_150000) do
     t.string "final_standing_tiebreak", default: "shared", null: false, comment: "Endplatzierung: shared oder compare (#998)"
     t.boolean "license_fee_exempt", default: false, null: false, comment: "Lizenzen dieser Liga kostenfrei (#1005), nur bundesweite Admins"
     t.bigint "league_group_id", comment: "Gruppe in der Navigation (api#1012); nil = ungruppiert"
+    t.string "group_label", comment: "Bezeichnung in der Ligagruppe (Navigation); nil = aus dem Namen abgeleitet"
     t.index ["game_operation_id"], name: "index_leagues_on_game_operation_id"
     t.index ["league_group_id"], name: "index_leagues_on_league_group_id"
     t.index ["legacy_ref"], name: "index_leagues_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"

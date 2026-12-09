@@ -91,9 +91,30 @@ module Admin
       assert_equal group.id, league.reload.league_group_id
     end
 
+    test 'Bezeichnung in der Gruppe: gesetzt, bereinigt, leer wird nil' do
+      group = LeagueGroup.create!(game_operation: @go, name: '2. FBL Herren')
+      league = create(:league, game_operation: @go, league_group: group)
+      login(create(:user, :admin))
+
+      post '/api/v2/admin/leagues', params: { id: league.id, league: { group_label: '  Staffel   Nord/West ' } },
+                                    as: :json
+      assert_response :success
+      assert_equal 'Staffel Nord/West', league.reload.group_label
+
+      post '/api/v2/admin/leagues', params: { id: league.id, league: { group_label: '   ' } }, as: :json
+      assert_response :success
+      assert_nil league.reload.group_label
+    end
+
+    test 'Bezeichnung in der Gruppe ist auf 60 Zeichen begrenzt' do
+      league = build(:league, game_operation: @go, group_label: 'x' * 61)
+      assert_not league.valid?
+      assert league.errors[:group_label].any?
+    end
+
     test 'öffentliche Ligenliste liefert Gruppe; Umbenennen leert den Cache' do
       group = LeagueGroup.create!(game_operation: @go, name: '1. FBL Herren')
-      create(:league, game_operation: @go, league_group: group)
+      create(:league, game_operation: @go, league_group: group, group_label: 'Hauptrunde')
       create(:league, game_operation: @go)
 
       with_real_cache do
@@ -102,6 +123,7 @@ module Admin
         leagues = JSON.parse(response.body)
         assert_equal [group.id, nil].sort_by(&:to_i), leagues.pluck('league_group_id').sort_by(&:to_i)
         assert_includes leagues.pluck('league_group_name'), '1. FBL Herren'
+        assert_equal ['Hauptrunde', nil].sort_by(&:to_s), leagues.pluck('group_label').sort_by(&:to_s)
 
         login(create(:user, :admin))
         patch path(group.id), params: { league_group: { name: 'Bundesliga Herren' } }
@@ -112,14 +134,16 @@ module Admin
       end
     end
 
-    test 'Kopie in die neue Saison übernimmt die Gruppe' do
+    test 'Kopie in die neue Saison übernimmt Gruppe und Bezeichnung' do
       group = LeagueGroup.create!(game_operation: @go, name: '1. FBL Herren')
-      source = create(:league, :previous_season, game_operation: @go, league_group: group)
+      source = create(:league, :previous_season, game_operation: @go, league_group: group, group_label: 'Hauptrunde')
       login(create(:user, :admin))
 
       post "/api/v2/admin/leagues/#{source.id}/copy", as: :json
       assert_response :created
-      assert_equal group.id, League.find(JSON.parse(response.body)['id']).league_group_id
+      copy = League.find(JSON.parse(response.body)['id'])
+      assert_equal group.id, copy.league_group_id
+      assert_equal 'Hauptrunde', copy.group_label
     end
 
     test 'Admin-Ligenliste enthält die Gruppen des Spielbetriebs' do
