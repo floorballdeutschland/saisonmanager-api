@@ -7,7 +7,7 @@ class LicenseFeeCalculation < ApplicationRecord
   # im Speicher gesetzt, nie gespeichert.
   MERGED_FROM_KEY = 'merged_from_id'.freeze
 
-  attr_accessor :interal_hash, :other_hash, :prefix, :merge_warnings
+  attr_accessor :interal_hash, :other_hash, :exempt_hash, :prefix, :merge_warnings
 
   def self.load_saved(id)
     c = LicenseFeeCalculation.find id
@@ -18,6 +18,8 @@ class LicenseFeeCalculation < ApplicationRecord
       file_other = File.read(c.path + c.filename_other_json)
       c.other_hash = JSON.parse(file_other)
       c.prefix = "#{c.started_at.strftime('%Y%m%d%I%M%S')}_license_fee_calculation"
+      exempt_file = c.path + c.filename_exempt_json
+      c.exempt_hash = File.exist?(exempt_file) ? JSON.parse(File.read(exempt_file)) : []
       c
     end
   end
@@ -48,15 +50,24 @@ class LicenseFeeCalculation < ApplicationRecord
     extra_licenses, c.merge_warnings = merged_duplicate_licenses(season)
     c.merge_warnings.each { |w| Rails.logger.warn("LicenseFeeCalculation: #{w}") }
 
+    # Kostenfreie Ligen (#1005): Ihre Lizenzen werden nicht berechnet, sondern
+    # mit der Liga als Grund in exempt_hash gefuehrt.
+    exempt_leagues = League.license_fee_exempt_team_leagues(season)
+    exempt_team_ids = exempt_leagues.keys.to_set
+
     c.interal_hash = []
     c.other_hash = []
+    c.exempt_hash = []
 
     players.each_with_index.each do |p, i|
       percent = 100.0 * (i + 1) / count
       c.update(current_dataset: p.id, percent:)
       extra = extra_licenses.fetch(p.id, [])
-      c.interal_hash << p.main_license_hash(season, extra_licenses: extra)
-      c.other_hash << p.secondary_license_hash(season, extra_licenses: extra)
+      c.interal_hash << p.main_license_hash(season, extra_licenses: extra, exempt_team_ids:)
+      c.other_hash << p.secondary_license_hash(season, extra_licenses: extra, exempt_team_ids:)
+      p.fee_exempt_license_hashes(season, exempt_team_ids, extra_licenses: extra).each do |row|
+        c.exempt_hash << row.merge(fee_exempt_reason: "Liga kostenfrei: #{exempt_leagues[row[:team_id].to_i]}")
+      end
     end
 
     c.other_hash = c.other_hash.flatten.compact
@@ -146,6 +157,14 @@ class LicenseFeeCalculation < ApplicationRecord
     full_path = path + filename_other_json
     File.open(full_path, 'w') { |f| f.write(other_hash.to_json) }
     update(filename_other_json:)
+
+    File.write(path + filename_exempt_json, (exempt_hash || []).to_json)
+  end
+
+  # Kostenfreie Lizenzen (#1005). Der Name folgt dem Praefix, eine eigene
+  # Spalte braucht es dafuer nicht.
+  def filename_exempt_json
+    "#{prefix}_kostenfrei.json"
   end
 
   def load_json
@@ -208,6 +227,14 @@ class LicenseFeeCalculation < ApplicationRecord
             player[attr]
           end
         end
+      end
+    end
+
+    exempt_fields = table_fields + %w[fee_exempt_reason]
+    Xlsxtream::Workbook.open(path + "#{prefix}_kostenfrei.xlsx") do |xlsx|
+      xlsx.write_worksheet 'Kostenfrei' do |sheet|
+        sheet << exempt_fields
+        (exempt_hash || []).each { |row| sheet << exempt_fields.map { |attr| row[attr] } }
       end
     end
   end
