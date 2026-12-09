@@ -22,7 +22,7 @@ module Admin
     end
 
     test 'Wunschdatum in der Zukunft plant den Transfer statt ihn zu vollziehen' do
-      termin = Date.today + 3
+      termin = TransferRequest.today + 3
       login(@sbk)
       # Die Ankuendigung, getrennt an Vereinspostfaecher und Person.
       assert_emails 2 do
@@ -50,14 +50,14 @@ module Admin
     # Die Direktzuweisung ist der Weg fuer Sonderfaelle.
     test 'Wunschdatum morgen ist erlaubt' do
       login(@admin)
-      direct_assign(effective_date: (Date.today + 1).iso8601)
+      direct_assign(effective_date: (TransferRequest.today + 1).iso8601)
       assert_response :created
       assert_equal 'scheduled', JSON.parse(response.body)['status']
     end
 
     test 'Wunschdatum heute vollzieht sofort' do
       login(@sbk)
-      direct_assign(effective_date: Date.today.iso8601)
+      direct_assign(effective_date: TransferRequest.today.iso8601)
       assert_response :created
       body = JSON.parse(response.body)
       assert_equal 'approved', body['status']
@@ -87,7 +87,7 @@ module Admin
     test 'Wunschdatum in der Vergangenheit → 422, nichts angelegt' do
       login(@sbk)
       assert_no_emails do
-        direct_assign(effective_date: (Date.today - 1).iso8601)
+        direct_assign(effective_date: (TransferRequest.today - 1).iso8601)
       end
       assert_response :unprocessable_entity
       assert_match(/Vergangenheit/, JSON.parse(response.body)['error'])
@@ -106,7 +106,7 @@ module Admin
     # Zuweisung desselben Spielers wird abgewiesen, bis er annulliert ist.
     test 'geplanter Transfer sperrt eine weitere Direktzuweisung' do
       login(@sbk)
-      direct_assign(effective_date: (Date.today + 5).iso8601)
+      direct_assign(effective_date: (TransferRequest.today + 5).iso8601)
       assert_response :created
 
       direct_assign
@@ -116,7 +116,7 @@ module Admin
 
     test 'geplante Direktzuweisung laesst sich annullieren' do
       login(@sbk)
-      direct_assign(effective_date: (Date.today + 5).iso8601)
+      direct_assign(effective_date: (TransferRequest.today + 5).iso8601)
       tr_id = JSON.parse(response.body)['id']
 
       patch "/api/v2/admin/transfer_requests/#{tr_id}/cancel"

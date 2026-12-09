@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- **Tests scheiterten nachts zwischen 0 und 1 Uhr** (#1003): Vier Tests (Kontaktfenster der Schiedsrichter-Bestätigung, Direktzuweisung mit Wunschdatum) bauten ihre Daten mit dem UTC-Datum, die App prüft dort mit deutscher Zeit. Die Tests nehmen jetzt das deutsche Datum. Nur Tests, kein Einfluss auf den Betrieb.
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu
