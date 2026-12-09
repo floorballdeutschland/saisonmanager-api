@@ -16,6 +16,11 @@ class League < ApplicationRecord
   # Gruppe in der Navigation (api#1012); reine Darstellung, siehe LeagueGroup.
   belongs_to :league_group, optional: true
 
+  # Bezeichnung innerhalb der Gruppe, z. B. "Staffel Nord/West" (fe#724). Leer
+  # gespeichert als nil: Dann leitet das Frontend sie aus dem Namen ab.
+  normalizes :group_label, with: ->(label) { label.to_s.squish.presence }
+  validates :group_label, length: { maximum: LeagueGroup::NAME_MAX_LENGTH }, allow_nil: true
+
   # Kanonische Ligaklassen-Codes des Liga-Formulars (Reihenfolge = Rang, siehe
   # CLASS_RANKS). Der Datenbestand kennt seit der Normalisierungs-Migration
   # (#297) nur noch diese Codes bzw. leer (''/NULL).
@@ -418,6 +423,7 @@ class League < ApplicationRecord
       # Gruppe in der Navigation (api#1012, fe#724); nil = ungruppiert.
       league_group_id:,
       league_group_name: league_group&.name,
+      group_label:,
       qualifications: sorted_qualifications.map do |q|
         {
           id: q.id,
