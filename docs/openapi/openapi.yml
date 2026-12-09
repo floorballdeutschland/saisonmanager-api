@@ -261,6 +261,47 @@ components:
             Nummer. Bei einmaligen Runden wie dem Finale null. Trotz des
             numerischen Inhalts ein String.
           example: "1"
+        series_length:
+          type: integer
+          description: >-
+            Nur bei Spielen einer Playoff-Serie (#1010): Spiele einer
+            Playoff-Liga mit gleichem series_title und gleicher series_number
+            zwischen denselben zwei Teams, in ungerader Zahl ab 3. Die Länge ist
+            die Zahl der angesetzten Spiele (3 = Best-of-3). Ohne Serie fehlen
+            alle series_*-Angaben außer series_title und series_number.
+          example: 3
+        series_game_index:
+          type: integer
+          description: Das wievielte Spiel der Serie (nach Datum und Anstoß), ab 1.
+          example: 2
+        series_team_ids:
+          type: array
+          items:
+            type: integer
+          description: >-
+            Die beiden Teams der Serie in fester Reihenfolge (Heim und Gast des
+            ersten Serienspiels), unabhängig vom Heimrecht dieses Spiels.
+        series_wins:
+          type: array
+          items:
+            type: integer
+          description: >-
+            Siege je Team in der Reihenfolge von series_team_ids. Es zählen nur
+            beendete Spiele mit Sieger, ein laufendes Spiel nicht.
+          example: [2, 1]
+        series_decided:
+          type: boolean
+          description: Die Serie ist entschieden (ein Team hat n / 2 + 1 Siege).
+        series_winner_team_id:
+          type: integer
+          nullable: true
+          description: Sieger der Serie, null solange sie offen ist.
+        series_game_obsolete:
+          type: boolean
+          description: >-
+            Dieses Spiel entfällt: Die Serie ist entschieden, und das Spiel
+            wurde weder begonnen noch gewertet. Im Kalender-Abo steht es als
+            abgesagter Termin (STATUS:CANCELLED).
 
     TableRow:
       type: object

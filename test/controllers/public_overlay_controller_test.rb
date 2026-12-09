@@ -979,6 +979,31 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, heim['goals_received']
   end
 
+  test 'die naechsten Spiele lassen entfallende Serienspiele weg' do
+    # Best-of-3 gegen einen anderen Gegner, 2:0 vor dem uebertragenen Spiel
+    # entschieden: das dritte Spiel findet nicht mehr statt (#1010).
+    @league.update!(league_modus: 'playoff')
+    gegner = create(:team, league: @league)
+    serie = lambda do |datum, gewonnen|
+      events = gewonnen ? [{ 'row' => 1, 'period' => 1, 'home_goals' => 2, 'guest_goals' => 1 }] : []
+      create(:game, game_day: create(:game_day, league: @league, date: datum),
+                    home_team: @home, guest_team: gegner, start_time: '18:00',
+                    series_title: 'Halbfinale', series_number: '1',
+                    started: gewonnen, ended: gewonnen, events:)
+    end
+    serie.call('2026-01-05', true)
+    serie.call('2026-01-08', true)
+    entfaellt = serie.call('2026-01-20', false)
+    regulaer = anstehendes_spiel(@home, '2026-01-25', '18:00')
+
+    get '/api/v2/public/overlay/upcoming', params: { token: @token }
+
+    assert_response :success
+    ids = JSON.parse(response.body)['upcoming']['home']['games'].map { |g| g['game_id'] }
+    assert_not_includes ids, entfaellt.id
+    assert_includes ids, regulaer.id
+  end
+
   private
 
   # Ein winziges, gültiges PNG. Die Tempfile-Referenz muss leben bleiben:

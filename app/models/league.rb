@@ -528,11 +528,20 @@ class League < ApplicationRecord
   end
 
   def schedule
-    games.map(&:schedule_item).sort_by { |game| schedule_sort_key(game) }
+    schedule_items(games, complete: true)
   end
 
   def game_day_schedule(game_day_number)
-    games(game_day_number).map(&:schedule_item).sort_by { |game| schedule_sort_key(game) }
+    schedule_items(games(game_day_number))
+  end
+
+  # Spielplan-Zeilen samt Serienangaben (#1010). `complete` sagt zu, dass alle
+  # Spiele der Liga dabei sind; sonst lädt GameSeries die übrigen Spiele der
+  # Serien nach, die auf anderen Spieltagen liegen können.
+  def schedule_items(list, complete: false)
+    series = GameSeries.attributes_by_game_id(list, complete:)
+    list.map { |game| game.schedule_item.merge(series.fetch(game.id, {})) }
+        .sort_by { |game| schedule_sort_key(game) }
   end
 
   def current_schedule
@@ -558,7 +567,7 @@ class League < ApplicationRecord
     # Explizit dieselbe Ordnung wie schedule/game_day_schedule, statt die von
     # League#games (nach Spielnummer) zu übernehmen: Diese Antwort und die des
     # Weiter-Zurück-Endpunkts stehen nebeneinander in derselben Ansicht.
-    games(game_day_number).map(&:schedule_item).sort_by { |game| schedule_sort_key(game) }
+    schedule_items(games(game_day_number))
   end
 
   def meta_item

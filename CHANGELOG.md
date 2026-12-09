@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- **Playoff-Serien: Stand und entfallende Spiele** (#1010): In Playoff-Serien werden alle möglichen Spiele vorab angesetzt; nach der Entscheidung standen die übrigen weiter mit Uhrzeit im Spielplan, im Kalender und in den Listen kommender Spiele. Eine Serie sind die Spiele einer Playoff-Liga mit gleichem Serien-Titel und gleicher Nummer zwischen denselben zwei Teams, in ungerader Zahl ab 3 (Best-of-3, -5, -7). Spielplan, Spieltag-Spielplan und Spielseite liefern dafür `series_length`, `series_game_index`, `series_team_ids`, `series_wins`, `series_decided`, `series_winner_team_id` und `series_game_obsolete`; die Spielseite zusätzlich `series_title` und `series_number`. Ein entfallendes Spiel steht im Kalender-Abo als abgesagter Termin (`STATUS:CANCELLED`, Titel mit „Entfällt (Serie entschieden)“) und fehlt unter „Kommende Spiele“ der Teamseite und in den nächsten Spielen der Stream-Overlays. Alles wird beim Lesen berechnet, Spiele werden nicht geändert; es zählen nur beendete Spiele mit Sieger. Ohne Serien-Titel gibt es keine Serie, Altsaisons bleiben deshalb unverändert. Ein Ergebnis leert auch die Spieltag-Spielpläne der übrigen Serienspiele. Keine Migration.
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu

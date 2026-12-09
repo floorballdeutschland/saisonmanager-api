@@ -1394,8 +1394,21 @@ class Game < ApplicationRecord
       # Der Spielbericht braucht die Platznummer, um den Start genauso zu sperren
       # wie set_flag es tut, statt den Knopf anzubieten und erst am Klick
       # abzuweisen.
-      referee1_present: referee1_present?
-    }
+      referee1_present: referee1_present?,
+      # Serien-Titel und -Nummer wie im Spielplan (schedule_item), dazu Stand
+      # und „entfällt“ der Playoff-Serie (#1010). Ohne Serie fehlen die
+      # series_*-Angaben ganz, wie dort.
+      series_title:,
+      series_number:
+    }.merge(series_attributes)
+  end
+
+  # Die Serienangaben dieses Spiels (GameSeries), leer ohne Serie. Lädt die
+  # übrigen Spiele der Serie nach.
+  def series_attributes
+    return {} if series_title.blank?
+
+    GameSeries.attributes_by_game_id([self]).fetch(id, {})
   end
 
   # Betreuer für den öffentlichen Spielbericht. Anders als hidden_elements gibt
@@ -1972,6 +1985,9 @@ class Game < ApplicationRecord
     start_date...end_date
   end
 
+  # Vorsatz im Kalendertitel eines Serienspiels, das entfällt (#ical).
+  ICAL_SERIES_OBSOLETE_PREFIX = 'Entfällt (Serie entschieden): '.freeze
+
   # Titel eines Kalendertermins (SUMMARY), genutzt von #ical.
   #
   # Der Spieltag steht vorn, weil ein Abonnent im Kalender sonst nicht sieht,
@@ -2037,7 +2053,13 @@ class Game < ApplicationRecord
   # abschließendem Z. Die Bibliothek hängt das Z nur an, wenn die TZID
   # 'UTC' lautet; ein bloßer UTC-Zeitstempel wird sonst ebenfalls als
   # floating time geschrieben.
-  def ical
+  #
+  # `series_obsolete`: Das Spiel entfällt, weil seine Playoff-Serie entschieden
+  # ist (GameSeries, #1010). Der Termin bleibt im Abo, aber als abgesagt
+  # (STATUS:CANCELLED) und mit Hinweis vorn im Titel, damit er auch in einem
+  # Kalender auffällt, der den Status nicht auswertet. Fiele er stattdessen
+  # weg, bliebe er in vielen Programmen als verwaister Termin stehen.
+  def ical(series_obsolete: false)
     require 'icalendar'
 
     # Der Riegel deckt bewusst auch `game_operation`: `game_title` liest dort
@@ -2063,7 +2085,8 @@ class Game < ApplicationRecord
       event.dtstart = Icalendar::Values::DateTime.new(start_date, 'tzid' => ICAL_TIMEZONE)
       event.dtend = Icalendar::Values::DateTime.new(end_date, 'tzid' => ICAL_TIMEZONE)
     end
-    event.summary = game_title
+    event.summary = series_obsolete ? "#{ICAL_SERIES_OBSOLETE_PREFIX}#{game_title}" : game_title
+    event.status = 'CANCELLED' if series_obsolete
 
     event.description = "Im Saisonmanager findest du das Spiel mit Liveergebnissen unter #{url}"
     event.uid = "sm_game_#{id}" # important for updating/canceling an event
@@ -2387,6 +2410,24 @@ class Game < ApplicationRecord
     # deshalb gar nicht erst starten.
     gd_number = game_day&.number
     Rails.cache.delete("leagues/#{league_id}/game_day_schedule/#{gd_number}") if gd_number
+
+    flush_series_game_day_schedules(league_id, gd_number)
+  end
+
+  # Ein Ergebnis in einer Playoff-Serie ändert Stand und „entfällt“ auch an den
+  # übrigen Spielen der Serie (GameSeries, #1010). Liegen sie auf anderen
+  # Spieltagen, sind deren Spieltag-Schedules mit zu löschen, sonst zeigten
+  # sie bis zu fünf Minuten den alten Stand. Nur bei Spielen mit
+  # Serien-Titel, also ohne Mehraufwand für alle übrigen.
+  def flush_series_game_day_schedules(league_id, own_number)
+    return if series_title.blank?
+
+    numbers = GameDay.joins(:games)
+                     .where(league_id:, games: { series_title: })
+                     .distinct.pluck(:number)
+    (numbers - [own_number]).compact.each do |number|
+      Rails.cache.delete("leagues/#{league_id}/game_day_schedule/#{number}")
+    end
   end
 
   # Spielerstatistik-Cache (PlayersController#stats) für alle Spieler dieser
