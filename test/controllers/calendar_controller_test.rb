@@ -266,12 +266,12 @@ class CalendarControllerTest < ActionDispatch::IntegrationTest
   end
 
   # Die Beschriftung kommt aus League#game_day_title, derselben Quelle wie die
-  # oeffentliche Spielseite. In einer Pokal-Kategorie (league_category_id 3
-  # oder 4) heisst der siebte Spieltag dort „Finale", nicht „7. Spieltag" — der
-  # Kalender verweist auf genau diese Ansicht und darf sie nicht anders
-  # benennen.
+  # oeffentliche Spielseite. In einem Pokal (Kategorie 3 oder 4 und Modus
+  # Pokal, #1007) heisst der siebte Spieltag dort „Finale", nicht „7.
+  # Spieltag" — der Kalender verweist auf genau diese Ansicht und darf sie
+  # nicht anders benennen.
   test 'eine Pokal-Kategorie nennt die Runde statt der Spieltagsnummer' do
-    @league.update_column(:league_category_id, '3')
+    @league.update_columns(league_category_id: '4', league_modus: 'cup')
     game_with(start_time: '14:00', number: 7)
 
     get "/api/v2/calendar/teams/#{@home.id}.ics"
@@ -280,6 +280,15 @@ class CalendarControllerTest < ActionDispatch::IntegrationTest
     termin = vevents(response.body).first
     assert_includes termin, 'SUMMARY:Finale\\, '
     assert_no_match(/Spieltag/, termin)
+  end
+
+  test 'die Phase des Spieltags steht im Kalendertermin (#1007)' do
+    game = game_with(start_time: '14:00', number: 2)
+    game.game_day.update!(stage: 'semifinal')
+
+    get "/api/v2/calendar/teams/#{@home.id}.ics"
+
+    assert_includes vevents(response.body).first, 'SUMMARY:Halbfinale\\, '
   end
 
   # Derselbe Ausfall wie bei den fehlenden Verknuepfungen weiter oben, aber eine

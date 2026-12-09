@@ -18,11 +18,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Die Lizenzgebührenberechnung lässt Lizenzen von Mannschaften solcher Ligen weg: Sie werden weder Haupt- noch Zusatzlizenz.
   - Sie stehen gesondert in `…_kostenfrei.json`/`.xlsx`, mit der Liga als Grund.
   - Beim Kopieren einer Liga wird die Einstellung übernommen.
+- Phase je Spieltag (#1007).
+  - Neue Spalte `game_days.stage`: Runde (`round`, „Runde N“), Achtelfinale, Viertelfinale, Halbfinale, Finale. Sie beschriftet Reiter, Spielseite, Kalendertermine und Ticker statt „N. Spieltag“.
+  - Die Phase gilt je Spieltagsnummer einer Liga. Wer sie an einem Spieltag setzt oder leert, tut es für alle mit derselben Nummer; ein neuer Spieltag übernimmt sie.
+  - Der Spielplan-Import behält sie beim Neuaufbau.
 
 ### Behoben
 
 - **Autobelegung „Gewinner/Verlierer Spiel“ zeigte im Spielplan „Fehler“** (#1000): Unter Platzierungsspielen stand „Fehler vs. Fehler“ statt „Gewinner Halbfinale 1 vs. Gewinner Halbfinale 2“. Die ID des Bezugsspiels steht als Text in der Datenbank, verglichen wurde sie mit der Zahl, und das passte nie. Die Autobelegung selbst, also das Eintragen der Teams, war nicht betroffen.
 - **Tests scheiterten nachts zwischen 0 und 1 Uhr** (#1003): Vier Tests (Kontaktfenster der Schiedsrichter-Bestätigung, Direktzuweisung mit Wunschdatum) bauten ihre Daten mit dem UTC-Datum, die App prüft dort mit deutscher Zeit. Die Tests nehmen jetzt das deutsche Datum. Nur Tests, kein Einfluss auf den Betrieb.
+- Die feste Pokal-Beschriftung („Runde N“, ab Spieltag 4 Achtelfinale bis Finale) hing allein an den Kategorien 3 und 4. Kategorie 3 heißt inzwischen „Halbfeld“, eine künftige Halbfeld-Liga hätte also „Runde 1“ geheißen. Sie gilt jetzt nur für Pokale dieser Kategorien. Bestehende Ligen ändern sich nicht: Alle 317 Ligen der beiden Kategorien sind Pokale (#1007).
+- „Achtenfinale“ heißt jetzt „Achtelfinale“ (#1007).
 
 ## [2.11.0] - 2026-12-06
 

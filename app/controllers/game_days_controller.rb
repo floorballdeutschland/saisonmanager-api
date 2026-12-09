@@ -129,6 +129,6 @@ class GameDaysController < ApplicationController
 
   def game_day_params
     params.require(:game_day).permit(:id, :arena_id, :club_id, :date,
-                                     :league_id, :number)
+                                     :league_id, :number, :stage)
   end
 end

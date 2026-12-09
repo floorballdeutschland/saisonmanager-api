@@ -49,6 +49,33 @@ class GameDay < ApplicationRecord
   # ist "nicht gesetzt", also wird sie dazu gemacht.
   before_validation :normalize_blank_references
 
+  # Phase des Spieltags (#1007). Gespeichert wird der Schlüssel, der Text
+  # entsteht bei der Anzeige (League#game_day_title): keine Schreibvarianten
+  # wie „VF“ neben „Viertelfinale“. `round` hängt die Spieltagsnummer an.
+  STAGES = %w[round round_of_16 quarterfinal semifinal final].freeze
+  STAGE_TITLES = {
+    'round_of_16' => 'Achtelfinale',
+    'quarterfinal' => 'Viertelfinale',
+    'semifinal' => 'Halbfinale',
+    'final' => 'Finale'
+  }.freeze
+
+  validates :stage, inclusion: { in: STAGES }, allow_blank: true
+
+  def self.stage_title(stage, number)
+    return "Runde #{number}" if stage.to_s == 'round'
+
+    STAGE_TITLES[stage.to_s]
+  end
+
+  # Die Phase gilt je Spieltagsnummer einer Liga, nicht je Datensatz: Ein
+  # Viertelfinale in zwei Hallen sind zwei Spieltage mit derselben Nummer, und
+  # die Reiter kennen nur die Nummer. Ein neuer Spieltag (oder einer, der die
+  # Nummer wechselt) ohne eigene Angabe übernimmt deshalb die Phase seiner
+  # Nummer; wer sie an einem setzt oder leert, tut es für alle.
+  before_save :inherit_stage, if: -> { stage.blank? && (new_record? || will_save_change_to_number?) && !will_save_change_to_stage? }
+  after_save :sync_stage_to_siblings, if: -> { saved_change_to_stage? || saved_change_to_number? }
+
   # Die Zugangslinks gelten im Fenster um den Spieltag (GameDayLinkWindow).
   # Wird er verschoben, zieht das Fenster mit: Ein vorab ausgedruckter Zettel
   # soll am neuen Termin gelten und nicht am alten verfallen. Nur laufende
@@ -194,7 +221,8 @@ class GameDay < ApplicationRecord
       date:,
       league_id:,
       deletable: deletable?,
-      number:
+      number:,
+      stage:
     }
 
     # home_team/guest_team (+ club für die Logo-Fallbacks) eager laden, sonst
@@ -219,5 +247,24 @@ class GameDay < ApplicationRecord
   def normalize_blank_references
     self.club_id = nil if club_id.to_i.zero?
     self.arena_id = nil if arena_id.to_i.zero?
+    self.stage = nil if stage.blank?
+  end
+
+  def siblings
+    GameDay.where(league_id:, number:).where.not(id:)
+  end
+
+  def inherit_stage
+    return if number.blank? || league_id.blank?
+
+    self.stage = siblings.where.not(stage: nil).order(:id).pick(:stage)
+  end
+
+  # update_all: ohne Callbacks, sonst stieße jeder Geschwister-Spieltag die
+  # Angleichung erneut an.
+  def sync_stage_to_siblings
+    return if number.blank?
+
+    siblings.where('stage IS DISTINCT FROM ?', stage).update_all(stage:, updated_at: Time.current)
   end
 end
