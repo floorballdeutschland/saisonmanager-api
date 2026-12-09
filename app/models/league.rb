@@ -13,6 +13,8 @@ class League < ApplicationRecord
   has_many :qualifications, class_name: 'LeagueQualification',
                             foreign_key: :source_league_id, dependent: :destroy
   belongs_to :game_operation
+  # Gruppe in der Navigation (api#1012); reine Darstellung, siehe LeagueGroup.
+  belongs_to :league_group, optional: true
 
   # Kanonische Ligaklassen-Codes des Liga-Formulars (Reihenfolge = Rang, siehe
   # CLASS_RANKS). Der Datenbestand kennt seit der Normalisierungs-Migration
@@ -32,6 +34,7 @@ class League < ApplicationRecord
   validates :female_overage_years, numericality: { only_integer: true, greater_than: 0, less_than: 10 },
                                    allow_nil: true
   validate :female_overage_needs_born_from_deadline
+  validate :league_group_in_same_game_operation
 
   default_scope { order(:season_id, :game_operation_id).order('order_key::int') }
   scope :current_season, -> { where(season_id: Setting.current_season_id) }
@@ -43,7 +46,7 @@ class League < ApplicationRecord
   # Achtung: pluck und .order umgehen Preloading – game_day_numbers und
   # full_hash prüfen deshalb auf loaded?.
   scope :with_full_hash_includes, lambda {
-    includes(:game_days,
+    includes(:game_days, :league_group,
              { qualifications: :target_league },
              { banner_attachment: :blob },
              { logo_attachment: :blob },
@@ -58,7 +61,8 @@ class League < ApplicationRecord
   # einzeln nach Spielbetrieb, Landesverband und deren Anhängen, und aus einer
   # Ligenliste werden schnell ein paar hundert Abfragen.
   scope :with_resolved_media_includes, lambda {
-    includes({ banner_attachment: :blob },
+    includes(:league_group,
+             { banner_attachment: :blob },
              { logo_attachment: :blob },
              game_operation: { banner_attachment: :blob,
                                state_association: { banner_attachment: :blob,
@@ -411,6 +415,9 @@ class League < ApplicationRecord
       overtime_length:,
       game_duration_minutes:,
       required_documents: required_documents || [],
+      # Gruppe in der Navigation (api#1012, fe#724); nil = ungruppiert.
+      league_group_id:,
+      league_group_name: league_group&.name,
       qualifications: sorted_qualifications.map do |q|
         {
           id: q.id,
@@ -1523,9 +1530,14 @@ class League < ApplicationRecord
       go_ids.flatten!
     end
 
+    group_counts = League.unscoped.where.not(league_group_id: nil).group(:league_group_id).count
+
     GameOperation.includes(state_association: { logo_attachment: :blob }).find(go_ids).each do |go|
       item = go.meta_hash
       item[:leagues] = leagues.where(game_operation_id: go.id).map(&:full_hash)
+      # Ligagruppen des Spielbetriebs (api#1012) fuer die Verwaltung in der
+      # Ligenliste und das Auswahlfeld der Liga-Bearbeitung.
+      item[:league_groups] = go.league_groups.order(:name).map { |g| g.admin_hash(group_counts[g.id] || 0) }
       result << item
     end
 
@@ -1639,6 +1651,15 @@ class League < ApplicationRecord
     return if deadline.present? && !before_deadline
 
     errors.add(:female_overage_years, 'gilt nur zusammen mit einem Stichtag „geboren ab“')
+  end
+
+  # Eine Liga kann nur in eine Gruppe ihres eigenen Spielbetriebs (api#1012).
+  # Sonst stuende sie in der Navigation eines fremden Verbands unter einer
+  # Gruppe, die dort niemand pflegen kann.
+  def league_group_in_same_game_operation
+    return if league_group.nil? || league_group.game_operation_id == game_operation_id
+
+    errors.add(:league_group_id, 'gehört zu einem anderen Spielbetrieb')
   end
 
   # Reihenfolge des Spielplans: Spieltag, Datum, Uhrzeit, Spielnummer.

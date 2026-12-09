@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- **Ligagruppen für die Navigation** (#1012, fe#724): Ligen eines Spielbetriebs lassen sich zu Gruppen zusammenfassen, z. B. „1. FBL Herren“ (Hauptrunde und Playoffs), „Trophys“ oder „Deutsche Meisterschaften“. Die Gruppe ist reine Darstellung und bewusst vom Ligamodus getrennt, der weiter die Fachlogik steuert (Sperren, Ligaseite); so lassen sich Trophys und Meisterschaften (beide Modus `champ`) getrennt zeigen, ohne für jeden Wettbewerb einen eigenen Modus. Gruppen hängen am Spielbetrieb und gelten saisonübergreifend; beim Kopieren einer Liga in die neue Saison geht die Gruppe mit. Pflege unter `admin/game_operations/:id/league_groups` (Admin oder SBK des Spielbetriebs); eine Liga kann nur einer Gruppe ihres eigenen Spielbetriebs angehören, beim Löschen einer Gruppe bleiben ihre Ligen ungruppiert. Die öffentliche Ligenliste liefert `league_group_id` und `league_group_name`, die Admin-Ligenliste die Gruppen je Spielbetrieb. Migration: neue Tabelle `league_groups`, Spalte `leagues.league_group_id`.
+
 ## [2.11.0] - 2026-12-06
 
 ### Neu

@@ -571,7 +571,7 @@ class LeaguesController < ApplicationController
     preround_point_modus preround_transfer_scope preround_scorer_modus female enable_scorer field_size
     periods period_length overtime_length order_key before_deadline minimum_age
     female_overage_years direct_comparison required_documents age_group parental_consent_required
-    game_duration_minutes referee_feedback_enabled
+    game_duration_minutes referee_feedback_enabled league_group_id
   ].freeze
 
   # POST /admin/leagues/:id/copy
@@ -1225,7 +1225,7 @@ class LeaguesController < ApplicationController
                                    :table_modus, :direct_comparison, :periods, :period_length, :overtime_length,
                                    :game_duration_minutes,
                                    :banner_link_url, :parental_consent_required,
-                                   :referee_feedback_enabled, :stream_playlist,
+                                   :referee_feedback_enabled, :stream_playlist, :league_group_id,
                                    required_documents: [], league_ids_preround: [])
   end
 

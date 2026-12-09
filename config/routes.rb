@@ -291,6 +291,10 @@ Rails.application.routes.draw do
           resources :qualifications, only: %i[create update destroy],
                                      controller: 'league_qualifications'
         end
+        # Ligagruppen der Navigation je Spielbetrieb (api#1012)
+        resources :game_operations, only: [] do
+          resources :league_groups, only: %i[index create update destroy]
+        end
         resources :referees, only: %i[index show create update destroy] do
           get :games, on: :member
           get :club_stats, on: :member
