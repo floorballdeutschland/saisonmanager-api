@@ -1,4 +1,11 @@
 class GameDay < ApplicationRecord
+  # Änderungshistorie (#921): Wer hat Ausrichter, Halle, Datum, Nummer oder
+  # Phase geändert? Nur diese Felder lösen eine Version aus; Erinnerungs- und
+  # Benachrichtigungsstempel nicht, sonst stünde die Historie voller Läufe der
+  # Hintergrundjobs.
+  HISTORY_ATTRIBUTES = %w[league_id arena_id club_id number date stage].freeze
+  has_paper_trail only: HISTORY_ATTRIBUTES
+
   has_many :games, inverse_of: :game_day
   has_many :game_day_referee_confirmations, dependent: :destroy
   has_many :game_day_team_confirmations, dependent: :destroy
@@ -79,7 +86,11 @@ class GameDay < ApplicationRecord
   # sie auch dann, wenn der Spieltag eine andere mitbringt. Nur wer im selben
   # Speichern die Phase ausdrücklich ändert, setzt sie für die neue Nummer.
   before_save :inherit_stage, if: -> { (new_record? || will_save_change_to_number?) && !will_save_change_to_stage? }
-  after_save :sync_stage_to_siblings, if: -> { saved_change_to_stage? || saved_change_to_number? }
+  after_save :sync_stage_to_siblings, if: -> { !syncing_stage && (saved_change_to_stage? || saved_change_to_number?) }
+
+  # Gesetzt, während ein Spieltag die Phase von einem Geschwister übernimmt:
+  # Er stößt dann selbst keine Angleichung an.
+  attr_accessor :syncing_stage
 
   # Die Zugangslinks gelten im Fenster um den Spieltag (GameDayLinkWindow).
   # Wird er verschoben, zieht das Fenster mit: Ein vorab ausgedruckter Zettel
@@ -266,11 +277,19 @@ class GameDay < ApplicationRecord
     self.stage = target if target
   end
 
-  # update_all: ohne Callbacks, sonst stieße jeder Geschwister-Spieltag die
-  # Angleichung erneut an.
+  # Je Spieltag gespeichert statt per update_all, damit die Änderung in der
+  # Historie steht (#921), mit dem Bearbeiter, der sie ausgelöst hat.
+  # syncing_stage verhindert, dass jeder Geschwister-Spieltag die Angleichung
+  # erneut anstößt. Ohne Validierung: Ein Geschwister mit Altlasten (etwa einer
+  # Halle, die es nicht mehr gibt) soll das Speichern dieses Spieltags nicht
+  # verhindern, geändert wird an ihm nur die Phase.
   def sync_stage_to_siblings
     return if number.blank?
 
-    siblings.where('stage IS DISTINCT FROM ?', stage).update_all(stage:, updated_at: Time.current)
+    siblings.where('stage IS DISTINCT FROM ?', stage).find_each do |sibling|
+      sibling.syncing_stage = true
+      sibling.stage = stage
+      sibling.save!(validate: false)
+    end
   end
 end
