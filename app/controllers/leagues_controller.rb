@@ -633,6 +633,7 @@ class LeaguesController < ApplicationController
     end
 
     new_league = League.new(attrs)
+    warnings = []
 
     begin
       ActiveRecord::Base.transaction do
@@ -650,7 +651,7 @@ class LeaguesController < ApplicationController
               league_id:       new_league.id,
               club_id:         team.club_id,
               name:            team.name,
-              short_name:      team.short_name,
+              short_name:      copyable_team_short_name(team, warnings),
               syndicate:       team.syndicate,
               syndicate_clubs: team.syndicate_clubs,
               contact_person:  team.contact_person,
@@ -665,8 +666,22 @@ class LeaguesController < ApplicationController
       return render json: { message: e.record.errors.full_messages.join(', ') }, status: :unprocessable_entity
     end
 
-    render json: new_league, status: :created
+    render json: new_league.as_json.merge('warnings' => warnings), status: :created
   end
+
+  # Kürzel einer zu kopierenden Mannschaft. Altbestände tragen Kürzel über der
+  # Grenze von Team::SHORT_NAME_MAX (#427); übernommen hätte eine davon die
+  # ganze Liga-Kopie zurückgerollt. Solche Kürzel bleiben leer und werden als
+  # Hinweis gemeldet. Bewusst nicht abgeschnitten: Aus "BW96 III" würde sonst
+  # "BW96 II", also scheinbar die zweite Mannschaft.
+  def copyable_team_short_name(team, warnings)
+    return team.short_name if team.short_name.to_s.length <= Team::SHORT_NAME_MAX
+
+    warnings << "Mannschaft „#{team.name}“: Das Kürzel „#{team.short_name}“ ist länger als " \
+                "#{Team::SHORT_NAME_MAX} Zeichen und wurde nicht übernommen. Bitte neu eintragen."
+    nil
+  end
+  private :copyable_team_short_name
 
   def user_leagues_license_list_index
     if current_user
