@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Behoben
 
+- Liga-Kopie aus der Vorsaison scheiterte, sobald eine mitkopierte Mannschaft ein Kürzel über 8 Zeichen trug (Altbestand vor #427). Solche Kürzel werden jetzt nicht übernommen, sondern leer gelassen; `POST admin/leagues/:id/copy` nennt die betroffenen Mannschaften in `warnings`. Bewusst nicht abgeschnitten, damit aus „BW96 III“ nicht „BW96 II“ wird.
 - Ein Spiel einer Mannschaft gegen sich selbst wird abgelehnt (#921), beim Speichern eines Spiels wie beim Spielplan-Import. Geprüft wird nur, wenn sich Heim- oder Gastteam ändert; bestehende Altfälle bleiben für Bericht und Live-Erfassung speicherbar.
 
 ## [2.12.0] - 2026-12-10

@@ -477,6 +477,43 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     assert_not copied.first.approved
   end
 
+  # Altbestände tragen Mannschaftskürzel über der Grenze von #427. Eine einzige
+  # solche Mannschaft rollte die ganze Kopie zurück (Trophy aus der Vorsaison).
+  test 'admin_copy: überlange Altkürzel bleiben leer und werden gemeldet' do
+    create(:setting)
+    go = create(:game_operation)
+    source = create(:league, :previous_season, game_operation: go)
+    club = create(:club)
+    lang = Team.create!(league: source, club: club, name: 'Auswahl Nordrhein', approved: true)
+    lang.update_columns(short_name: 'Auswahl NRW')
+    kurz = Team.create!(league: source, club: club, name: 'Auswahl Ost', short_name: 'BW96 III', approved: true)
+
+    login_as create(:user, :admin)
+
+    post "/api/v2/admin/leagues/#{source.id}/copy", params: { team_ids: [lang.id, kurz.id] }, as: :json
+    assert_response :created
+
+    body = JSON.parse(response.body)
+    copied = Team.where(league_id: body['id']).index_by(&:name)
+    assert_nil copied['Auswahl Nordrhein'].short_name, 'nicht abschneiden, leer lassen'
+    assert_equal 'BW96 III', copied['Auswahl Ost'].short_name, 'genau 8 Zeichen bleiben erhalten'
+    assert_equal 1, body['warnings'].size
+    assert_match(/Auswahl Nordrhein.*Auswahl NRW.*nicht übernommen/, body['warnings'].first)
+  end
+
+  test 'admin_copy: ohne überlange Kürzel ist die Hinweisliste leer' do
+    create(:setting)
+    go = create(:game_operation)
+    source = create(:league, :previous_season, game_operation: go)
+    keep = Team.create!(league: source, club: create(:club), name: 'Bleibt', short_name: 'BLB', approved: true)
+
+    login_as create(:user, :admin)
+
+    post "/api/v2/admin/leagues/#{source.id}/copy", params: { team_ids: [keep.id] }, as: :json
+    assert_response :created
+    assert_equal [], JSON.parse(response.body)['warnings']
+  end
+
   test 'admin_copy: leere team_ids kopiert nur die Liga ohne Teams' do
     create(:setting)
     go = create(:game_operation)
