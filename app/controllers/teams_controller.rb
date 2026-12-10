@@ -104,18 +104,26 @@ class TeamsController < ApplicationController
       }
     end
 
-    # Upcoming games (next 10 across all leagues, not yet started)
-    upcoming_games = Game.by_team_id(team.id)
-                         .where(started: false)
-                         .joins(game_day: :league)
-                         .where(leagues: { season_id: team_season_id })
-                         .where('game_days.date >= ?', Date.today)
-                         .includes(game_day: :league,
-                                   home_team: League::TEAM_WITH_LOGO_PRELOAD,
-                                   guest_team: League::TEAM_WITH_LOGO_PRELOAD)
-                         .order('game_days.date ASC')
-                         .limit(10)
-                         .map do |g|
+    # Upcoming games (next 10 across all leagues, not yet started).
+    #
+    # Ohne die Spiele einer entschiedenen Playoff-Serie (GameSeries, #1010):
+    # Sie finden nicht mehr statt. Geladen wird deshalb mit Puffer und erst
+    # nach dem Aussortieren auf zehn gekürzt.
+    upcoming_candidates = Game.by_team_id(team.id)
+                              .where(started: false)
+                              .joins(game_day: :league)
+                              .where(leagues: { season_id: team_season_id })
+                              .where('game_days.date >= ?', Date.today)
+                              .includes(game_day: :league,
+                                        home_team: League::TEAM_WITH_LOGO_PRELOAD,
+                                        guest_team: League::TEAM_WITH_LOGO_PRELOAD)
+                              .order('game_days.date ASC')
+                              .limit(20)
+                              .to_a
+    obsolete_ids = GameSeries.obsolete_game_ids(upcoming_candidates)
+    upcoming_games = upcoming_candidates.reject { |g| obsolete_ids.include?(g.id) }
+                                        .first(10)
+                                        .map do |g|
       {
         game_id:            g.id,
         game_number:        g.game_number,
