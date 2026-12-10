@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Verbessert
+
+- Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
+- Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
+
+## [2.13.0] - 2026-12-10
+
 ### Neu
 
 - Phase je Spiel im öffentlichen Spielplan (#1034).
@@ -25,11 +32,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 - Liga-Kopie aus der Vorsaison scheiterte, sobald eine mitkopierte Mannschaft ein Kürzel über 8 Zeichen trug (Altbestand vor #427). Solche Kürzel werden jetzt nicht übernommen, sondern leer gelassen; `POST admin/leagues/:id/copy` nennt die betroffenen Mannschaften in `warnings`. Bewusst nicht abgeschnitten, damit aus „BW96 III“ nicht „BW96 II“ wird.
 - Ein Spiel einer Mannschaft gegen sich selbst wird abgelehnt (#921), beim Speichern eines Spiels wie beim Spielplan-Import. Geprüft wird nur, wenn sich Heim- oder Gastteam ändert; bestehende Altfälle bleiben für Bericht und Live-Erfassung speicherbar.
-
-### Verbessert
-
-- Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
-- Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
 
 ## [2.12.0] - 2026-12-10
 
