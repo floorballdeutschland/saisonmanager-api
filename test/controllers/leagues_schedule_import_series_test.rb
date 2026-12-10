@@ -94,6 +94,19 @@ class LeaguesScheduleImportSeriesTest < ActionDispatch::IntegrationTest
     file&.close
   end
 
+  # #921: Ein fehlerhafter Spielplan liess eine Mannschaft gegen sich selbst
+  # spielen. Der Import bricht dann mit Spielnummer ab, der bisherige
+  # Spielplan bleibt unverändert (Validierung im Game-Modell).
+  test 'Heim- gleich Gastteam bricht den Import ab' do
+    bad = row(game_day: 1, game_number: 1, group: 1)
+    bad[8] = @home.id
+    import!([bad])
+
+    assert_response :bad_request
+    assert_match(/Spiel 1: Heim- und Gastteam sind dieselbe Mannschaft/, response.body)
+    assert_empty imported_games
+  end
+
   private
 
   def imported_games

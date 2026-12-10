@@ -85,7 +85,14 @@ class GameDaysController < ApplicationController
                            .update_all(license_lists_notified_at: nil)
         end
 
-        render json: { success: true }
+        # Neuer Ausrichter, der nicht zu den Mannschaften passt (#921): nur ein
+        # Hinweis, ein externer Ausrichter kann gewollt sein.
+        warnings = []
+        if game_day.saved_change_to_club_id? && game_day.host_matches_teams? == false
+          warnings << game_day.host_mismatch_warning
+        end
+
+        render json: { success: true, warnings: }
       else
         # `errors` als Objekt ist im Frontend nicht darstellbar, dort landet es
         # als "[object Object]" in der Meldung. Der Klartext geht deshalb nach

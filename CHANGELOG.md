@@ -9,6 +9,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- Hinweis, wenn der Ausrichter eines Spieltags nicht mehr zu den Mannschaften passt (#921).
+  - Regel (`GameDay#host_matches_teams?`): Bei einem Spiel am Spieltag stellt der Ausrichter die Heimmannschaft, bei mehreren Spielen spielt er in mindestens einem mit. Spielgemeinschaften zählen über jeden beteiligten Verein. Keine Aussage bei Meisterschaften (DM, Trophy), ohne Ausrichter und ohne Spiel mit fester Heimmannschaft.
+  - `POST/PATCH games` liefern `warnings`, wenn die Änderung den Ausrichter aus dem Spiel bringt, etwa ein Heimrechttausch ohne neuen Ausrichter. Ein gewollter externer Ausrichter meldet sich so nicht bei jedem Speichern.
+  - `PATCH game_days/:id` liefert `warnings`, wenn ein neuer Ausrichter eingetragen wird, der nicht passt.
+  - Gespeichert wird in allen Fällen, es bleibt beim Hinweis. Im Frontend erscheinen die Hinweise als gelbe Warnung, die stehen bleibt. Das Rollenhandbuch beschreibt den Ablauf unter „Heimrecht tauschen“.
+
+### Behoben
+
+- Ein Spiel einer Mannschaft gegen sich selbst wird abgelehnt (#921), beim Speichern eines Spiels wie beim Spielplan-Import. Geprüft wird nur, wenn sich Heim- oder Gastteam ändert; bestehende Altfälle bleiben für Bericht und Live-Erfassung speicherbar.
+
 ## [2.12.0] - 2026-12-10
 
 ### Neu

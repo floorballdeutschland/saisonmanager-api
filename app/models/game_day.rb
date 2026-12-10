@@ -227,6 +227,63 @@ class GameDay < ApplicationRecord
     !games.present? # TODO: current_season?!
   end
 
+  # Passt der Ausrichter zu den Mannschaften dieses Spieltags? (#921)
+  #
+  # Anlass war ein Spieltausch: Die Teams im Spiel wurden getauscht, der
+  # Ausrichter im Spieltag nicht. Zugang und Mails gingen danach an den Verein,
+  # der gar nicht mehr Gastgeber war.
+  #
+  # - Ein Spiel am Spieltag: Der Ausrichter stellt die Heimmannschaft.
+  # - Mehrere Spiele: Er spielt in mindestens einem mit. Ob er dabei Heimteam
+  #   ist, ist je Landesverband verschieden (Bestand Saison 18: 113 Spieltage,
+  #   an denen er nur Gast ist).
+  # Spielgemeinschaften zählen über jeden beteiligten Verein (Team#all_club_ids).
+  #
+  # nil heißt "keine Aussage": Meisterschaft (DM, Trophy), kein Ausrichter,
+  # noch kein Spiel mit fester Heimmannschaft.
+  #
+  # Die Spiele werden frisch gelesen, nicht über die Assoziation: Die Prüfung
+  # läuft vor und nach einem Speichern, ein zwischengespeicherter Stand gäbe
+  # beide Male dieselbe Antwort.
+  def host_matches_teams?
+    return nil if club_id.blank? || league.nil? || league.league_type == 'champ'
+
+    relevant = Game.where(game_day_id: id).where('home_team_id > 0').to_a
+    return nil if relevant.empty?
+
+    team_ids = if relevant.size == 1
+                 [relevant.first.home_team_id]
+               else
+                 relevant.flat_map { |game| [game.home_team_id, game.guest_team_id] }.compact.uniq
+               end
+    Team.where(id: team_ids).any? { |team| team.all_club_ids.compact.map(&:to_i).include?(club_id.to_i) }
+  end
+
+  # Text für den Hinweis, wenn der Ausrichter nicht (mehr) passt. Bewusst nur
+  # ein Hinweis: Ein externer Ausrichter kommt vor (zentrale Spieltage), das
+  # Speichern bleibt deshalb immer erlaubt.
+  def host_mismatch_warning
+    name = club&.name || 'Der Ausrichter'
+    einzel = Game.where(game_day_id: id).where('home_team_id > 0').count == 1
+    wo = "Spieltag #{number}"
+    if einzel
+      "Ausrichter #{name} stellt an #{wo} nicht die Heimmannschaft. " \
+        'Bitte prüfen, ob der Ausrichter im Spieltag angepasst werden muss.'
+    else
+      "Ausrichter #{name} spielt an #{wo} in keinem Spiel mit. " \
+        'Bitte prüfen, ob der Ausrichter im Spieltag angepasst werden muss.'
+    end
+  end
+
+  # Hinweis nach einer Änderung an den Spielen: nur, wenn der Ausrichter vorher
+  # passte und jetzt nicht mehr. So meldet sich der Spieltausch, aber nicht jeder
+  # Spieltag mit gewolltem externem Ausrichter bei jedem Speichern.
+  def host_warning_after_change(matched_before)
+    return nil unless matched_before == true && host_matches_teams? == false
+
+    host_mismatch_warning
+  end
+
   # Die Spiele des Spieltags ohne die einer schon entschiedenen Playoff-Serie
   # (#1010, GameSeries). Ein solches Spiel steht weiter im Spielplan, findet
   # aber nicht statt: Es bekommt keinen Bericht, keine Ansetzung und keinen
