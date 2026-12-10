@@ -39,7 +39,7 @@ wb.add_worksheet(name: "Beispiel Einzelspiele") do |sheet|
   sheet.add_row ['Gruppierung meint ungefär: Diese Spiele sind an EINEM ORT/TAG zusammengefasst.']
   sheet.add_row ['Bei Einzelspielen ist das nur ein Spiel.']
   sheet.add_row []
-  sheet.add_row ['Serien-Titel und Nummer in Serie bleiben in Ligen ohne K.-o.-Runden leer. Siehe Blatt "Beispiel Playoffs".']
+  sheet.add_row ['Serien-Titel und Nummer der Serie bleiben in Ligen ohne K.-o.-Runden leer. Siehe Blatt "Beispiel Playoffs".']
 
   sheet.column_widths 16, nil
 end
@@ -83,8 +83,8 @@ wb.add_worksheet(name: "Beispiel Playoffs") do |sheet|
   sheet.add_row ['3', '6', '6', '20.04.2026', '19:00', '105', '107', '3', '12', '', 'Finale', '' ]
   sheet.add_row []
   sheet.add_row ['Serien-Titel benennt die Runde: Viertelfinale, Halbfinale, Finale, Spiel um Platz 3, Relegation, ...']
-  sheet.add_row ['Nummer in Serie unterscheidet parallele Paarungen DERSELBEN Runde: "Halbfinale 1" und "Halbfinale 2".']
-  sheet.add_row ['Beide Spiele einer Halbfinal-Paarung (Hin- und Rückspiel) tragen also DIESELBE Nummer.']
+  sheet.add_row ['Nummer der Serie unterscheidet parallele Serien DERSELBEN Runde: "Halbfinale 1" und "Halbfinale 2".']
+  sheet.add_row ['Alle Spiele einer Serie (Hin- und Rückspiel, Best of 3/5/7) tragen also DIESELBE Nummer.']
   sheet.add_row ['Gibt es die Runde nur einmal (Finale, Spiel um Platz 3), bleibt die Nummer leer.']
   sheet.add_row []
   sheet.add_row ['Beide Felder sind optional, gehören aber in jede Playoff-Liga: nur damit ist von außen (Spielplan, API,']
