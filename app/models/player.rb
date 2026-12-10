@@ -213,7 +213,7 @@ class Player < ApplicationRecord
     updated_at_user.user_name if updated_at_user.present?
   end
 
-  def main_license_hash(season_id, deadline = Date.today, extra_licenses: [])
+  def main_license_hash(season_id, deadline = Date.today, extra_licenses: [], exempt_team_ids: nil)
     # player clubs
     club_names = valid_clubs(deadline).map do |club_item|
       club = Club.find_by_id(club_item['club_id'])
@@ -225,7 +225,7 @@ class Player < ApplicationRecord
       club ? club.id : nil
     end.compact
 
-    season_licenses = billable_licenses(season_id, extra_licenses:)
+    season_licenses = billable_licenses(season_id, extra_licenses:, exempt_team_ids:)
     if season_licenses
       sorted_licenses = season_licenses.map! do |x|
         x['sorting'] = League.class_rank(x['league_class_id'])
@@ -238,7 +238,7 @@ class Player < ApplicationRecord
     p.merge(other_license_count: (sorted_licenses || []).count - 1) if p
   end
 
-  def secondary_license_hash(season_id, deadline = Date.today, extra_licenses: [])
+  def secondary_license_hash(season_id, deadline = Date.today, extra_licenses: [], exempt_team_ids: nil)
     # player clubs
     club_names = valid_clubs(deadline).map do |club_item|
       club = Club.find_by_id(club_item['club_id'])
@@ -250,7 +250,7 @@ class Player < ApplicationRecord
       club ? club.id : nil
     end.compact
 
-    season_licenses = billable_licenses(season_id, extra_licenses:)
+    season_licenses = billable_licenses(season_id, extra_licenses:, exempt_team_ids:)
     if season_licenses
       sorted_licenses = season_licenses.map! do |x|
         x['sorting'] = League.class_rank(x['league_class_id'])
@@ -264,6 +264,24 @@ class Player < ApplicationRecord
         create_license_hash(license, sorted_licenses, club_names, club_ids, deadline)
       end
     end
+  end
+
+  # Lizenzen dieses Spielers in kostenfreien Ligen (#1005), als Zeilen wie die
+  # der Abrechnung. Sie fehlen in main_license_hash und secondary_license_hash
+  # und landen stattdessen hier, damit die Abrechnung zeigen kann, was nicht
+  # berechnet wurde. `exempt_team_ids`: Team-IDs kostenfreier Ligen
+  # (League.license_fee_exempt_team_leagues).
+  def fee_exempt_license_hashes(season_id, exempt_team_ids, deadline = Date.today, extra_licenses: [])
+    return [] if exempt_team_ids.blank?
+
+    exempt = Array(billable_licenses(season_id, extra_licenses:))
+             .select { |l| exempt_team_ids.include?(l['team_id'].to_i) }
+    return [] if exempt.empty?
+
+    clubs = valid_clubs(deadline).filter_map { |item| Club.find_by_id(item['club_id']) }
+    club_names = clubs.map(&:name)
+    club_ids = clubs.map(&:id)
+    exempt.map { |license| create_license_hash(license, exempt, club_names, club_ids, deadline) }
   end
 
   def create_license_hash(license, sorted_licenses, club_names, club_ids, deadline)
@@ -1101,9 +1119,14 @@ class Player < ApplicationRecord
   # `extra_licenses` sind Lizenzen zusammengefuehrter Dubletten, die beim
   # Zusammenfuehren nicht auf dieses Profil gekommen sind (siehe
   # LicenseFeeCalculation.merged_duplicate_licenses). Sie zaehlen wie eigene.
-  def billable_licenses(season_id, extra_licenses: [])
+  #
+  # `exempt_team_ids`: Mannschaften kostenfreier Ligen (#1005). Ihre Lizenzen
+  # fallen heraus und koennen so weder Haupt- noch Zusatzlizenz werden; die
+  # Abrechnung fuehrt sie gesondert (fee_exempt_license_hashes).
+  def billable_licenses(season_id, extra_licenses: [], exempt_team_ids: nil)
     all = current_licenses(season_id)&.reject { |l| License.free_rejection?(l) }
     all = (all || []) + extra_licenses if extra_licenses.present?
+    all = all&.reject { |l| exempt_team_ids.include?(l['team_id'].to_i) } if exempt_team_ids.present?
     return all if all.blank?
 
     all.group_by { |l| l['team_id'].to_i }.values.flat_map do |group|
