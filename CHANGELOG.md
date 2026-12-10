@@ -22,6 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Neue Spalte `game_days.stage`: Runde (`round`, „Runde N“), Achtelfinale, Viertelfinale, Halbfinale, Finale. Sie beschriftet Reiter, Spielseite, Kalendertermine und Ticker statt „N. Spieltag“.
   - Die Phase gilt je Spieltagsnummer einer Liga. Wer sie an einem Spieltag setzt oder leert, tut es für alle mit derselben Nummer; ein neuer Spieltag übernimmt sie.
   - Der Spielplan-Import behält sie beim Neuaufbau.
+  - Wer einen Spieltag nur umnummeriert, übernimmt die Phase der neuen Nummer, statt sie für die anderen Spieltage dort zu überschreiben. Nur wer im selben Speichern auch die Phase ändert, setzt sie für alle.
 
 ### Behoben
 
