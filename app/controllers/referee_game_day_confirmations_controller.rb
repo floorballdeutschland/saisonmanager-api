@@ -38,12 +38,14 @@ class RefereeGameDayConfirmationsController < ApplicationController
                   league: { game_operation: { state_association: :checklist_items } }
                 )
                 .order('game_days.date DESC')
+                .to_a
+    @obsolete_game_ids = GameSeries.obsolete_game_ids(game_days.flat_map(&:games))
 
     confirmations = GameDayRefereeConfirmation
                     .where(game_day_id: game_day_ids)
                     .group_by(&:game_day_id)
 
-    render json: game_days.map { |gd| game_day_json(gd, confirmations[gd.id] || []) }
+    render json: game_days.filter_map { |gd| game_day_json(gd, confirmations[gd.id] || []) }
   end
 
   # POST /api/v2/referee/game_days/:game_day_id/confirm
@@ -133,6 +135,12 @@ class RefereeGameDayConfirmationsController < ApplicationController
             .exists?
   end
 
+  # Spiele einer entschiedenen Playoff-Serie finden nicht statt (#1010). In
+  # #index einmal für alle Spieltage ermittelt, sonst je Spieltag.
+  def obsolete_game_ids_for(game_day)
+    @obsolete_game_ids || GameSeries.obsolete_game_ids(game_day.games.to_a)
+  end
+
   # Beginn des letzten Spiels eines Spieltags (spätester Anpfiff in Europe/Berlin).
   # Bestätigung ist erst ab diesem Zeitpunkt möglich. nil, wenn keine Startzeit
   # ermittelbar ist (dann keine zeitliche Sperre).
@@ -140,8 +148,9 @@ class RefereeGameDayConfirmationsController < ApplicationController
     return nil if game_day.date.blank?
 
     tz = ActiveSupport::TimeZone['Europe/Berlin']
+    obsolete = obsolete_game_ids_for(game_day)
     game_day.games.filter_map do |g|
-      next if g.start_time.blank?
+      next if g.start_time.blank? || obsolete.include?(g.id)
 
       tz.parse("#{game_day.date} #{g.start_time}")
     rescue ArgumentError, TypeError
@@ -217,10 +226,16 @@ class RefereeGameDayConfirmationsController < ApplicationController
     assignment.referee1_id == @referee.id || assignment.referee2_id == @referee.id
   end
 
+  # nil, wenn alle eigenen Ansetzungen des Spieltags zu Spielen einer
+  # entschiedenen Serie gehören: Dann gibt es nichts zu pfeifen und nichts zu
+  # bestätigen (#1010).
   def game_day_json(game_day, day_confirmations)
+    obsolete = obsolete_game_ids_for(game_day)
     published_assignments = game_day.games
+                                    .reject { |g| obsolete.include?(g.id) }
                                     .filter_map(&:referee_assignment)
                                     .select { |a| a.status == 'published' && assigned_official?(a) }
+    return if published_assignments.empty?
 
     # Als Coach/Beobachter ist man am Spieltag angesetzt, leitet aber kein Spiel:
     # Es gibt keinen Partner und keine Spieltagsbestätigung abzugeben – die

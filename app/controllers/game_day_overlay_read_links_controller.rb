@@ -97,12 +97,18 @@ class GameDayOverlayReadLinksController < ApplicationController
     @club ||= @team.club
   end
 
+  # Ohne die Spiele einer entschiedenen Playoff-Serie (#1010): Sie finden nicht
+  # statt, ein Team, das nur dort spielte, bekommt keinen Zugang.
   def team_games
-    @team_games ||= @game_day.games
-                             .where('home_team_id = :t OR guest_team_id = :t', t: @team.id)
-                             .includes(:home_team, :guest_team)
-                             .order(:start_time)
-                             .to_a
+    @team_games ||= begin
+      games = @game_day.games
+                       .where('home_team_id = :t OR guest_team_id = :t', t: @team.id)
+                       .includes(:home_team, :guest_team)
+                       .order(:start_time)
+                       .to_a
+      obsolete = GameSeries.obsolete_game_ids(games)
+      games.reject { |game| obsolete.include?(game.id) }
+    end
   end
 
   def link_json(link)

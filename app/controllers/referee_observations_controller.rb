@@ -134,14 +134,17 @@ class RefereeObservationsController < ApplicationController
     today = RefereeObservationPolicy::ZONE.today
     assigned_game_ids = RefereeAssignment.where(coach_id: @referee.id).select(:game_id)
 
-    Game
-      .joins(game_day: :league)
-      .includes(:home_team, :guest_team, :referee_assignment, game_day: { league: :game_operation })
-      .where("TO_DATE(game_days.date, 'YYYY-MM-DD') BETWEEN ? AND ?", today - LOOKBACK_DAYS.days, today)
-      .where("games.id IN (:assigned) OR (leagues.game_operation_id IN (:go_ids) AND (#{HAS_REFEREES_SQL}))",
-             assigned: assigned_game_ids, go_ids: free_choice_game_operation_ids)
-      .order('game_days.date DESC')
-      .to_a
+    games = Game
+            .joins(game_day: :league)
+            .includes(:home_team, :guest_team, :referee_assignment, game_day: { league: :game_operation })
+            .where("TO_DATE(game_days.date, 'YYYY-MM-DD') BETWEEN ? AND ?", today - LOOKBACK_DAYS.days, today)
+            .where("games.id IN (:assigned) OR (leagues.game_operation_id IN (:go_ids) AND (#{HAS_REFEREES_SQL}))",
+                   assigned: assigned_game_ids, go_ids: free_choice_game_operation_ids)
+            .order('game_days.date DESC')
+            .to_a
+    # Spiele einer entschiedenen Playoff-Serie finden nicht statt (#1010).
+    obsolete = GameSeries.obsolete_game_ids(games)
+    games.reject { |game| obsolete.include?(game.id) }
   end
 
   # -1 statt einer leeren Liste: `IN ()` ist kein gültiges SQL, und ein leeres

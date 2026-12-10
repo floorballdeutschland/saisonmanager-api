@@ -1,4 +1,5 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Login und Spielsekretariats-Token zugleich (#428).
 #
@@ -15,6 +16,8 @@ require 'test_helper'
 #      can_view_hidden_elements? kehrten bei gesetztem @secretary_link sofort
 #      zurück und kamen nie zur Rollenprüfung.
 class GamesSecretaryTokenLoginTest < ActionDispatch::IntegrationTest
+  include ObsoleteSeriesGame
+
   API_KEY = 'test-key-for-smoke-tests'.freeze
 
   setup do
@@ -215,6 +218,19 @@ class GamesSecretaryTokenLoginTest < ActionDispatch::IntegrationTest
     set_field(@foreign_game, token: @token, value: 'Nicht abgedeckt')
     assert_response :forbidden
     assert_nil @foreign_game.reload.record_keeper_string
+  end
+
+  # Ein Spiel einer entschiedenen Serie findet nicht statt (#1010): Der Code
+  # erlaubt dafür keine Eingaben, das Nachbarspiel bleibt offen.
+  test 'der Token allein bearbeitet kein entfallendes Serienspiel' do
+    entfaellt = make_series_obsolete!(build_game(@game_day))
+
+    set_field(entfaellt, token: @token, value: 'Entfaellt')
+    assert_response :forbidden
+    assert_nil entfaellt.reload.record_keeper_string
+
+    set_field(@game, token: @token, value: 'Nur Token')
+    assert_response :success
   end
 
   # Wer angemeldet ist, steht als Urheber in der Historie, auch wenn er kraft

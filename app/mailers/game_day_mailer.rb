@@ -28,7 +28,9 @@ class GameDayMailer < ApplicationMailer
   def published_referees_to_host(game_day)
     @game_day = game_day
     @league_name = game_day.league&.name
+    taking_place = game_day.games_taking_place.map(&:id)
     @games = game_day.games
+                     .where(id: taking_place)
                      .includes(:home_team, :guest_team, referee_assignment: %i[referee1 referee2 coach])
                      .sort_by { |g| g.start_time.to_s }
 
