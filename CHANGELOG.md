@@ -34,6 +34,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Listen: Es fehlt in der Spielberichts-Übersicht der SBK und in der Spielauswahl des Coachs. Unter „Meine Spieltage“ (Schiedsrichter und Gastmannschaften) fehlt ein Spieltag, an dem man nur solche Spiele hat; sonst richtet sich der Bestätigungszeitpunkt nur nach den stattfindenden Spielen.
   - Zugänge: Ein Spieltag nur mit solchen Spielen bekommt keinen Sekretariatscode. Die Sekretariatsseite zeigt das Spiel nicht, und der Code erlaubt dafür keine Eingaben. Im Overlay steht es nicht in der Spielauswahl, wird nicht vorgewählt, und ein Team, das nur dort spielt, bekommt keinen Lese-Link.
   - Bewusst unverändert: die Liste des Ansetzers (eine veröffentlichte Ansetzung muss sich zurücknehmen lassen), manuelle Benachrichtigungen und das Bereinigungsskript für Altsaisons.
+- Die Spalte „Nummer in Serie“ in Importvorlage und Spielplan-Export heißt jetzt „Nummer der Serie“ (fe#734): gemeint ist, welche Serie einer Runde, nicht das wievielte Spiel. Der Import liest nach Spalte, ältere Vorlagen bleiben verwendbar.
 
 ### Behoben
 
