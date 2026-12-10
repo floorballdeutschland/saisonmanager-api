@@ -88,6 +88,13 @@ class GameDay < ApplicationRecord
   before_save :inherit_stage, if: -> { (new_record? || will_save_change_to_number?) && !will_save_change_to_stage? }
   after_save :sync_stage_to_siblings, if: -> { !syncing_stage && (saved_change_to_stage? || saved_change_to_number?) }
 
+  # Der Spielplan nennt die Phase je Spiel (#1034) und ist fünf Minuten
+  # gecacht. Ohne Leerung zeigten Spielplan und Reiter bis dahin die alte
+  # Phase. Einmal je Speichern genügt: Die Geschwister (syncing_stage) liegen
+  # auf derselben Nummer und damit in denselben Schlüsseln.
+  after_commit :flush_schedule_caches,
+               if: -> { !syncing_stage && (saved_change_to_stage? || saved_change_to_number?) }
+
   # Gesetzt, während ein Spieltag die Phase von einem Geschwister übernimmt:
   # Er stößt dann selbst keine Angleichung an.
   attr_accessor :syncing_stage
@@ -278,6 +285,16 @@ class GameDay < ApplicationRecord
 
   def siblings
     GameDay.where(league_id:, number:).where.not(id:)
+  end
+
+  # Dieselben Schlüssel wie Game#flush_league_caches. Bei einer Umnummerierung
+  # auch der Spieltag-Schedule der alten Nummer, aus dem das Spiel wegzieht.
+  def flush_schedule_caches
+    return if league_id.blank?
+
+    %w[schedule current_schedule].each { |key| Rails.cache.delete("leagues/#{league_id}/#{key}") }
+    numbers = [number, saved_change_to_number&.first].compact.uniq
+    numbers.each { |n| Rails.cache.delete("leagues/#{league_id}/game_day_schedule/#{n}") }
   end
 
   def inherit_stage

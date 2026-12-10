@@ -1183,6 +1183,12 @@ class Game < ApplicationRecord
       game_id: id,
       game_number: game_number.to_i,
       game_day: game_day.number,
+      # Phase des Spieltags (#1034): roh, damit API-Nutzer nicht am Wortlaut
+      # hängen, und als fertiger Titel wie in den Reitern. Ohne Phase ist
+      # `stage` null und der Titel „N. Spieltag“ bzw. beim Pokal die alte
+      # Zuordnung.
+      stage: game_day.stage,
+      game_day_title: league.game_day_title(game_day.number, stage: game_day.stage.to_s),
       arena: game_day.arena_id,
       arena_name: game_day.arena&.name,
       arena_address: game_day.arena&.address,
@@ -1342,7 +1348,8 @@ class Game < ApplicationRecord
       start_time:,
       actual_start_time:,
       date: game_day.date,
-      game_day: league.game_day_title_hash(game_day.number, stage: game_day.stage.to_s),
+      game_day: league.game_day_title_hash(game_day.number, stage: game_day.stage.to_s)
+                      .merge(stage: game_day.stage),
       # Die Kennung zusätzlich zum Titel: Der Spielbericht braucht sie, um den
       # Overlay-Zugang für den Spieltag anzufordern. Neu offengelegt wird damit
       # nichts, `schedule_item` nennt sie längst.

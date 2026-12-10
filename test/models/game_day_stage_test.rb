@@ -140,4 +140,77 @@ class GameDayStageTest < ActiveSupport::TestCase
 
     assert_equal({ 5 => 'Viertelfinale' }, titel(alt))
   end
+
+  # #1034: API-Nutzer brauchen die Phase je Spiel, ohne jeden Spieltag einzeln
+  # abzufragen und ohne am Wortlaut des Titels zu hängen.
+  test 'der Spielplan nennt Phase und Titel je Spiel' do
+    finale = create(:game, game_day: spieltag(4, stage: 'final'))
+    regulaer = create(:game, game_day: spieltag(1))
+
+    items = @league.reload.schedule.index_by { |i| i[:game_id] }
+
+    assert_equal 'final', items[finale.id][:stage]
+    assert_equal 'Finale', items[finale.id][:game_day_title]
+    assert_nil items[regulaer.id][:stage]
+    assert_equal '1. Spieltag', items[regulaer.id][:game_day_title]
+  end
+
+  test 'die Spielseite nennt die Phase zusätzlich roh' do
+    game = create(:game, game_day: spieltag(3, stage: 'semifinal'))
+
+    assert_equal({ game_day_number: 3, title: 'Halbfinale', stage: 'semifinal' }, game.full_hash[:game_day])
+  end
+
+  # Der Titel liest game_day.league. Über League#games kommt die Liga per
+  # Inverse der Assoziation mit; ein Umbau auf GameDay.where(...) hätte sonst
+  # eine Liga-Abfrage je Spieltag zur Folge.
+  test 'der Spielplan fragt die Liga nicht je Spieltag nach' do
+    3.times { |i| create(:game, game_day: spieltag(i + 1, stage: 'round')) }
+    league = League.find(@league.id)
+
+    queries = []
+    callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "leagues"') }
+    ActiveSupport::Notifications.subscribed(callback, 'sql.active_record') { league.schedule }
+
+    assert_operator queries.size, :<=, 1, queries.join("\n")
+  end
+
+  test 'eine geänderte Phase leert die Spielplan-Caches der Liga' do
+    with_real_cache do
+      gd = spieltag(2)
+      halle_b = spieltag(2)
+      fremd = "leagues/#{@league.id + 1}/schedule"
+      keys = %W[leagues/#{@league.id}/schedule leagues/#{@league.id}/current_schedule
+                leagues/#{@league.id}/game_day_schedule/2]
+      (keys + [fremd]).each { |k| Rails.cache.write(k, :alt) }
+
+      gd.update!(stage: 'quarterfinal')
+
+      keys.each { |k| assert_nil Rails.cache.read(k), k }
+      assert_equal :alt, Rails.cache.read(fremd)
+      assert_equal 'quarterfinal', halle_b.reload.stage
+    end
+  end
+
+  test 'eine Umnummerierung leert auch den Spieltag-Schedule der alten Nummer' do
+    with_real_cache do
+      gd = spieltag(5)
+      %w[5 6].each { |n| Rails.cache.write("leagues/#{@league.id}/game_day_schedule/#{n}", :alt) }
+
+      gd.update!(number: 6)
+
+      %w[5 6].each { |n| assert_nil Rails.cache.read("leagues/#{@league.id}/game_day_schedule/#{n}"), n }
+    end
+  end
+
+  test 'ein Datumswechsel lässt die Spielplan-Caches stehen' do
+    with_real_cache do
+      gd = spieltag(8)
+      Rails.cache.write("leagues/#{@league.id}/schedule", :alt)
+
+      gd.update!(date: '2026-02-01')
+
+      assert_equal :alt, Rails.cache.read("leagues/#{@league.id}/schedule")
+    end
+  end
 end
