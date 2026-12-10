@@ -602,9 +602,14 @@ class PublicOverlayController < ApplicationController
               scope.where('game_days.date > :datum', datum: datum)
             end
 
-    scope.includes(game_day: :arena, home_team: :club, guest_team: :club)
-         .order(Arel.sql('game_days.date ASC, games.start_time ASC NULLS LAST'))
-         .limit(UPCOMING_GAMES)
+    # Spiele einer entschiedenen Playoff-Serie finden nicht mehr statt
+    # (GameSeries, #1010). Mit Puffer laden, aussortieren, dann kürzen.
+    candidates = scope.includes(game_day: :arena, home_team: :club, guest_team: :club)
+                      .order(Arel.sql('game_days.date ASC, games.start_time ASC NULLS LAST'))
+                      .limit(UPCOMING_GAMES + 4)
+                      .to_a
+    obsolete_ids = GameSeries.obsolete_game_ids(candidates)
+    candidates.reject { |game| obsolete_ids.include?(game.id) }.first(UPCOMING_GAMES)
   end
 
   def upcoming_entry(game, team)

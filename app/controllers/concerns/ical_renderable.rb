@@ -25,9 +25,15 @@ module IcalRenderable
   # Spiel keinen auflösbaren Spieltag hat. Ohne das `compact` liefe die
   # anschließende Auswahl auf `nil.dtstart` – also erneut auf HTTP 500, nur
   # eine Zeile später.
+  #
+  # Spiele einer entschiedenen Playoff-Serie, die nicht mehr stattfinden,
+  # kommen als abgesagte Termine (Game#ical, #1010). GameSeries lädt dafür die
+  # übrigen Spiele der Serie nach, auch für das Abo eines einzelnen Spiels.
   def render_ical(games)
     ical = ::Icalendar::Calendar.new
-    events = Array(games).filter_map(&:ical).select(&:dtstart)
+    games = Array(games)
+    obsolete = GameSeries.obsolete_game_ids(games)
+    events = games.filter_map { |game| game.ical(series_obsolete: obsolete.include?(game.id)) }.select(&:dtstart)
     events.each { |event| ical.add_event(event) }
 
     # Nur mit mindestens einem Termin: `tz.ical_timezone` braucht einen
