@@ -19,8 +19,10 @@ class Team < ApplicationRecord
   # auch dort, wo das Kürzel gar nicht vorkommt. Ein Teammanager, der nur die
   # Feedback-Kontaktadresse setzt (UserRefereeFeedbackSettingsController), wäre
   # an einer Meldung über das Kürzel hängengeblieben, das er selbst nicht
-  # bearbeiten kann. Ebenso hätte eine einzige überlange Quell-Mannschaft die
-  # ganze Liga-Kopie zurückgerollt.
+  # bearbeiten kann. Bei einer neu angelegten Mannschaft gilt das Kürzel als
+  # geändert, die Prüfung greift also. Die Liga-Kopie übernimmt überlange
+  # Altkürzel deshalb nicht (LeaguesController#copyable_team_short_name),
+  # sonst rollte eine einzige solche Mannschaft die ganze Kopie zurück.
   validates :short_name, length: { maximum: SHORT_NAME_MAX },
                          allow_blank: true, if: :short_name_changed?
 
