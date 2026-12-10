@@ -1864,6 +1864,7 @@ class GamesController < ApplicationController
                                  :group_identifier,
                                  :series_title,
                                  :series_number,
+                                 :decides_place,
                                  :home_team_filling_rule,
                                  :home_team_filling_parameter,
                                  :guest_team_filling_rule,

@@ -148,6 +148,14 @@ class Game < ApplicationRecord
             numericality: { only_integer: true, greater_than_or_equal_to: 0 },
             allow_nil: true
 
+  # Platzierungsspiel (#998): Der Sieger erhält diesen Platz, der Verlierer den
+  # nächsten (LeagueFinalStanding). Ein Gruppenspiel entscheidet keinen Platz.
+  # Das Formular schickt für ein leeres Feld '' oder 0; beides heißt „keiner".
+  before_validation :normalize_decides_place
+  validates :decides_place, numericality: { only_integer: true, greater_than: 0, less_than: 100 },
+                            allow_nil: true
+  validate :decides_place_only_without_group
+
   # Sortierschlüssel für den Anstoß in Minuten seit Mitternacht. `start_time`
   # ist eine Textspalte: Als Text käme "9:00" hinter "14:00", und ein leerer
   # Wert stünde vor allen anderen. Ohne lesbare Zeit sortiert das Spiel ans Ende.
@@ -1180,6 +1188,7 @@ class Game < ApplicationRecord
       group_identifier:,
       series_title:,
       series_number:,
+      decides_place:,
       home_team_filling_rule:,
       home_team_filling_title:,
       home_team_filling_parameter:,
@@ -1512,6 +1521,7 @@ class Game < ApplicationRecord
       group_identifier:,
       series_title:,
       series_number:,
+      decides_place:,
       home_team_filling_rule:,
       home_team_filling_parameter:,
       guest_team_filling_rule:,
@@ -2346,6 +2356,16 @@ class Game < ApplicationRecord
     errors.add(:base, "Diese Protestpartei ist für das Spiel nicht wählbar: #{invalid.join(', ')}")
   end
 
+  def normalize_decides_place
+    self.decides_place = nil if decides_place.blank? || decides_place.to_i.zero?
+  end
+
+  def decides_place_only_without_group
+    return if decides_place.blank? || group_identifier.blank?
+
+    errors.add(:decides_place, 'nur bei Spielen ohne Gruppe (Platzierungsspielen)')
+  end
+
   def forfait_goals_are_a_complete_pair
     return if forfait_home_goals.nil? == forfait_guest_goals.nil?
 
@@ -2361,7 +2381,7 @@ class Game < ApplicationRecord
     league_id = game_day&.league_id
     return if league_id.blank?
 
-    %w[schedule current_schedule table grouped_table scorer shot_stats].each do |key|
+    %w[schedule current_schedule table grouped_table final_standing scorer shot_stats].each do |key|
       Rails.cache.delete("leagues/#{league_id}/#{key}")
     end
 
