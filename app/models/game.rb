@@ -170,6 +170,12 @@ class Game < ApplicationRecord
             numericality: { only_integer: true, greater_than_or_equal_to: 0 },
             allow_nil: true
 
+  # „ohne Gruppe" kam aus dem Spielformular als Text "null" an und landete so in
+  # der Gruppentabelle als „Gruppe NULL" (#1044). Platzhalter und Leertext
+  # heißen alle: keine Gruppe.
+  GROUP_PLACEHOLDERS = %w[null undefined].freeze
+  before_validation :normalize_group_identifier
+
   # Platzierungsspiel (#998): Der Sieger erhält diesen Platz, der Verlierer den
   # nächsten (LeagueFinalStanding). Ein Gruppenspiel entscheidet keinen Platz.
   # Das Formular schickt für ein leeres Feld '' oder 0; beides heißt „keiner".
@@ -2415,6 +2421,13 @@ class Game < ApplicationRecord
     return if invalid.empty? || !protest_parties_changed?
 
     errors.add(:base, "Diese Protestpartei ist für das Spiel nicht wählbar: #{invalid.join(', ')}")
+  end
+
+  def normalize_group_identifier
+    return if group_identifier.nil?
+
+    text = group_identifier.to_s.strip
+    self.group_identifier = text.empty? || GROUP_PLACEHOLDERS.include?(text.downcase) ? nil : text
   end
 
   def normalize_decides_place
