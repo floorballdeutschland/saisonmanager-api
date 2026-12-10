@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ### Behoben
 
 - **Autobelegung „Gewinner/Verlierer Spiel“ zeigte im Spielplan „Fehler“** (#1000): Unter Platzierungsspielen stand „Fehler vs. Fehler“ statt „Gewinner Halbfinale 1 vs. Gewinner Halbfinale 2“. Die ID des Bezugsspiels steht als Text in der Datenbank, verglichen wurde sie mit der Zahl, und das passte nie. Die Autobelegung selbst, also das Eintragen der Teams, war nicht betroffen.
+- **Tests scheiterten nachts zwischen 0 und 1 Uhr** (#1003): Vier Tests (Kontaktfenster der Schiedsrichter-Bestätigung, Direktzuweisung mit Wunschdatum) bauten ihre Daten mit dem UTC-Datum, die App prüft dort mit deutscher Zeit. Die Tests nehmen jetzt das deutsche Datum. Nur Tests, kein Einfluss auf den Betrieb.
 
 ## [2.11.0] - 2026-12-06
 
