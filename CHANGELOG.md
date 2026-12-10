@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.13.1] - 2026-12-10
+
 ### Behoben
 
 - „ohne Gruppe“ im Spielformular speicherte den Text `"null"` als Gruppe (#1044). Ein so gespeichertes Platzierungsspiel erschien im Turnier unter „Gruppe NULL“ auf dem Reiter der Gruppenphase. `Game` wandelt `"null"`, `"undefined"` und Leertext jetzt selbst in keine Gruppe um, auch beim Import. Bestand (7 Spiele) per Skript bereinigt.
