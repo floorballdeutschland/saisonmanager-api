@@ -1,7 +1,10 @@
 require 'test_helper'
+require_relative '../../support/obsolete_series_game'
 
 module Admin
   class GameDaysControllerTest < ActionDispatch::IntegrationTest
+    include ObsoleteSeriesGame
+
     OVERVIEW_PATH = '/api/v2/admin/game_days/report_overview'.freeze
 
     setup do
@@ -36,6 +39,17 @@ module Admin
       get OVERVIEW_PATH
       assert_response :success
       assert_equal [@game.id, @other_game.id].sort, game_ids.sort
+    end
+
+    test 'ein entfallendes Serienspiel ist kein offener Bericht (#1010)' do
+      entfaellt = make_series_obsolete!(create_game(@game_day, game_number: '11'))
+      login(sbk_user(@go.id))
+
+      get OVERVIEW_PATH
+
+      assert_response :success
+      assert_includes game_ids, @game.id
+      assert_not_includes game_ids, entfaellt.id
     end
 
     test 'Nutzer ohne SBK-/Admin-Rechte bekommt 403' do

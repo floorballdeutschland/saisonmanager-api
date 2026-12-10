@@ -76,6 +76,8 @@ class RefereeObservationReminder
     return false if @assignment.observation_reminder_sent_at.present?
     return false if coach.nil? || game.nil?
     return false unless notifiable_coach?
+    # Ein Spiel einer schon entschiedenen Serie findet nicht statt (#1010).
+    return false if GameSeries.obsolete_game?(game)
 
     kickoff = GameKickoff.at(game)
     return false if kickoff.nil? || kickoff > Time.current

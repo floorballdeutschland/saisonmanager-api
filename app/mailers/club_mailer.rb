@@ -4,7 +4,7 @@ class ClubMailer < ApplicationMailer
   def game_day_scan_reminder(club, game_day)
     @club = club
     @game_day = game_day
-    @games = game_day.games.order(:start_time)
+    @games = game_day.games_taking_place.sort_by { |game| game.start_time.to_s }
     @frontend_base_url = FrontendUrl.base
 
     # I18n.l auf game_day.date (Textspalte) warf hier ArgumentError, bevor die

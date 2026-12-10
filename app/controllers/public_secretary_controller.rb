@@ -92,11 +92,17 @@ class PublicSecretaryController < ApplicationController
   # Die id im Sortierschlüssel hält die Reihenfolge stabil – sort_by ist es
   # nicht, und zwei Spiele derselben Anwurfzeit sprängen sonst zwischen zwei
   # Abrufen hin und her.
+  #
+  # Ohne die Spiele einer entschiedenen Playoff-Serie (#1010): Sie finden nicht
+  # statt, und der Code erlaubt für sie auch keine Eingaben
+  # (SecretaryTokenAuthenticatable#secretary_token_permits_game?).
   def games_for(game_days)
-    Game.where(game_day_id: game_days.map(&:id))
-        .includes(:home_team, :guest_team, game_day: :league)
-        .to_a
-        .sort_by { |g| [g.game_day&.date.to_s, g.start_time.presence || '99:99', g.id] }
+    games = Game.where(game_day_id: game_days.map(&:id))
+                .includes(:home_team, :guest_team, game_day: :league)
+                .to_a
+    obsolete = GameSeries.obsolete_game_ids(games)
+    games.reject { |g| obsolete.include?(g.id) }
+         .sort_by { |g| [g.game_day&.date.to_s, g.start_time.presence || '99:99', g.id] }
   end
 
   def game_day_json(game_day)

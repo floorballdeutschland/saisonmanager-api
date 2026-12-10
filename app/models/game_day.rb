@@ -227,6 +227,16 @@ class GameDay < ApplicationRecord
     !games.present? # TODO: current_season?!
   end
 
+  # Die Spiele des Spieltags ohne die einer schon entschiedenen Playoff-Serie
+  # (#1010, GameSeries). Ein solches Spiel steht weiter im Spielplan, findet
+  # aber nicht statt: Es bekommt keinen Bericht, keine Ansetzung und keinen
+  # Scan. Wo ein Spieltag „vollständig“ sein muss, zählt es deshalb nicht mit.
+  def games_taking_place
+    list = games.to_a
+    obsolete = GameSeries.obsolete_game_ids(list)
+    list.reject { |game| obsolete.include?(game.id) }
+  end
+
   def full_hash(with_games = false)
     h = {
       id:,

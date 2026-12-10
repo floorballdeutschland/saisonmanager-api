@@ -25,11 +25,16 @@ class GameDaySecretaryLinksController < ApplicationController
     groups = hall_day_groups
     return render json: [] if groups.empty?
 
-    all_ids = groups.values.flatten.map(&:id)
+    all_game_days = groups.values.flatten
+    @obsolete_game_ids = GameSeries.obsolete_game_ids(all_game_days.flat_map(&:games))
+    all_ids = all_game_days.map(&:id)
     links_by_game_day = active_links_by_game_day(all_ids)
     overlays_by_game_day = active_overlay_links_by_game_day(all_ids)
 
     payload = groups.map do |(arena_id, date, _standalone_id), game_days|
+      game_days = game_days.reject { |gd| only_obsolete_games?(gd) }
+      next if game_days.empty?
+
       covered = game_days.select { |gd| may_manage_game_day_link?(gd) }
       next if covered.empty?
 
@@ -142,7 +147,21 @@ class GameDaySecretaryLinksController < ApplicationController
   def coverable_game_days(game_day)
     game_day.hall_day_siblings
             .includes(:league, games: %i[home_team guest_team])
-            .select { |gd| may_manage_game_day_link?(gd) }
+            .select { |gd| may_manage_game_day_link?(gd) && !only_obsolete_games?(gd) }
+  end
+
+  # Spiele einer entschiedenen Playoff-Serie finden nicht statt (#1010): Für sie
+  # gibt es keinen Bericht zu führen. In #index einmal für alle Spieltage
+  # ermittelt, sonst je Spieltag.
+  def games_taking_place(game_day)
+    obsolete = @obsolete_game_ids || GameSeries.obsolete_game_ids(game_day.games.to_a)
+    game_day.games.reject { |game| obsolete.include?(game.id) }
+  end
+
+  # Ein Spieltag, dessen Spiele alle entfallen, braucht keinen Zugang. Ein
+  # Spieltag noch ganz ohne Spiele bleibt dagegen wie bisher vergebbar.
+  def only_obsolete_games?(game_day)
+    game_day.games.any? && games_taking_place(game_day).empty?
   end
 
   # Spieltage im Zeitfenster, die ein Verein des/der Angemeldeten ausrichtet,
@@ -436,7 +455,7 @@ class GameDaySecretaryLinksController < ApplicationController
   # ist, bekäme sonst die Schiedsrichter fremder Ausrichter derselben Halle.
   # Der Gastverein sieht den Spieltag gar nicht.
   def game_day_games_json(game_day)
-    game_day.games.sort_by { |g| [g.start_time_sort_key, g.id] }.map do |game|
+    games_taking_place(game_day).sort_by { |g| [g.start_time_sort_key, g.id] }.map do |game|
       {
         id: game.id,
         game_number: game.game_number,
@@ -479,7 +498,7 @@ class GameDaySecretaryLinksController < ApplicationController
       date: game_day.date,
       league: game_day.league&.name,
       league_id: game_day.league_id,
-      games_count: game_day.games.size
+      games_count: games_taking_place(game_day).size
     }
   end
 end

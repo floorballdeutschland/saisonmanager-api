@@ -1,6 +1,9 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 class RefereeObservationsControllerTest < ActionDispatch::IntegrationTest
+  include ObsoleteSeriesGame
+
   setup do
     @b_type = RefereeQualificationType.create!(name: 'B-Coach', short_name: 'B', active: true)
     @sa = create(:state_association, referee_assignment_external_enabled: true,
@@ -109,6 +112,16 @@ class RefereeObservationsControllerTest < ActionDispatch::IntegrationTest
     get '/api/v2/referee/observations/received'
     assert_response :success
     assert_empty JSON.parse(response.body)
+  end
+
+  test 'Spielauswahl laesst ein entfallendes Serienspiel weg (#1010)' do
+    make_series_obsolete!(@game)
+    login(@coach_user)
+
+    get '/api/v2/referee/observations/games'
+
+    assert_response :success
+    assert_nil(JSON.parse(response.body).find { |g| g['game_id'] == @game.id })
   end
 
   test 'Spielauswahl listet das angesetzte Spiel und markiert abgegebene Boegen' do

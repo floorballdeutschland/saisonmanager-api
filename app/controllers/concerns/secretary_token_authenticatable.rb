@@ -69,9 +69,19 @@ module SecretaryTokenAuthenticatable
   # Game is within scope of the secretary token? Ein Link deckt seit der
   # hallenweiten Ausgabe mehrere Spieltage ab (mehrere Ligen am selben Tag in
   # derselben Halle), daher Mengenprüfung statt Gleichheit.
+  #
+  # Ein Spiel einer entschiedenen Playoff-Serie findet nicht statt und lässt
+  # sich über den Code nicht anpfeifen (#1010). Geprüft wird nur, was überhaupt
+  # entfallen kann: Ein begonnenes Spiel oder eines ohne Serien-Titel kostet so
+  # keine zusätzliche Abfrage, und das Sekretariat schreibt im Spiel oft.
   def secretary_token_permits_game?(game)
     return false unless @secretary_link
+    return false unless @secretary_link.covers_game_day?(game.game_day_id)
 
-    @secretary_link.covers_game_day?(game.game_day_id)
+    !secretary_game_possibly_obsolete?(game) || !GameSeries.obsolete_game?(game)
+  end
+
+  def secretary_game_possibly_obsolete?(game)
+    !game.started && !game.ended && game.series_title.present?
   end
 end
