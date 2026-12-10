@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-10
+
 ### Neu
 
 - Phase je Spiel im öffentlichen Spielplan (#1034).
