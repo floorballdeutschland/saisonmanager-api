@@ -444,8 +444,11 @@ module Admin
       create(:player, **attrs, clubs: [{ 'club_id' => club.id, 'home_club' => true }])
     end
 
+    # Gast ist die jeweils andere Ost-Mannschaft: Ein Team gegen sich selbst
+    # lehnt Game seit #921 ab.
     def spiel_ost(home_team: @team, home_lineup: [], events: [])
-      create(:game, game_day: create(:game_day, league: @liga_ost), home_team:, guest_team: @team2,
+      guest_team = home_team == @team2 ? @team : @team2
+      create(:game, game_day: create(:game_day, league: @liga_ost), home_team:, guest_team:,
                     ended: true, events:,
                     players: { 'home' => home_lineup, 'guest' => [] })
     end

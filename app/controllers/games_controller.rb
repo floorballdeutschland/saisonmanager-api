@@ -171,9 +171,10 @@ class GamesController < ApplicationController
     game.assign_attributes(_forfait_flag_attributes(game, game_create_update_params))
 
     if allowed
+      host_matched_before = game.game_day&.host_matches_teams?
       if game.save
 
-        render json: { success: true }, status: :created
+        render json: { success: true, warnings: host_warnings(game, host_matched_before) }, status: :created
       else
         render json: { success: false, error: game.errors }, status: 400
       end
@@ -211,6 +212,9 @@ class GamesController < ApplicationController
     update_attrs = update_attrs.merge(_forfait_flag_attributes(game, update_attrs))
 
     if allowed
+      # Vor dem Speichern festhalten, ob der Ausrichter passte (#921): Gewarnt
+      # wird nur, wenn diese Änderung ihn aus dem Spiel bringt.
+      host_matched_before = game.game_day&.host_matches_teams?
       if game.update(update_attrs)
         # Änderungen an Anpfiff oder Absage (notice_type) benachrichtigen die
         # Beteiligten einer bereits veröffentlichten Ansetzung. Nur bei echter
@@ -221,7 +225,7 @@ class GamesController < ApplicationController
           GameChangeNotifier.notify(game)
         end
 
-        render json: { success: true }
+        render json: { success: true, warnings: host_warnings(game, host_matched_before) }
       else
         render json: { success: false, error: game.errors }, status: 400
       end
@@ -1853,6 +1857,13 @@ class GamesController < ApplicationController
     return true if game.actual_start_time.present?
 
     game.game_status.present? && game.game_status != 'pregame'
+  end
+
+  # Hinweis, wenn eine Änderung am Spiel den Ausrichter des Spieltags aus dem
+  # Spiel bringt (#921, etwa ein Heimrechttausch ohne neuen Ausrichter).
+  # Gelesen wird der Spieltag, an dem das Spiel jetzt hängt.
+  def host_warnings(game, host_matched_before)
+    [GameDay.find_by(id: game.game_day_id)&.host_warning_after_change(host_matched_before)].compact
   end
 
   def game_create_update_params

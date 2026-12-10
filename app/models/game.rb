@@ -178,6 +178,13 @@ class Game < ApplicationRecord
                             allow_nil: true
   validate :decides_place_only_without_group
 
+  # Eine Mannschaft spielt nicht gegen sich selbst (#921; Bestand Saison 18:
+  # zwei solche Spiele aus einem fehlerhaften Spielplan). Geprüft nur, wenn
+  # sich eine der beiden Mannschaften ändert: Ein Altfall bleibt so für
+  # Bericht und Live-Erfassung speicherbar, bis jemand die Teams korrigiert.
+  validate :home_and_guest_team_differ,
+           if: -> { will_save_change_to_home_team_id? || will_save_change_to_guest_team_id? }
+
   # Sortierschlüssel für den Anstoß in Minuten seit Mitternacht. `start_time`
   # ist eine Textspalte: Als Text käme "9:00" hinter "14:00", und ein leerer
   # Wert stünde vor allen anderen. Ohne lesbare Zeit sortiert das Spiel ans Ende.
@@ -2412,6 +2419,15 @@ class Game < ApplicationRecord
 
   def normalize_decides_place
     self.decides_place = nil if decides_place.blank? || decides_place.to_i.zero?
+  end
+
+  def home_and_guest_team_differ
+    return if home_team_id.blank? || home_team_id != guest_team_id
+
+    # Als :base mit Spielnummer: Der Spielplan-Import meldet den Fehler über
+    # RecordInvalid#message, dort muss erkennbar sein, welches Spiel gemeint ist.
+    nummer = game_number.present? ? "Spiel #{game_number}: " : ''
+    errors.add(:base, "#{nummer}Heim- und Gastteam sind dieselbe Mannschaft")
   end
 
   def decides_place_only_without_group
