@@ -259,7 +259,9 @@ class LeagueFinalStandingTest < ActiveSupport::TestCase
   end
 
   test 'Team in zwei platzentscheidenden Spielen: Plätze offen, Hinweis' do
-    t = (1..3).map { |i| team("T#{i}") }
+    # Vier Teams, damit Platz 3–4 existiert und nur der Doppeleinsatz auffällt.
+    t = (1..4).map { |i| team("T#{i}") }
+    game(t[2], t[3], home_goals: 1, guest_goals: 0, group_identifier: 'group_a')
     game(t[0], t[1], home_goals: 3, guest_goals: 2, decides_place: 1)
     game(t[1], t[2], home_goals: 3, guest_goals: 2, decides_place: 3)
 
@@ -267,6 +269,21 @@ class LeagueFinalStandingTest < ActiveSupport::TestCase
     refute result[:complete]
     assert(result[:issues].any? { |i| i[:message].include?('T2 ist in mehreren') })
     assert(result[:places].none? { |p| p[:team_name] == 'T2' })
+  end
+
+  # Fachtest Staging: „33“ statt „3“ getippt. Ohne Prüfung hingen die beiden
+  # Teams als 33. und 34. hinten an, und ihre echten Plätze standen leer.
+  test 'Platz jenseits der Teamzahl: Spiel vergibt nichts, Plätze offen, Hinweis' do
+    a1, a2, b1, b2 = two_groups
+    game(a1, b1, home_goals: 4, guest_goals: 5, series_title: 'Finale', decides_place: 1)
+    game(a2, b2, home_goals: 3, guest_goals: 1, series_title: 'Spiel um Platz 3', decides_place: 33)
+
+    result = standing
+    refute result[:complete]
+    assert_equal [['1.', 'B1'], ['2.', 'A1'], ['3.', nil], ['4.', nil]], table
+    assert(result[:issues].any? do |i|
+      i[:level] == 'error' && i[:message].include?('Platz 33.–34.') && i[:message].include?('nur 4 Teams')
+    end)
   end
 
   # --- Feld am Spiel --------------------------------------------------------
