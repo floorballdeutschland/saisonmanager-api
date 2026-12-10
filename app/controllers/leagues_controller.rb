@@ -35,7 +35,7 @@ class LeaguesController < ApplicationController
   # #admin_schedule_import_games in genau dieser Reihenfolge aus A..L liest.
   SCHEDULE_COLUMNS = ['Spieltagsnummer', 'Spielnummer', 'Gruppierung', 'Datum', 'Anpfiff', 'ID der Halle',
                       'ID des Ausrichtenden Vereins', 'ID des Heimteams', 'ID des Gastteams',
-                      'angesetzte Schiris', 'Serien-Titel', 'Nummer in Serie'].freeze
+                      'angesetzte Schiris', 'Serien-Titel', 'Nummer der Serie'].freeze
 
   # Zusätzliche Spalten des Exports. Sie stehen bewusst rechts von
   # SCHEDULE_COLUMNS: Die ID-Spalten allein sind außerhalb des Saisonmanagers
@@ -1408,7 +1408,7 @@ class LeaguesController < ApplicationController
   end
   private :league_schedule_started?
 
-  # Freitext-Zelle des Spielplan-Imports (Serien-Titel, Nummer in Serie).
+  # Freitext-Zelle des Spielplan-Imports (Serien-Titel, Nummer der Serie).
   # Creek liefert Zahlen als Float, aus einer "1" in der Nummern-Spalte würde
   # per to_s sonst "1.0". Leere Zellen bleiben nil statt Leerstring, damit
   # nicht befüllte optionale Spalten in schedule.json weiterhin als null

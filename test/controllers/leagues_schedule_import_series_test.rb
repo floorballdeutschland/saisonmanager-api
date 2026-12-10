@@ -1,6 +1,6 @@
 require 'test_helper'
 
-# POST /api/v2/admin/leagues/import_schedule – Serien-Titel und Nummer in Serie
+# POST /api/v2/admin/leagues/import_schedule – Serien-Titel und Nummer der Serie
 # (Spalten K und L der Import-Vorlage). Vor Issue #219 gab es die beiden
 # Spalten in der Vorlage nicht, weshalb Playoff-Ligen in schedule.json
 # durchgängig series_title = null lieferten.
@@ -89,7 +89,7 @@ class LeaguesScheduleImportSeriesTest < ActionDispatch::IntegrationTest
 
     assert_equal 'angesetzte Schiris', header['J']
     assert_equal 'Serien-Titel', header['K']
-    assert_equal 'Nummer in Serie', header['L']
+    assert_equal 'Nummer der Serie', header['L']
   ensure
     file&.close
   end
@@ -106,7 +106,9 @@ class LeaguesScheduleImportSeriesTest < ActionDispatch::IntegrationTest
   end
 
   # Baut eine Datei im Format der Import-Vorlage: Blattname "Import",
-  # Liga-ID in A2, ab Zeile 10 die Spiele.
+  # Liga-ID in A2, ab Zeile 10 die Spiele. Bewusst mit der alten Überschrift
+  # „Nummer in Serie“ (bis fe#734): Der Import liest nach Spalte, nicht nach
+  # Überschrift, ältere Vorlagen bleiben also verwendbar.
   def import!(rows)
     package = Axlsx::Package.new
     package.workbook.add_worksheet(name: 'Import') do |sheet|
