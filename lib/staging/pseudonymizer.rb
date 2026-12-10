@@ -44,10 +44,13 @@ module Staging
     end
 
     # Neues Geburtsdatum im selben Jahr. `identity` bestimmt, wer dasselbe Datum
-    # bekommt (in der Regel Vorname und Nachname).
+    # bekommt (in der Regel Vorname und Nachname). Ein Wert, der sich nicht als
+    # Datum lesen lässt, wird zu nil: Durchreichen hieße, ihn echt zu lassen.
     def birthdate(real, *identity)
+      return real if real.blank?
+
       date = to_date(real)
-      return real if date.nil?
+      return nil if date.nil?
 
       days = Date.leap?(date.year) ? 366 : 365
       key = [*identity.map { |v| normalize(v) }, date.iso8601].join('|')
@@ -71,13 +74,15 @@ module Staging
       "#{label}.#{short(real)}@#{EMAIL_DOMAIN}"
     end
 
-    # "Vorname Nachname" -> Vorname bleibt, letzter Teil wird ersetzt.
+    # "Vorname Nachname" -> Vorname bleibt, alles danach wird ersetzt (auch ein
+    # zweiter Nachname oder ein Zusatz wie "(Kassenwart)").
     def full_name(real)
       return real if real.blank?
 
-      tokens = real.to_s.strip.split(/\s+/)
-      tokens[-1] = last_name(tokens[-1])
-      tokens.join(' ')
+      first, *rest = real.to_s.strip.split(/\s+/)
+      return last_name(first) if rest.empty?
+
+      [first, *rest.map { |t| last_name(t) }].join(' ')
     end
 
     # Vorname einer Angabe "Vorname Nachname" (für die Mailadresse).
@@ -104,8 +109,15 @@ module Staging
     SEPARATOR_ONLY = %r{\A\s*(?:/|;|&|\+|\bund\b)\s*\z}
     private_constant :SEPARATOR, :SEPARATOR_ONLY
 
-    # Ein Name: "12345 Nachname, Vorname", "Nachname, Vorname" oder "Vorname Nachname".
+    # Ein Name: "12345 Nachname, Vorname", "Nachname, Vorname" oder
+    # "Vorname Nachname". Haben alle Teile zwischen den Kommas mindestens zwei
+    # Wörter ("Max Müller, Hans Meier"), ist es eine Liste ganzer Namen.
     def name_part(part)
+      segments = part.split(',')
+      if segments.size > 1 && segments.all? { |seg| seg.sub(/\A\s*\d+\s+/, '').split.size >= 2 }
+        return segments.map { |seg| seg.strip.empty? ? seg : seg.sub(/\S.*\S|\S/) { |n| full_name(n) } }.join(',')
+      end
+
       m = part.match(/\A(\s*\d+\s+)?([^,]+),(.*)\z/m)
       return full_name(part) unless m
 

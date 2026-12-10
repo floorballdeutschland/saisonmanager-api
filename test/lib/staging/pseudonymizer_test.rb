@@ -45,6 +45,16 @@ class StagingPseudonymizerTest < ActiveSupport::TestCase
     assert_nil @p.person_email(nil, 'Anna', fake)
   end
 
+  test 'unlesbares Datum wird zu nil statt echt zu bleiben' do
+    assert_nil @p.birthdate('15.03.90x', 'Anna')
+    assert_nil @p.birthdate('irgendwann', 'Anna')
+  end
+
+  test 'Ansprechpartner: alles nach dem Vornamen ersetzt, auch ein einzelnes Wort' do
+    assert_equal "Hans #{@p.last_name('Müller')} #{@p.last_name('(Kassenwart)')}", @p.full_name('Hans Müller (Kassenwart)')
+    assert_equal @p.last_name('Müller'), @p.full_name('Müller')
+  end
+
   test 'Namensfelder im Spielbericht' do
     m = @p.last_name('Müller')
     s = @p.last_name('Schmidt')
@@ -53,6 +63,7 @@ class StagingPseudonymizerTest < ActiveSupport::TestCase
     assert_equal "#{m}, Max", @p.name_string('Müller, Max')
     assert_equal "Max #{m} / Erika #{s}", @p.name_string('Max Müller / Erika Schmidt')
     assert_equal "#{m}, Max / #{s}, Erika", @p.name_string('Müller, Max / Schmidt, Erika')
+    assert_equal "Max #{m}, Erika #{s}", @p.name_string('Max Müller, Erika Schmidt')
     assert_equal '', @p.name_string('')
   end
 end

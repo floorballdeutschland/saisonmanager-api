@@ -53,6 +53,7 @@ module Staging
     # JSON-Schlüssel mit Nachnamen bzw. mit Namen in Freitextform.
     LAST_NAME_KEY = /\A(player_name|nachname|last_name|.+_last_name)\z/
     NAME_STRING_KEY = /\A(ausbilder|coach\d*_string)\z/
+    DATE_KEY = /\A(geburtsdatum|birthdate)\z/
 
     attr_reader :pseudonymizer
 
@@ -83,30 +84,32 @@ module Staging
     # --- Personen ---------------------------------------------------------
 
     def people
-      rewrite('players', %w[first_name last_name birthdate email]) do |r|
+      rewrite('players', %w[first_name last_name birthdate email deactivation_reason licenses],
+              jsonb: %w[licenses]) do |r|
         fake = p.last_name(r['last_name'])
         { 'last_name' => fake,
           'birthdate' => p.birthdate(r['birthdate'], r['first_name'], r['last_name']),
-          'email' => p.person_email(r['email'], r['first_name'], fake) }
+          'email' => p.person_email(r['email'], r['first_name'], fake),
+          'deactivation_reason' => reason(r['deactivation_reason']),
+          'licenses' => license_reasons(r['licenses']) }
       end
 
-      rewrite('referees', %w[vorname nachname geburtsdatum email strasse telefonnummer]) do |r|
+      rewrite('player_change_requests', %w[correction_type new_value]) do |r|
+        change_request_value(r, 'last_name', 'birthdate')
+      end
+
+      rewrite('referees', %w[vorname nachname geburtsdatum email strasse hausnummer telefonnummer]) do |r|
         fake = p.last_name(r['nachname'])
         { 'nachname' => fake,
           'geburtsdatum' => p.birthdate(r['geburtsdatum'], r['vorname'], r['nachname']),
           'email' => p.person_email(r['email'], r['vorname'], fake),
-          'strasse' => r['strasse'].presence && "Musterstraße #{(r['id'].to_i % 99) + 1}",
+          'strasse' => r['strasse'].presence && 'Musterstraße',
+          'hausnummer' => r['hausnummer'].presence && ((r['id'].to_i % 99) + 1).to_s,
           'telefonnummer' => phone(r['telefonnummer'], r['id']) }
       end
 
-      rewrite('referee_change_requests', %w[referee_id correction_type new_value]) do |r|
-        case r['correction_type']
-        when 'nachname' then { 'new_value' => p.last_name(r['new_value']) }
-        when 'geburtsdatum'
-          date = p.birthdate(r['new_value'], 'change_request', r['id'])
-          { 'new_value' => date.respond_to?(:iso8601) ? date.iso8601 : date }
-        else {}
-        end
+      rewrite('referee_change_requests', %w[correction_type new_value]) do |r|
+        change_request_value(r, 'nachname', 'geburtsdatum')
       end
 
       rewrite('merge_logs', %w[object_type master_id merged_id master_label merged_label]) do |r|
@@ -117,9 +120,11 @@ module Staging
 
     def courses
       rewrite('referee_course_registrations',
-              %w[vorname nachname geburtsdatum email telefon guardian_name guardian_email billing_address consent_ip]) do |r|
+              %w[vorname nachname geburtsdatum email telefon guardian_name guardian_email billing_address consent_ip
+                 match_candidates custom_answers],
+              jsonb: %w[match_candidates custom_answers]) do |r|
         fake = p.last_name(r['nachname'])
-        guardian = p.full_name(r['guardian_name'])
+        guardian = p.name_string(r['guardian_name'])
         { 'nachname' => fake,
           'geburtsdatum' => p.birthdate(r['geburtsdatum'], r['vorname'], r['nachname']),
           'email' => p.person_email(r['email'], r['vorname'], fake),
@@ -128,15 +133,19 @@ module Staging
           'guardian_email' => p.person_email(r['guardian_email'], p.first_token(guardian),
                                              guardian.to_s.split(/\s+/).last),
           'billing_address' => r['billing_address'].presence && "Musterstraße 1\n12345 Musterstadt",
-          'consent_ip' => nil }
+          'consent_ip' => nil,
+          'match_candidates' => names_in_json(r['match_candidates']),
+          'custom_answers' => custom_answers(r['custom_answers']) }
       end
 
       result_columns = %w[csv master_by_importer master_final].flat_map do |set|
         prefix, suffix = result_affixes(set)
         %w[vorname nachname geburtsdatum email].map { |f| "#{prefix}#{f}#{suffix}" }
       end
-      rewrite('referee_course_results', result_columns + %w[course_data], jsonb: %w[course_data]) do |r|
-        changes = { 'course_data' => names_in_json(r['course_data']) }
+      rewrite('referee_course_results', result_columns + %w[course_data import_warnings],
+              jsonb: %w[course_data import_warnings]) do |r|
+        changes = { 'course_data' => names_in_json(r['course_data']),
+                    'import_warnings' => without_raw(r['import_warnings']) }
         %w[csv master_by_importer master_final].each do |set|
           prefix, suffix = result_affixes(set)
           col = ->(f) { "#{prefix}#{f}#{suffix}" }
@@ -193,7 +202,7 @@ module Staging
     def contacts
       rewrite('clubs', %w[contact_email]) { |r| { 'contact_email' => p.generic_email(r['contact_email'], 'verein') } }
       rewrite('teams', %w[contact_person contact_email feedback_contact_email]) do |r|
-        { 'contact_person' => p.full_name(r['contact_person']),
+        { 'contact_person' => p.name_string(r['contact_person']),
           'contact_email' => p.generic_email(r['contact_email'], 'team'),
           'feedback_contact_email' => p.generic_email(r['feedback_contact_email'], 'team') }
       end
@@ -201,7 +210,7 @@ module Staging
         { 'contact_email' => p.generic_email(r['contact_email'], 'kurs') }
       end
       rewrite('api_key_applications', %w[contact_name email address accepted_terms_ip]) do |r|
-        { 'contact_name' => p.full_name(r['contact_name']),
+        { 'contact_name' => p.name_string(r['contact_name']),
           'email' => p.generic_email(r['email'], 'api'),
           'address' => r['address'].presence && "Musterstraße 1\n12345 Musterstadt",
           'accepted_terms_ip' => nil }
@@ -236,6 +245,70 @@ module Staging
 
     # --- Hilfen -----------------------------------------------------------
 
+    # Korrekturantrag: neuer Nachname bzw. neues Geburtsdatum.
+    def change_request_value(row, name_type, date_type)
+      case row['correction_type']
+      when name_type then { 'new_value' => p.last_name(row['new_value']) }
+      when date_type
+        date = p.birthdate(row['new_value'], 'change_request', row['id'])
+        { 'new_value' => date&.iso8601 }
+      else {}
+      end
+    end
+
+    # Gründe, die der Code selbst auswertet (Player#pop_deactivation_license_entries!,
+    # Entflechten), bleiben. "Sonstiges: <Freitext>" behält das Präfix, alles
+    # andere Freie wird zum Platzhalter (Sperr- und Ablehnungsgründe).
+    def reason(value)
+      return value if value.blank? || system_reasons.include?(value)
+      return 'Sonstiges: [entfernt]' if value.start_with?('Sonstiges: ')
+
+      PLACEHOLDER
+    end
+
+    def system_reasons
+      @system_reasons ||= [*Player::DEACTIVATION_REASONS, *Player::LEGACY_DEACTIVATION_REASONS, Player::MERGE_REASON]
+    end
+
+    def license_reasons(licenses)
+      return licenses unless licenses.is_a?(Array)
+
+      licenses.map do |license|
+        next license unless license.is_a?(Hash) && license['history'].is_a?(Array)
+
+        license.merge('history' => license['history'].map do |h|
+          h.is_a?(Hash) && h['reason'].is_a?(String) ? h.merge('reason' => reason(h['reason'])) : h
+        end)
+      end
+    end
+
+    # Antworten auf Zusatzfelder eines Kurses ({ feld_id => wert }). Freitext-
+    # felder werden zum Platzhalter, Auswahl, Ja/Nein und Zahlen bleiben. Ein
+    # Schlüssel ohne bekanntes Feld gilt als Freitext.
+    def custom_answers(answers)
+      return answers unless answers.is_a?(Hash)
+
+      answers.to_h do |key, value|
+        free = !CHOICE_FIELD_TYPES.include?(course_field_types[key.to_s])
+        [key, free && value.is_a?(String) && value.strip.present? ? PLACEHOLDER : value]
+      end
+    end
+
+    CHOICE_FIELD_TYPES = %w[select multi_select checkbox number date].freeze
+
+    def course_field_types
+      @course_field_types ||= conn.select_rows('SELECT id, field_type FROM referee_course_fields')
+                                  .to_h { |id, type| [id.to_s, type] }
+    end
+
+    # Import-Warnungen tragen den unlesbaren Originalwert ('raw'), etwa ein
+    # Geburtsdatum. Die Warnung bleibt, der Wert nicht.
+    def without_raw(value)
+      return value unless value.is_a?(Array)
+
+      value.map { |w| w.is_a?(Hash) && w.key?('raw') ? w.merge('raw' => nil) : w }
+    end
+
     def phone(real, id)
       real.present? ? "0000 #{id.to_s.rjust(7, '0')}" : real
     end
@@ -247,6 +320,8 @@ module Staging
         value.to_h do |k, v|
           if v.is_a?(String) && k.to_s.match?(LAST_NAME_KEY)
             [k, p.last_name(v)]
+          elsif v.is_a?(String) && k.to_s.match?(DATE_KEY)
+            [k, p.birthdate(v, value['vorname'] || value['first_name'], value['nachname'] || value['last_name'])&.iso8601]
           elsif v.is_a?(String) && k.to_s.match?(NAME_STRING_KEY)
             [k, p.name_string(v)]
           else
@@ -299,45 +374,90 @@ module Staging
     end
 
     # --- Selbstprüfung ----------------------------------------------------
+    #
+    # Vor dem Lauf wird eine Zufallsstichprobe gezogen, danach wird für jede
+    # Zeile nachgerechnet: Der Pseudonymisierer ist innerhalb eines Laufs
+    # deterministisch, also muss genau sein Ergebnis in der DB stehen. Jede
+    # Abweichung bricht ab. Zusätzlich darf kaum ein Nachname gleich geblieben
+    # sein (fängt einen Pseudonymisierer, der nichts tut).
 
     SAMPLE_SIZE = 500
     # Ein Ersatzname kann zufällig dem echten gleichen ("Lindner" -> "Lindner").
     MAX_UNCHANGED_SHARE = 0.05
 
-    def take_sample
-      {
-        'players' => sample_rows('players', 'last_name', 'birthdate'),
-        'referees' => sample_rows('referees', 'nachname', 'geburtsdatum')
-      }
-    end
+    SAMPLES = {
+      'players' => %w[first_name last_name birthdate email],
+      'referees' => %w[vorname nachname geburtsdatum email],
+      'referee_course_registrations' => %w[vorname nachname geburtsdatum email],
+      'games' => %w[players]
+    }.freeze
 
-    def sample_rows(table, name_col, date_col)
-      conn.select_all(
-        "SELECT id, #{name_col} AS name, #{date_col} AS date FROM #{table} " \
-        "WHERE #{name_col} IS NOT NULL AND #{name_col} <> '' ORDER BY random() LIMIT #{SAMPLE_SIZE}"
-      ).to_a
+    def take_sample
+      SAMPLES.to_h do |table, columns|
+        rows = conn.select_all(
+          "SELECT id, #{columns.join(', ')} FROM #{conn.quote_table_name(table)} ORDER BY random() LIMIT #{SAMPLE_SIZE}"
+        ).to_a
+        [table, rows]
+      end
     end
 
     def verify!(sample)
       failures = []
-      { 'players' => %w[last_name birthdate], 'referees' => %w[nachname geburtsdatum] }.each do |table, (name_col, date_col)|
-        rows = sample[table]
+
+      sample.each do |table, rows|
         next if rows.empty?
 
         now = conn.select_all(
-          "SELECT id, #{name_col} AS name, #{date_col} AS date FROM #{table} WHERE id IN (#{rows.map { |r| r['id'].to_i }.join(',')})"
+          "SELECT id, #{SAMPLES[table].join(', ')} FROM #{conn.quote_table_name(table)} " \
+          "WHERE id IN (#{rows.map { |r| r['id'].to_i }.join(',')})"
         ).to_a.index_by { |r| r['id'] }
-        same_name = rows.count { |r| now[r['id']] && now[r['id']]['name'] == r['name'] }
-        same_both = rows.count { |r| now[r['id']] && now[r['id']]['name'] == r['name'] && now[r['id']]['date'] == r['date'] }
-        share = same_name.fdiv(rows.size)
-        @log.call("  Prüfung #{table}: #{same_name}/#{rows.size} Nachnamen unverändert, #{same_both} mit gleichem Datum")
-        failures << "#{table}: #{(share * 100).round(1)} % der Stichprobe unverändert" if share > MAX_UNCHANGED_SHARE
+
+        names = 0
+        unchanged = 0
+        wrong = rows.sum do |before|
+          after = now[before['id']]
+          next 0 unless after
+
+          pairs = expected_pairs(table, before, after)
+          name_pairs = pairs.select { |pair| pair[2] == :name && pair[3].present? }
+          names += name_pairs.size
+          unchanged += name_pairs.count { |_exp, act, _kind, orig| act == orig }
+          pairs.count { |exp, act, _kind, _orig| comparable(exp) != comparable(act) }
+        end
+
+        @log.call("  Prüfung #{table}: #{rows.size} Zeilen, #{wrong} Abweichungen, #{unchanged}/#{names} Nachnamen gleich geblieben")
+        failures << "#{table}: #{wrong} Werte nicht wie erwartet ersetzt" if wrong.positive?
+        if names.positive? && unchanged.fdiv(names) > MAX_UNCHANGED_SHARE
+          failures << "#{table}: #{unchanged} von #{names} Nachnamen unverändert"
+        end
       end
 
       leftovers = PURGE.reject { |t| conn.select_value("SELECT COUNT(*) FROM #{conn.quote_table_name(t)}").to_i.zero? }
       failures << "nicht leer: #{leftovers.join(', ')}" if leftovers.any?
 
       raise "Pseudonymisierung unvollständig: #{failures.join('; ')}" if failures.any?
+    end
+
+    # [[erwartet, tatsächlich, art, original], ...] für eine Stichprobenzeile.
+    def expected_pairs(table, before, after)
+      if table == 'games'
+        old_entries = lineup_entries(before['players'])
+        new_entries = lineup_entries(after['players'])
+        return old_entries.zip(new_entries).map { |o, n| [p.last_name(o), n, :name, o] }
+      end
+
+      first, last, date = SAMPLES[table].first(3)
+      fake = p.last_name(before[last])
+      [[fake, after[last], :name, before[last]],
+       [p.birthdate(before[date], before[first], before[last]), after[date], :date, before[date]],
+       [p.person_email(before['email'], before[first], fake), after['email'], :email, before['email']]]
+    end
+
+    def lineup_entries(json)
+      data = json.is_a?(String) ? JSON.parse(json) : json
+      return [] unless data.is_a?(Hash)
+
+      %w[home guest].flat_map { |side| Array(data[side]).filter_map { |e| e['player_name'] if e.is_a?(Hash) } }
     end
   end
 end
