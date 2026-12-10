@@ -11,15 +11,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
+- Phase je Spiel im öffentlichen Spielplan (#1034).
+  - `leagues/:id/schedule`, `leagues/:id/game_days/:n/schedule`, `leagues/:id/game_days/current/schedule`, `teams/:id/matches` und `public/overlay/schedule` liefern je Spiel `stage` (roher Wert aus #1007 oder `null`) und `game_day_title` (derselbe Text wie in den Reitern). Bisher stand dort nur die Spieltagsnummer. Die Phase gab es öffentlich nur als Titel über `leagues/:id` (`game_day_titles`), roh gar nicht.
+  - `games/:id` nennt im `game_day`-Objekt zusätzlich `stage`.
+  - Wer die Phase oder Nummer eines Spieltags ändert, leert jetzt die Spielplan-Caches der Liga. Sonst zeigte der Spielplan bis zu fünf Minuten die alte Phase, während die Reiter schon die neue nannten.
 - Hinweis, wenn der Ausrichter eines Spieltags nicht mehr zu den Mannschaften passt (#921).
   - Regel (`GameDay#host_matches_teams?`): Bei einem Spiel am Spieltag stellt der Ausrichter die Heimmannschaft, bei mehreren Spielen spielt er in mindestens einem mit. Spielgemeinschaften zählen über jeden beteiligten Verein. Keine Aussage bei Meisterschaften (DM, Trophy), ohne Ausrichter und ohne Spiel mit fester Heimmannschaft.
   - `POST/PATCH games` liefern `warnings`, wenn die Änderung den Ausrichter aus dem Spiel bringt, etwa ein Heimrechttausch ohne neuen Ausrichter. Ein gewollter externer Ausrichter meldet sich so nicht bei jedem Speichern.
   - `PATCH game_days/:id` liefert `warnings`, wenn ein neuer Ausrichter eingetragen wird, der nicht passt.
   - Gespeichert wird in allen Fällen, es bleibt beim Hinweis. Im Frontend erscheinen die Hinweise als gelbe Warnung, die stehen bleibt. Das Rollenhandbuch beschreibt den Ablauf unter „Heimrecht tauschen“.
-- Phase je Spiel im öffentlichen Spielplan (#1034).
-  - `leagues/:id/schedule`, `leagues/:id/game_days/:n/schedule`, `leagues/:id/game_days/current/schedule`, `teams/:id/matches` und `public/overlay/schedule` liefern je Spiel `stage` (roher Wert aus #1007 oder `null`) und `game_day_title` (derselbe Text wie in den Reitern). Bisher stand dort nur die Spieltagsnummer. Die Phase gab es öffentlich nur als Titel über `leagues/:id` (`game_day_titles`), roh gar nicht.
-  - `games/:id` nennt im `game_day`-Objekt zusätzlich `stage`.
-  - Wer die Phase oder Nummer eines Spieltags ändert, leert jetzt die Spielplan-Caches der Liga. Sonst zeigte der Spielplan bis zu fünf Minuten die alte Phase, während die Reiter schon die neue nannten.
 
 ### Behoben
 
