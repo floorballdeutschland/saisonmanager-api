@@ -1,4 +1,5 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Anmerkung zum Einspruch gegen den Spieltagsbericht. Gastmannschaft und
 # Schiedsrichter konnten bisher nur einzelne Punkte verneinen, was genau
@@ -9,6 +10,7 @@ require 'test_helper'
 # Mail-Bodys die Suche nicht zerlegt.
 class GameDayConfirmationCommentTest < ActionDispatch::IntegrationTest
   include ActiveJob::TestHelper
+  include ObsoleteSeriesGame
 
   setup do
     create(:setting)
@@ -97,6 +99,18 @@ class GameDayConfirmationCommentTest < ActionDispatch::IntegrationTest
 
     assert_includes body, 'Anmerkung: A &amp; B'
     assert_not_includes body, '&amp;amp;'
+  end
+
+  # Spielt die Gastmannschaft am Spieltag nur ein entfallendes Serienspiel,
+  # hat sie nichts zu bestätigen (#1010).
+  test 'Gastmannschaft sieht keinen Spieltag nur mit entfallendem Serienspiel' do
+    make_series_obsolete!(@game)
+    login(@tm)
+
+    get '/api/v2/user/team_game_days'
+
+    assert_response :success
+    assert_nil(JSON.parse(response.body).find { |d| d['id'] == @game_day.id })
   end
 
   private

@@ -26,6 +26,8 @@ class TeamGameDayConfirmationsController < ApplicationController
                   league: { game_operation: { state_association: :checklist_items } }
                 )
                 .order('game_days.date DESC')
+                .to_a
+    @obsolete_game_ids = GameSeries.obsolete_game_ids(game_days.flat_map(&:games))
 
     confirmations = GameDayTeamConfirmation
                     .where(game_day_id: game_day_ids)
@@ -132,9 +134,17 @@ class TeamGameDayConfirmationsController < ApplicationController
     @managed_club_ids ||= Array(current_user.permission_hash[:vm]).map(&:to_i)
   end
 
+  # Die Spiele des Spieltags ohne die einer entschiedenen Playoff-Serie: Sie
+  # finden nicht statt, eine Mannschaft, die nur dort spielte, hat nichts zu
+  # bestätigen (#1010). In #index einmal für alle Spieltage ermittelt.
+  def games_of(game_day)
+    obsolete = @obsolete_game_ids || GameSeries.obsolete_game_ids(game_day.games.to_a)
+    game_day.games.reject { |g| obsolete.include?(g.id) }
+  end
+
   # Gastmannschaften des Spieltags, die der/die Benutzer:in verantwortet.
   def managed_guest_teams(game_day)
-    teams = game_day.games.flat_map { |g| [g.home_team, g.guest_team] }.compact.uniq
+    teams = games_of(game_day).flat_map { |g| [g.home_team, g.guest_team] }.compact.uniq
     teams.select { |t| managed_guest_team?(game_day, t) }
   end
 
@@ -143,7 +153,7 @@ class TeamGameDayConfirmationsController < ApplicationController
   def managed_guest_team?(game_day, team)
     return false if team.nil?
     return false if team.club_id == game_day.club_id
-    return false unless game_day.games.any? { |g| g.home_team_id == team.id || g.guest_team_id == team.id }
+    return false unless games_of(game_day).any? { |g| g.home_team_id == team.id || g.guest_team_id == team.id }
 
     tm_team_ids.include?(team.id) || managed_club_ids.include?(team.club_id)
   end
@@ -155,7 +165,7 @@ class TeamGameDayConfirmationsController < ApplicationController
     return nil if game_day.date.blank?
 
     tz = ActiveSupport::TimeZone['Europe/Berlin']
-    game_day.games.filter_map do |g|
+    games_of(game_day).filter_map do |g|
       next if g.start_time.blank?
 
       tz.parse("#{game_day.date} #{g.start_time}")
@@ -264,18 +274,16 @@ class TeamGameDayConfirmationsController < ApplicationController
           comment: c&.comment
         }
       end,
-      games: game_day.games
-                     .sort_by { |g| g.start_time || '' }
-                     .map do |g|
-               {
-                 id: g.id,
-                 game_number: g.game_number,
-                 start_time: g.start_time,
-                 home_team: g.home_team&.name,
-                 guest_team: g.guest_team&.name,
-                 result: g.result_string
-               }
-             end
+      games: games_of(game_day).sort_by { |g| g.start_time || '' }.map do |g|
+        {
+          id: g.id,
+          game_number: g.game_number,
+          start_time: g.start_time,
+          home_team: g.home_team&.name,
+          guest_team: g.guest_team&.name,
+          result: g.result_string
+        }
+      end
     }
   end
 end

@@ -41,6 +41,10 @@ module Admin
       # Sortiert wird absteigend, damit beim Deckeln die ältesten Spieltage
       # wegfallen und nicht die zuletzt gespielten – genau die will die SBK sehen.
       games = games.first(MAX_ROWS) if truncated
+      # Spiele einer entschiedenen Playoff-Serie finden nicht statt und sind
+      # kein offener Bericht (#1010).
+      obsolete = GameSeries.obsolete_game_ids(games)
+      games = games.reject { |game| obsolete.include?(game.id) }
 
       editor_names = editor_names_for(games)
       objections = checklist_objections_for(games)

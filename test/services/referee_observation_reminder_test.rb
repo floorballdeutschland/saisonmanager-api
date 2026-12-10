@@ -1,10 +1,13 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Die Erinnerung geht mit dem ANPFIFF raus, nicht nach dem Spiel: Der Coach soll
 # den Bogen während des Spiels aufschlagen können. Das ist der bewusste
 # Unterschied zum Vereins-Feedback, dessen Fenster erst 24 h nach dem Spiel
 # öffnet.
 class RefereeObservationReminderTest < ActiveSupport::TestCase
+  include ObsoleteSeriesGame
+
   setup do
     @coach = create(:referee, email: 'coach@example.org')
     create(:user, referee: @coach, receive_info_mails: true)
@@ -49,6 +52,13 @@ class RefereeObservationReminderTest < ActiveSupport::TestCase
     assert_equal 0, RefereeObservationReminder.new(assignment.reload).notify(deliver_now: true),
                  'Ohne Anpfiff wird gewartet, nicht sofort erinnert'
     assert_nil assignment.reload.observation_reminder_sent_at
+  end
+
+  test 'erinnert nicht fuer ein entfallendes Serienspiel (#1010)' do
+    assignment = assignment_for(kickoff: 2.hours.ago)
+    make_series_obsolete!(assignment.game)
+
+    assert_equal 0, RefereeObservationReminder.new(assignment.reload).notify(deliver_now: true)
   end
 
   test 'erinnert nicht bei abbestellten Info-Mails' do

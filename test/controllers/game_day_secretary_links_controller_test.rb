@@ -1,9 +1,12 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Spielsekretariats-Link: Vereins- und Teammanager:innen geben ihn selbst aus,
 # und er deckt alle Spieltage ab, die am selben Tag in derselben Halle laufen.
 # Das Sekretariat sitzt pro Halle am Tisch, nicht pro Liga.
 class GameDaySecretaryLinksControllerTest < ActionDispatch::IntegrationTest
+  include ObsoleteSeriesGame
+
   setup do
     create(:setting, current_season_id: '18')
     @go = create(:game_operation)
@@ -973,6 +976,42 @@ class GameDaySecretaryLinksControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     ids = JSON.parse(response.body).first['game_days'].first['games'].map { |g| g['id'] }
     assert_equal [early.id, late.id, open_time.id], ids
+  end
+
+  # --- Entfallende Serienspiele (#1010) --------------------------------------
+
+  test 'ein Spieltag nur mit entfallendem Serienspiel steht nicht in der Uebersicht' do
+    make_series_obsolete!(@game)
+    login(create(:user, :vm, club_id: @host_club.id))
+
+    get '/api/v2/user/secretary_game_days'
+
+    assert_response :success
+    ids = JSON.parse(response.body).flat_map { |g| g['game_days'].map { |gd| gd['id'] } }
+    assert_not_includes ids, @game_day.id
+  end
+
+  test 'fuer einen Spieltag nur mit entfallendem Serienspiel gibt es keinen Code' do
+    make_series_obsolete!(@game)
+    login(create(:user, :vm, club_id: @host_club.id))
+
+    post "/api/v2/user/game_days/#{@game_day.id}/secretary_link"
+
+    assert_response :unprocessable_entity
+    assert_equal 0, GameDaySecretaryLink.count
+  end
+
+  test 'die Uebersicht zaehlt und listet nur stattfindende Spiele' do
+    entfaellt = make_series_obsolete!(
+      Game.create!(game_day: @game_day, home_team: @home, guest_team: @guest, start_time: '18:00')
+    )
+    login(create(:user, :vm, club_id: @host_club.id))
+
+    get '/api/v2/user/secretary_game_days'
+
+    day = JSON.parse(response.body).flat_map { |g| g['game_days'] }.find { |gd| gd['id'] == @game_day.id }
+    assert_equal 1, day['games_count']
+    assert_not_includes day['games'].map { |g| g['id'] }, entfaellt.id
   end
 
   private

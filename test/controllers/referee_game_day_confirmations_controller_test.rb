@@ -1,10 +1,13 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Sichtbarkeit der Freitext-Spielinformationen des Ansetzers („Zusätzliche
 # Spielinformationen") in „Meine Spieltage" – und die Sonderrolle des
 # Schiedsrichtercoaches, der angesetzt ist, aber keine Spieltagsbestätigung
 # abgibt.
 class RefereeGameDayConfirmationsControllerTest < ActionDispatch::IntegrationTest
+  include ObsoleteSeriesGame
+
   setup do
     create(:setting)
     @state_association = create(:state_association)
@@ -185,6 +188,32 @@ class RefereeGameDayConfirmationsControllerTest < ActionDispatch::IntegrationTes
       assert_nil partner['email']
       assert_nil partner['telefonnummer']
     end
+  end
+
+  # Spiele einer entschiedenen Playoff-Serie finden nicht statt (#1010).
+  test 'ein Spieltag nur mit einem entfallenden Serienspiel erscheint nicht' do
+    publish_assignment(referee1: @referee, referee2: @partner)
+    make_series_obsolete!(@game)
+
+    login(referee_user(@referee))
+    get '/api/v2/referee/game_days'
+
+    assert_response :success
+    assert_nil(JSON.parse(response.body).find { |d| d['id'] == @game_day.id })
+  end
+
+  test 'ein spaeteres entfallendes Serienspiel verschiebt die Bestaetigung nicht' do
+    publish_assignment(referee1: @referee, referee2: @partner)
+    entfaellt = make_series_obsolete!(create(:game, game_day: @game_day, start_time: '20:00'))
+    RefereeAssignment.create!(game: entfaellt, referee1: @referee, referee2: @partner,
+                              status: 'published', published_at: Time.current)
+
+    login(referee_user(@referee))
+    get '/api/v2/referee/game_days'
+
+    day = JSON.parse(response.body).find { |d| d['id'] == @game_day.id }
+    assert_match(/T14:00/, day['confirmable_from'])
+    assert_equal([@game.id], day['games'].map { |g| g['id'] })
   end
 
   private

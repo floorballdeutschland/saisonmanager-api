@@ -1,10 +1,12 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Die Lizenzlisten kommen wenige Tage vor dem Spiel statt mit der Ansetzungsmail:
 # Der Link gilt nur bis zum Tag nach dem Spiel, angesetzt wird aber oft Wochen
 # vorher. Ein Lauf pro Woche (Nacht Do → Fr) deckt die kommenden sieben Tage ab.
 class RefereeLicenseListNotifierTest < ActiveSupport::TestCase
   include ActionMailer::TestHelper
+  include ObsoleteSeriesGame
 
   # Freitag, 6. März 2026, kurz nach Mitternacht deutscher Zeit. Bewusst 23:10 UTC
   # des Vortags: Genau hier ginge ein Fenster auseinander, das mit `Date.current`
@@ -112,6 +114,21 @@ class RefereeLicenseListNotifierTest < ActiveSupport::TestCase
       run_notifier
     end
     assert_nil assignment.reload.license_lists_notified_at
+  end
+
+  test 'entfallende Serienspiele bekommen keine Liste (#1010)' do
+    obsolete = assignment_on('2026-03-07')
+    make_series_obsolete!(obsolete.game)
+    other = assignment_on('2026-03-08', referee1: create(:referee, email: 'andere@example.de'), referee2: nil)
+
+    result = nil
+    assert_emails 1 do
+      result = run_notifier
+    end
+
+    assert_equal 1, result[:assignments]
+    assert_nil obsolete.reload.license_lists_notified_at
+    assert_not_nil other.reload.license_lists_notified_at
   end
 
   test 'nur veroeffentlichte Ansetzungen' do

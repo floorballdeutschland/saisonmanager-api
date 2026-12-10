@@ -1,10 +1,13 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Die Erinnerung an fehlende Spielberichtsbogen kommt eine Stunde nach dem
 # Abschluss und nur, wenn bis dahin nichts hochgeladen wurde. Vorher ging sie im
 # selben Augenblick raus, in dem der letzte Bericht geschlossen wurde -- also
 # während der Ausrichter den Bogen noch am Tisch einscannte.
 class GameDayScanReminderTest < ActiveSupport::TestCase
+  include ObsoleteSeriesGame
+
   setup do
     # ActiveSupport::TestCase leert den Postausgang nicht selbst, anders als die
     # Integrationstests -- ohne das zaehlen hier die Mails der Vorgaenger mit.
@@ -67,6 +70,22 @@ class GameDayScanReminderTest < ActiveSupport::TestCase
                  guest_team: create(:team, league: @league), game_status: 'open',
                  forfait: 0, overtime: false, legacy: false,
                  events: [], players: { 'home' => [], 'guest' => [] })
+
+    assert_equal 0, GameDayScanReminder.notify_due
+  end
+
+  # Ein Spiel einer entschiedenen Serie bekommt nie einen Bericht. Mitgezählt
+  # hätte es die Erinnerung für den ganzen Spieltag verhindert (#1010).
+  test 'ein entfallendes Serienspiel haelt den Spieltag nicht zurueck' do
+    entfaellt = create(:game, game_day: @game_day, start_time: '21:00')
+    make_series_obsolete!(entfaellt)
+
+    assert_equal 1, GameDayScanReminder.notify_due
+  end
+
+  test 'ein Spieltag nur mit entfallenden Serienspielen erinnert nicht' do
+    @game.update_columns(game_status: nil, match_record_closed_at: nil)
+    make_series_obsolete!(@game)
 
     assert_equal 0, GameDayScanReminder.notify_due
   end

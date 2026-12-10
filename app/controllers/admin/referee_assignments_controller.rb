@@ -800,7 +800,8 @@ module Admin
       return if game_day.nil? || game_day.host_notified_at.present?
       return if game_day.club&.notification_emails.blank?
 
-      game_ids = game_day.games.pluck(:id)
+      # Spiele einer entschiedenen Serie werden nicht angesetzt (#1010).
+      game_ids = game_day.games_taking_place.map(&:id)
       return if game_ids.empty?
       return unless RefereeAssignment.published.where(game_id: game_ids).count == game_ids.size
 

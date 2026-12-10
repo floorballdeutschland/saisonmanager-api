@@ -49,6 +49,12 @@ class GameSeries
     attributes_by_game_id(games, complete:).select { |_, attrs| attrs[:series_game_obsolete] }.keys.to_set
   end
 
+  # Ob ein einzelnes Spiel entfällt. Für Listen mit vielen Spielen besser
+  # einmal `obsolete_game_ids` über alle aufrufen.
+  def self.obsolete_game?(game)
+    obsolete_game_ids([game]).include?(game.id)
+  end
+
   # Gruppiert bereits geladene Spiele zu Serien. Die Spiele müssen ihren
   # Spieltag mitbringen; Liga-Modus und Vollständigkeit prüft der Aufrufer.
   def self.from_games(games)

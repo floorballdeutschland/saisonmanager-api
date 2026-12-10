@@ -1,9 +1,12 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # feedback#82: Lesetoken fuer eigene Overlays, eines je Verein und Spieltag,
 # auch fuer die Gastmannschaft. Liest die Overlay-Endpunkte, schreibt nichts
 # und sieht den Steuerzustand des Ausrichters nicht.
 class GameDayOverlayReadLinksControllerTest < ActionDispatch::IntegrationTest
+  include ObsoleteSeriesGame
+
   setup do
     create(:setting)
     @go = create(:game_operation)
@@ -35,6 +38,17 @@ class GameDayOverlayReadLinksControllerTest < ActionDispatch::IntegrationTest
     assert_equal([@game.id], body['games'].map { |g| g['id'] })
     assert_includes body['games'].first['overlay_url'], "token=#{body['token']}&game_id=#{@game.id}"
     assert_equal @guest_club.id, GameDayOverlayReadLink.sole.club_id
+  end
+
+  # Ein Spiel einer entschiedenen Serie findet nicht statt (#1010).
+  test 'wer nur ein entfallendes Serienspiel hat, bekommt keinen Lese-Link' do
+    make_series_obsolete!(@game)
+    login(create(:user, :vm, club_id: @guest_club.id))
+
+    post url
+
+    assert_response :unprocessable_entity
+    assert_equal 0, GameDayOverlayReadLink.count
   end
 
   test 'Teammanager der Gastmannschaft darf' do
