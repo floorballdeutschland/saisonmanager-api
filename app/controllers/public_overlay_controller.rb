@@ -68,9 +68,12 @@ class PublicOverlayController < ApplicationController
   # Browser-Quellen der Übertragung.
   def game_day
     gd = @link.game_day
-    games = gd.games
-              .includes(home_team: TEAM_LOGO_INCLUDES, guest_team: TEAM_LOGO_INCLUDES)
-              .order(:start_time)
+    games = without_obsolete(
+      gd.games
+        .includes(home_team: TEAM_LOGO_INCLUDES, guest_team: TEAM_LOGO_INCLUDES)
+        .order(:start_time)
+        .to_a
+    )
 
     render json: {
       game_day: {
@@ -297,7 +300,20 @@ class PublicOverlayController < ApplicationController
     stored = !read_only? && @link.state.is_a?(Hash) ? @link.state['active_game_id'] : nil
     requested = params[:game_id].presence || stored
 
-    (requested.present? && scope.find_by(id: requested)) || scope.order(:start_time).first
+    found = requested.present? && scope.find_by(id: requested)
+    return found if found
+
+    ordered = scope.order(:start_time).to_a
+    without_obsolete(ordered).first || ordered.first
+  end
+
+  # Spiele einer entschiedenen Playoff-Serie finden nicht statt (#1010): nicht
+  # in der Auswahl des Docks und nicht als vorgewähltes Spiel. Ausdrücklich
+  # angefordert bleibt ein solches Spiel erreichbar. Ohne Serien-Titel am
+  # Spieltag kostet die Prüfung keine Abfrage.
+  def without_obsolete(games)
+    obsolete = GameSeries.obsolete_game_ids(games)
+    games.reject { |game| obsolete.include?(game.id) }
   end
 
   def overlay_payload(game)

@@ -1,6 +1,9 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 class PublicSecretaryControllerTest < ActionDispatch::IntegrationTest
+  include ObsoleteSeriesGame
+
   setup do
     @user = User.create!(
       user_name: "secretary_test_user_#{SecureRandom.hex(4)}",
@@ -20,7 +23,22 @@ class PublicSecretaryControllerTest < ActionDispatch::IntegrationTest
     @game_day = GameDay.create!(league: @league, arena: @arena, club: @club, number: 1, date: '2026-01-01')
     @home = Team.create!(league: @league, club: @club, name: 'Heim')
     @guest = Team.create!(league: @league, club: @club, name: 'Gast')
-    Game.create!(game_day: @game_day, home_team: @home, guest_team: @guest)
+    @game = Game.create!(game_day: @game_day, home_team: @home, guest_team: @guest)
+  end
+
+  test 'die Sekretariatsseite laesst ein entfallendes Serienspiel weg (#1010)' do
+    entfaellt = make_series_obsolete!(
+      Game.create!(game_day: @game_day, home_team: create(:team, league: @league, club: @club),
+                   guest_team: create(:team, league: @league, club: @club), start_time: '20:00')
+    )
+    _link, raw_token = GameDaySecretaryLink.generate!(game_days: [@game_day], created_by: @user)
+
+    get '/api/v2/public/secretary', params: { token: raw_token }
+
+    assert_response :success
+    ids = JSON.parse(response.body)['games'].map { |g| g['id'] }
+    assert_includes ids, @game.id
+    assert_not_includes ids, entfaellt.id
   end
 
   test 'GET /public/secretary mit gültigem Token liefert 200 und created_by als fullname-String' do

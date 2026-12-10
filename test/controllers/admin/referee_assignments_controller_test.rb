@@ -1,8 +1,10 @@
 require 'test_helper'
+require_relative '../../support/obsolete_series_game'
 
 module Admin
   class RefereeAssignmentsControllerTest < ActionDispatch::IntegrationTest
     include ActiveJob::TestHelper
+    include ObsoleteSeriesGame
 
     setup do
       create(:setting)
@@ -564,6 +566,23 @@ module Admin
       oeffentlich = game.reload.nominated_referee_string
       assert_equal 'Mustermann, Max / 100234 Meier, Tom', oeffentlich
       assert_no_match(/G-/, oeffentlich)
+    end
+
+    # Ein Spiel einer entschiedenen Serie wird nicht angesetzt. Mitgezählt
+    # hätte es die Mail an den Ausrichter für den ganzen Spieltag verhindert.
+    test 'die Ausrichter-Mail wartet nicht auf ein entfallendes Serienspiel (#1010)' do
+      sa = create(:state_association, referee_assignment_enabled: true)
+      go = create(:game_operation, state_association_id: sa.id)
+      game = assignable_game(go)
+      game.game_day.club.update_columns(contact_email: 'ausrichter@example.de')
+      make_series_obsolete!(create(:game, game_day: game.game_day, start_time: '21:00'))
+      assignment = RefereeAssignment.create!(game: game, referee1_id: create(:referee).id, status: 'tentative')
+      login(create(:user, :assigner_scoped, game_operation_id: go.id))
+
+      post "/api/v2/admin/referee_assignments/#{assignment.id}/publish"
+
+      assert_response :success
+      assert_not_nil game.game_day.reload.host_notified_at
     end
 
     private

@@ -115,8 +115,15 @@ class RefereeLicenseListNotifier
   # { referee_id => { recipient:, entries: [...] } }
   def collect
     per_recipient = {}
+    assignments = pending_assignments.to_a
+    # Spiele einer schon entschiedenen Serie finden nicht statt (#1010): keine
+    # Liste und kein Link. Die Ansetzung bleibt unmarkiert und fällt mit dem
+    # Fenster heraus.
+    obsolete = GameSeries.obsolete_game_ids(assignments.map(&:game))
 
-    pending_assignments.each do |assignment|
+    assignments.each do |assignment|
+      next if obsolete.include?(assignment.game_id)
+
       link = LicenseListLink.new(assignment.game)
       next unless link.available?
 

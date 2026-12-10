@@ -65,7 +65,9 @@ class GameDayScanReminder
     return false unless scan_required?
     return false unless recipients.any?
 
-    games = @game_day.games.to_a
+    # Ohne die Spiele einer entschiedenen Serie: Sie bekommen nie einen
+    # geschlossenen Bericht und verhinderten sonst die Erinnerung (#1010).
+    games = @game_day.games_taking_place
     return false if games.empty?
     # Ein Spieltag mit einem noch offenen Bericht ist nicht fertig: Die
     # Erinnerung nennt alle Spiele des Tages, und der offene kommt noch.

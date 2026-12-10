@@ -1,10 +1,13 @@
 require 'test_helper'
+require_relative '../support/obsolete_series_game'
 
 # Datenquelle der Livestream-Overlays. Der Zugang läuft allein über das
 # Spieltags-Token und hebt dabei die Zehn-Minuten-Verzögerung auf, die für
 # API-Schlüssel gilt. Beides gehört festgenagelt: dass frische Ereignisse
 # durchkommen, und dass es ohne gültiges Token nichts gibt.
 class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
+  include ObsoleteSeriesGame
+
   setup do
     create(:setting)
     @user = create(:user, :admin)
@@ -540,6 +543,21 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_equal @game.id, JSON.parse(response.body)['game_id']
+  end
+
+  # Ein Spiel einer entschiedenen Serie findet nicht statt (#1010): nicht in
+  # der Auswahl des Docks und nicht vorgewählt, auch wenn es früher anfängt.
+  test 'ein entfallendes Serienspiel wird nicht vorgewaehlt und nicht angeboten' do
+    make_series_obsolete!(
+      create(:game, game_day: @game_day, home_team: create(:team, league: @league),
+                    guest_team: create(:team, league: @league), start_time: '10:00')
+    )
+
+    get '/api/v2/public/overlay/live', params: { token: @token }
+    assert_equal @game.id, JSON.parse(response.body)['game_id']
+
+    get '/api/v2/public/overlay/game_day', params: { token: @token }
+    assert_equal([@game.id], JSON.parse(response.body)['games'].map { |g| g['id'] })
   end
 
   test 'ein Spiel eines fremden Spieltags ist ueber das Token nicht erreichbar' do
