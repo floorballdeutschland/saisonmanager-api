@@ -89,8 +89,9 @@ class GameDay < ApplicationRecord
   after_save :sync_stage_to_siblings, if: -> { !syncing_stage && (saved_change_to_stage? || saved_change_to_number?) }
 
   # Der Spielplan nennt die Phase je Spiel (#1034) und ist fünf Minuten
-  # gecacht. Ohne Leerung zeigten Spielplan und Reiter bis dahin die alte
-  # Phase. Einmal je Speichern genügt: Die Geschwister (syncing_stage) liegen
+  # gecacht. Ohne Leerung zeigte der Spielplan bis dahin die alte Phase, die
+  # ungecachten Reiter (leagues/:id) aber schon die neue. Einmal je Speichern
+  # genügt: Die Geschwister (syncing_stage) liegen
   # auf derselben Nummer und damit in denselben Schlüsseln.
   after_commit :flush_schedule_caches,
                if: -> { !syncing_stage && (saved_change_to_stage? || saved_change_to_number?) }
@@ -287,7 +288,7 @@ class GameDay < ApplicationRecord
     GameDay.where(league_id:, number:).where.not(id:)
   end
 
-  # Dieselben Schlüssel wie Game#flush_league_caches. Bei einer Umnummerierung
+  # Die Spielplan-Schlüssel aus Game#flush_league_caches. Bei einer Umnummerierung
   # auch der Spieltag-Schedule der alten Nummer, aus dem das Spiel wegzieht.
   def flush_schedule_caches
     return if league_id.blank?

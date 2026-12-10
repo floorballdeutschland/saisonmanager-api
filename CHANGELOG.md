@@ -12,9 +12,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ### Neu
 
 - Phase je Spiel im öffentlichen Spielplan (#1034).
-  - `leagues/:id/schedule`, `leagues/:id/game_days/:n/schedule` und `game_days/current/schedule` liefern je Spiel `stage` (roher Wert aus #1007 oder `null`) und `game_day_title` (derselbe Text wie in den Reitern). Bisher stand dort nur die Spieltagsnummer, wer die Phase brauchte, musste jeden Spieltag einzeln abfragen.
+  - `leagues/:id/schedule`, `leagues/:id/game_days/:n/schedule`, `leagues/:id/game_days/current/schedule`, `teams/:id/matches` und `public/overlay/schedule` liefern je Spiel `stage` (roher Wert aus #1007 oder `null`) und `game_day_title` (derselbe Text wie in den Reitern). Bisher stand dort nur die Spieltagsnummer. Die Phase gab es öffentlich nur als Titel über `leagues/:id` (`game_day_titles`), roh gar nicht.
   - `games/:id` nennt im `game_day`-Objekt zusätzlich `stage`.
-  - Wer die Phase oder Nummer eines Spieltags ändert, leert jetzt die Spielplan-Caches der Liga. Sonst zeigten Spielplan und Reiter bis zu fünf Minuten die alte Phase.
+  - Wer die Phase oder Nummer eines Spieltags ändert, leert jetzt die Spielplan-Caches der Liga. Sonst zeigte der Spielplan bis zu fünf Minuten die alte Phase, während die Reiter schon die neue nannten.
 
 ## [2.12.0] - 2026-12-10
 

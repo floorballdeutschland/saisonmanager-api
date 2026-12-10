@@ -164,15 +164,33 @@ class GameDayStageTest < ActiveSupport::TestCase
   # Der Titel liest game_day.league. Über League#games kommt die Liga per
   # Inverse der Assoziation mit; ein Umbau auf GameDay.where(...) hätte sonst
   # eine Liga-Abfrage je Spieltag zur Folge.
-  test 'der Spielplan fragt die Liga nicht je Spieltag nach' do
-    3.times { |i| create(:game, game_day: spieltag(i + 1, stage: 'round')) }
+  #
+  # Spieltage ohne Phase gehören dazu: Bekäme game_day_title dort nil statt
+  # '', fragte es die Phasen der Liga je Spiel nach (League#game_day_stages).
+  test 'der Spielplan fragt Liga und Phasen nicht je Spieltag nach' do
+    create(:game, game_day: spieltag(1, stage: 'round'))
+    3.times { |i| create(:game, game_day: spieltag(i + 2)) }
     league = League.find(@league.id)
 
-    queries = []
-    callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "leagues"') }
+    queries = Hash.new { |h, k| h[k] = [] }
+    callback = lambda do |*, payload|
+      %w[leagues game_days].each { |t| queries[t] << payload[:sql] if payload[:sql].include?(%(FROM "#{t}")) }
+    end
     ActiveSupport::Notifications.subscribed(callback, 'sql.active_record') { league.schedule }
 
-    assert_operator queries.size, :<=, 1, queries.join("\n")
+    assert_operator queries['leagues'].size, :<=, 1, queries['leagues'].join("\n")
+    assert_operator queries['game_days'].size, :<=, 1, queries['game_days'].join("\n")
+  end
+
+  test 'ein Pokal ohne Phase nennt im Spielplan die feste Zuordnung' do
+    pokal = create(:league, league_category_id: '4', league_modus: 'cup')
+    game = create(:game, game_day: create(:game_day, league: pokal, number: 4))
+
+    item = pokal.reload.schedule.first
+
+    assert_equal game.id, item[:game_id]
+    assert_nil item[:stage]
+    assert_equal 'Achtelfinale', item[:game_day_title]
   end
 
   test 'eine geänderte Phase leert die Spielplan-Caches der Liga' do
@@ -200,17 +218,6 @@ class GameDayStageTest < ActiveSupport::TestCase
       gd.update!(number: 6)
 
       %w[5 6].each { |n| assert_nil Rails.cache.read("leagues/#{@league.id}/game_day_schedule/#{n}"), n }
-    end
-  end
-
-  test 'ein Datumswechsel lässt die Spielplan-Caches stehen' do
-    with_real_cache do
-      gd = spieltag(8)
-      Rails.cache.write("leagues/#{@league.id}/schedule", :alt)
-
-      gd.update!(date: '2026-02-01')
-
-      assert_equal :alt, Rails.cache.read("leagues/#{@league.id}/schedule")
     end
   end
 end

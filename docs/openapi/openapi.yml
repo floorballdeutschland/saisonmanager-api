@@ -192,8 +192,9 @@ components:
           nullable: true
           enum: [round, round_of_16, quarterfinal, semifinal, final, null]
           description: >-
-            Phase des Spieltags (#1007), gilt für alle Spieltage derselben
-            Nummer einer Liga. null, wenn keine gepflegt ist. Ein Spiel um
+            Phase des Spieltags (#1007), wird für alle Spieltage derselben
+            Nummer einer Liga gleich gehalten (bei Altbeständen kann ein
+            einzelner Spieltag abweichen). null, wenn keine gepflegt ist. Ein Spiel um
             Platz 3 liegt meist in der Phase final und ist über decides_place
             (3) zu erkennen; Playdowns und Relegation haben keinen eigenen Wert.
           example: final
@@ -201,7 +202,8 @@ components:
           type: string
           description: >-
             Beschriftung des Spieltags wie in den Reitern: die Phase
-            ("Viertelfinale", "Runde 2"), sonst bei Pokalen die feste Zuordnung,
+            ("Viertelfinale", "Runde 2"), sonst bei Pokalligen (Kategorie 3/4
+            mit Typ cup) die feste Zuordnung,
             sonst "N. Spieltag". Für Programme besser stage auswerten.
           example: Finale
         game_day_id:
@@ -262,10 +264,13 @@ components:
         decides_place:
           type: integer
           nullable: true
+          minimum: 1
+          maximum: 99
           description: >-
             Platz, den dieses Spiel entscheidet (#998): Der Sieger erhält ihn,
             der Verlierer den nächsten. 1 = Finale, 3 = Spiel um Platz 3. Nur
-            gesetzt, wenn beim Spiel gepflegt, sonst null.
+            bei Spielen ohne Gruppe und nur, wenn beim Spiel gepflegt, sonst
+            null.
           example: 3
         series_title:
           type: string
