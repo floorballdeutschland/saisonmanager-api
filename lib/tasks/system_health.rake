@@ -10,12 +10,17 @@
 # Mail; verschlechtert sie sich von warning auf critical, kommt eine weitere.
 # Eine Verbesserung löst nichts aus.
 #
+# Im selben Lauf: Ablauf des Client-Secrets für den Mailversand über Microsoft
+# Graph (SystemHealth::SecretCheck, api#771). Warnmail 30 und 7 Tage vor dem
+# Ablauf, Tageswert graph_secret_days_left. Fehlt bei Versand über Graph das
+# Ablaufdatum, einmal eine Hinweismail (Tageswert graph_secret_expiry_missing).
+#
 # Aufruf:              rake system:disk_check
 # Für Cron (täglich):  30 5 * * * docker exec saisonmanager_rails_api bundle exec rake system:disk_check RAILS_ENV=production
 # Vorschau ohne Wirkung: DRY_RUN=1 rake system:disk_check (kein Mailversand, kein Tageswert)
 
 namespace :system do
-  desc 'Prüft den Speicherplatz, schreibt den Tageswert mit und warnt per Mail bei neu überschrittener Schwelle. Optional DRY_RUN=1.'
+  desc 'Prüft Speicherplatz und Ablauf des Mail-Secrets, schreibt die Tageswerte mit und warnt per Mail bei neu überschrittener Schwelle. Optional DRY_RUN=1.'
   task disk_check: :environment do
     dry_run = ENV['DRY_RUN'].present?
 
@@ -37,6 +42,40 @@ namespace :system do
       puts "[DRY RUN] Es wäre eine Warnmail an #{SystemHealthMailer::NOTIFY_EMAIL} gegangen."
     else
       puts 'Keine Warnmail (kein neu überschrittener Schwellwert).'
+    end
+
+    # Ablauf des Graph-Secrets (api#771). Im selben Lauf, damit auf dem Server
+    # kein weiterer Cron-Eintrag nötig ist. Ein Fehler hier darf die
+    # Speicherplatz-Prüfung oben nicht ungeschehen machen, deshalb eigener
+    # rescue.
+    begin
+      secret = SystemHealth::SecretCheck.run!(notify: !dry_run, record: !dry_run)
+      if !secret[:configured]
+        puts 'Mail-Secret: Versand nicht über Graph und kein Ablaufdatum gesetzt, nichts zu prüfen.'
+      elsif secret[:missing]
+        puts 'Mail-Secret: Versand über Graph, aber GRAPH_SECRET_EXPIRES_ON fehlt oder ist ungültig (Zustand: warning).'
+        if secret[:notified]
+          puts "Hinweismail an #{SystemHealthMailer::NOTIFY_EMAIL} verschickt."
+        elsif secret[:delivery_failed]
+          puts 'Hinweismail FEHLGESCHLAGEN (Details im Log und in Sentry). Der nächste Lauf versucht es erneut.'
+        elsif dry_run
+          puts '[DRY RUN] Hinweismail nur, wenn sie nicht schon verschickt wurde.'
+        end
+      else
+        puts "Mail-Secret: gültig bis #{secret[:expires_on]}, noch #{secret[:days_left]} Tage " \
+             "(Zustand: #{secret[:status]}, vorher: #{secret[:previous_status]})"
+        if secret[:notified]
+          puts "Warnmail zum Mail-Secret an #{SystemHealthMailer::NOTIFY_EMAIL} verschickt."
+        elsif secret[:delivery_failed]
+          puts 'Warnmail zum Mail-Secret FEHLGESCHLAGEN (Details im Log und in Sentry). Der nächste Lauf versucht es erneut.'
+        elsif dry_run && SystemHealth::DailyCheck.worsened?(secret[:previous_status], secret[:status])
+          puts "[DRY RUN] Es wäre eine Warnmail zum Mail-Secret an #{SystemHealthMailer::NOTIFY_EMAIL} gegangen."
+        end
+      end
+    rescue StandardError => e
+      Rails.logger.error("system:disk_check Mail-Secret: #{e.class}: #{e.message}")
+      Sentry.capture_exception(e) if defined?(Sentry)
+      puts "Mail-Secret: Prüfung fehlgeschlagen (#{e.class})."
     end
   end
 end

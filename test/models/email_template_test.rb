@@ -38,4 +38,24 @@ class EmailTemplateTest < ActiveSupport::TestCase
 
     assert en.valid?
   end
+
+  # Über Microsoft Graph (api#771) darf der Saisonmanager nur als
+  # system@saisonmanager.de senden.
+  test 'Absender: leer oder system@saisonmanager.de, auch mit Anzeigename' do
+    ['', nil, 'system@saisonmanager.de', 'System@Saisonmanager.DE',
+     'Saisonmanager <system@saisonmanager.de>', ' system@saisonmanager.de '].each do |from|
+      template = EmailTemplate.new(mailer_class: 'UserMailer', action_name: 'reset_password', locale: 'de',
+                                   from_address: from)
+      assert template.valid?, "#{from.inspect} sollte gültig sein: #{template.errors.full_messages}"
+    end
+  end
+
+  test 'Absender: jede andere Adresse wird mit verständlicher Meldung abgelehnt' do
+    ['webmaster@floorball.de', 'Saisonmanager <noreply@saisonmanager.de>', 'kein absender <'].each do |from|
+      template = EmailTemplate.new(mailer_class: 'UserMailer', action_name: 'reset_password', locale: 'de',
+                                   from_address: from)
+      assert_not template.valid?, "#{from.inspect} sollte ungültig sein"
+      assert_includes template.errors.full_messages.join, 'Absender muss leer bleiben oder system@saisonmanager.de lauten'
+    end
+  end
 end

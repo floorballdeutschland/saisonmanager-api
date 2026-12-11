@@ -65,14 +65,30 @@ module Admin
       assert_equal 2048, logo_row['total_bytes']
     end
 
-    test 'Die Kurzfassung liefert nur den Plattenzustand' do
+    test 'Die Kurzfassung liefert nur Platten- und Secret-Zustand' do
       login(@admin)
       get '/api/v2/admin/system_health/summary'
 
       assert_response :success
       body = response.parsed_body
-      assert_equal %w[status used_percent free_bytes].sort, body.keys.sort
+      assert_equal %w[status used_percent free_bytes mail_secret].sort, body.keys.sort
       assert_includes SystemHealth::STATUSES, body['status']
+      assert_equal %w[status expires_on days_left expiry_missing].sort, body['mail_secret'].keys.sort
+    end
+
+    test 'Der Bericht nennt Versandweg und Ablauf des Graph-Secrets' do
+      login(@admin)
+      expires_on = (Date.current + 5).iso8601
+      with_env('GRAPH_SECRET_EXPIRES_ON' => expires_on) do
+        get '/api/v2/admin/system_health'
+      end
+
+      assert_response :success
+      mail = response.parsed_body['mail']
+      assert_equal expires_on, mail['secret_expires_on']
+      assert_equal 5, mail['secret_days_left']
+      assert_equal 'critical', mail['status']
+      assert_equal 'critical', response.parsed_body['status']
     end
 
     test 'Die Kurzfassung ist ebenfalls Admin-Sache' do
@@ -84,6 +100,14 @@ module Admin
     def login(user)
       post '/api/v2/login', params: { username: user.user_name, password: 'password123' }
       assert_response :success
+    end
+
+    def with_env(values)
+      saved = values.keys.to_h { |key| [key, ENV.fetch(key, nil)] }
+      values.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+      yield
+    ensure
+      saved.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
     end
   end
 end

@@ -177,6 +177,40 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Graph (api#771): Jeder Graph-Fehler wird abgefangen, auch ein dauerhafter
+  # (abgelaufenes Secret). Den meldet die Delivery Method selbst an Sentry.
+  test 'Passwort vergessen fängt jeden Graph-Fehler ab' do
+    [GraphMail::TransientError, GraphMail::AmbiguousError, GraphMail::PermanentError].each do |error_class|
+      failing = Object.new
+      failing.define_singleton_method(:deliver_now) { raise error_class, 'Graph' }
+
+      UserMailer.stub(:reset_password, ->(*, **) { failing }) do
+        assert_not @user.request_password_reset, error_class.name
+      end
+      assert_nil @user.reload.password_reset_sent_at
+    end
+  end
+
+  # Die Antwort darf nicht verraten, ob es den Benutzernamen gibt, auch dann
+  # nicht, wenn der Mailversand dauerhaft gestört ist.
+  test 'Passwort vergessen antwortet bei abgelaufenem Secret wie bei einem unbekannten Namen' do
+    failing = Object.new
+    def failing.deliver_now
+      raise GraphMail::PermanentError, 'Graph-Anmeldung abgelehnt (AADSTS7000222)'
+    end
+
+    UserMailer.stub(:reset_password, ->(*, **) { failing }) do
+      post '/api/v2/lost_password', params: { username: @user.user_name }, as: :json
+    end
+    known = [response.status, response.parsed_body]
+
+    post '/api/v2/lost_password', params: { username: 'gibt-es-nicht-771' }, as: :json
+    unknown = [response.status, response.parsed_body]
+
+    assert_equal unknown, known
+    assert_equal 200, known.first
+  end
+
   test 'Passwort vergessen für einen unbekannten Benutzernamen bleibt unauffällig' do
     assert_emails 0 do
       post '/api/v2/lost_password', params: { username: 'gibtesnicht' }, as: :json

@@ -168,10 +168,21 @@ class User < ApplicationRecord
   #
   # Net::SMTPError ist ein Modul, kein Klasse; rescue prueft mit ===, das
   # funktioniert fuer Module genauso.
+  #
+  # Versand ueber Microsoft Graph (api#771): Alle Graph-Fehler stehen in der
+  # Liste, auch GraphMail::PermanentError (abgelaufenes Secret, fehlende
+  # Rechte, falscher Absender). Das ist ein Konfigurationsfehler, der laut
+  # auffallen muss, aber das tut er schon: Die Delivery Method meldet ihn
+  # selbst an Sentry, bevor sie ihn wirft. Durchgereicht haette er zwei
+  # Nachteile: „Passwort vergessen“ antwortete mit einem Serverfehler, und
+  # zwar nur bei existierenden Benutzernamen. Solange das Secret abgelaufen
+  # ist, liesse sich so von aussen pruefen, welche Benutzernamen es gibt; die
+  # Antwort soll das ausdruecklich nicht verraten (SessionsController).
   MAIL_TRANSPORT_ERRORS = [
     Net::SMTPError, Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout,
     IOError, SocketError,
-    Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::EHOSTUNREACH, OpenSSL::SSL::SSLError
+    Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::EHOSTUNREACH, OpenSSL::SSL::SSLError,
+    GraphMail::Error
   ].freeze
 
   # --- Links zum (erstmaligen) Setzen des Passworts ------------------------
