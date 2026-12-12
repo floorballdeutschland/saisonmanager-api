@@ -944,6 +944,35 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'status', description: 'Erreichte Stufe: warning oder critical' }
       ]
     },
+    'SystemHealthMailer#secret_expiry_warning' => {
+      mailer_class: 'SystemHealthMailer',
+      action_name: 'secret_expiry_warning',
+      description: 'Frühwarnung zum Ablauf des Client-Secrets, mit dem der Saisonmanager Mails ' \
+                   'über Microsoft Graph verschickt. Läuft das Secret ab, scheitert jeder ' \
+                   'Mailversand. Verschickt der tägliche Job system:disk_check, einmal 30 Tage ' \
+                   'und einmal 7 Tage vor dem Ablauf. Empfänger wie bei der Speicherplatz-Warnung ' \
+                   '(Standard it@floorball.de, über SYSTEM_HEALTH_NOTIFY_EMAIL überschreibbar).',
+      default_subject: 'Saisonmanager: Mail-Secret gilt nur noch bis {{expires_on}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'days_left', description: 'Verbleibende Tage bis zum Ablauf (0 oder negativ: abgelaufen)' },
+        { key: 'expires_on', description: 'Ablaufdatum des Secrets (TT.MM.JJJJ)' }
+      ]
+    },
+    'SystemHealthMailer#secret_expiry_missing' => {
+      mailer_class: 'SystemHealthMailer',
+      action_name: 'secret_expiry_missing',
+      description: 'Hinweis, dass für das Client-Secret des Mailversands über Microsoft Graph kein ' \
+                   'gültiges Ablaufdatum hinterlegt ist (GRAPH_SECRET_EXPIRES_ON). Ohne Datum kann die ' \
+                   'Frühwarnung vor dem Ablauf nicht greifen. Verschickt der tägliche Job ' \
+                   'system:disk_check einmal, bis wieder ein Datum eingetragen ist. Empfänger wie bei der ' \
+                   'Speicherplatz-Warnung (Standard it@floorball.de, über SYSTEM_HEALTH_NOTIFY_EMAIL überschreibbar).',
+      default_subject: 'Saisonmanager: Ablaufdatum des Mail-Secrets fehlt',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: []
+    },
     'ApiKeyApplicationMailer#submitted_notification' => {
       mailer_class: 'ApiKeyApplicationMailer',
       action_name: 'submitted_notification',

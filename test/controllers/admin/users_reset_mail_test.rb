@@ -46,6 +46,22 @@ module Admin
       assert_includes body['message'], 'nicht versendet'
     end
 
+    # Graph (api#771): Die Mail kann angekommen sein. Der Admin soll nicht
+    # einfach erneut senden, das entwertete ihren Link.
+    test 'trigger_password_reset meldet eine unklare Zustellung eigens' do
+      login(@admin)
+      unclear = Object.new
+      def unclear.deliver_now = raise(GraphMail::AmbiguousError, 'Zustellung unklar (HTTP 504)')
+
+      UserMailer.stub(:reset_password, ->(*, **) { unclear }) do
+        post "/api/v2/admin/users/#{@managed.id}/trigger_password_reset"
+      end
+
+      assert_response :bad_gateway
+      assert_includes JSON.parse(response.body)['message'], 'Unklar'
+      assert_not_nil @managed.reload.password_reset_sent_at
+    end
+
     test 'trigger_password_reset bestätigt den erfolgreichen Versand' do
       login(@admin)
 

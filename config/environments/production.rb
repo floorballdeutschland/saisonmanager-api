@@ -1,4 +1,5 @@
 require 'active_support/core_ext/integer/time'
+require_relative '../../lib/graph_mail/transport'
 
 Rails.application.configure do
   # Settings specified here will take precedence over those in config/application.rb.
@@ -166,7 +167,11 @@ Rails.application.configure do
   config.action_mailer.perform_deliveries = true
   config.action_mailer.raise_delivery_errors = true
 
-  config.action_mailer.delivery_method = :smtp
+  # Versandweg (api#771): SMTP_ADDRESS gesetzt → Mailpit (Staging, gewinnt
+  # immer). Sonst MAIL_TRANSPORT=graph → Microsoft Graph, leer oder smtp → wie
+  # bisher Office 365 per SMTP. Ein unbekannter Wert oder fehlende GRAPH_*-Werte
+  # verhindern den Start, siehe lib/graph_mail/transport.rb.
+  config.action_mailer.delivery_method = GraphMail::Transport.delivery_method
   # SMTP-Ziel ist per ENV überschreibbar, damit Staging Mails in einen lokalen
   # Catcher (Mailpit) statt an echte Empfänger schickt. Ohne SMTP_ADDRESS bleibt
   # das produktive Office-365-Setup unverändert.

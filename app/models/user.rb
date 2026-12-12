@@ -168,10 +168,21 @@ class User < ApplicationRecord
   #
   # Net::SMTPError ist ein Modul, kein Klasse; rescue prueft mit ===, das
   # funktioniert fuer Module genauso.
+  #
+  # Versand ueber Microsoft Graph (api#771): Alle Graph-Fehler stehen in der
+  # Liste, auch GraphMail::PermanentError (abgelaufenes Secret, fehlende
+  # Rechte, falscher Absender). Das ist ein Konfigurationsfehler, der laut
+  # auffallen muss, aber das tut er schon: Die Delivery Method meldet ihn
+  # selbst an Sentry, bevor sie ihn wirft. Durchgereicht haette er zwei
+  # Nachteile: „Passwort vergessen“ antwortete mit einem Serverfehler, und
+  # zwar nur bei existierenden Benutzernamen. Solange das Secret abgelaufen
+  # ist, liesse sich so von aussen pruefen, welche Benutzernamen es gibt; die
+  # Antwort soll das ausdruecklich nicht verraten (SessionsController).
   MAIL_TRANSPORT_ERRORS = [
     Net::SMTPError, Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout,
     IOError, SocketError,
-    Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::EHOSTUNREACH, OpenSSL::SSL::SSLError
+    Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::EHOSTUNREACH, OpenSSL::SSL::SSLError,
+    GraphMail::Error
   ].freeze
 
   # --- Links zum (erstmaligen) Setzen des Passworts ------------------------
@@ -277,9 +288,24 @@ class User < ApplicationRecord
     token ? deliver_reset_information(token) : false
   end
 
+  # Nach einem gescheiterten Versand true, wenn offen ist, ob die Mail doch
+  # ankam (GraphMail::AmbiguousError). Der Aufrufer kann das anders melden als
+  # „nicht versendet“: Ein erneuter Versand machte den Link der vielleicht
+  # angekommenen Mail ungültig.
+  attr_reader :reset_delivery_unclear
+
   def deliver_reset_information(token)
+    @reset_delivery_unclear = false
     UserMailer.reset_password(self, token).deliver_now
     true
+  rescue GraphMail::AmbiguousError => e
+    # Die Mail kann angekommen sein. Die Sperre gegen schnelles Nachfordern
+    # bleibt deshalb stehen: Ein zweites „Passwort vergessen“ stellte sonst
+    # einen neuen Link aus und entwertete den der ersten Mail. Gemeldet hat
+    # den Fehler schon die Delivery Method.
+    Rails.logger.error("Passwort-Reset-Mail: Zustellung unklar – User #{id}: #{e.message}")
+    @reset_delivery_unclear = true
+    false
   rescue *MAIL_TRANSPORT_ERRORS => e
     Rails.logger.error(
       "Passwort-Reset-Mail fehlgeschlagen (Transport) – User #{id}: #{e.class}: #{e.message}"
