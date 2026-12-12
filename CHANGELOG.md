@@ -12,15 +12,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ### Neu
 
 - Mailversand über Microsoft Graph statt SMTP Basic Auth (#771). Microsoft schaltet Basic Auth für SMTP Ende Dezember 2026 standardmäßig ab.
-  - Umschaltung per `MAIL_TRANSPORT=graph` in der `.env` der API, dazu `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET`, `GRAPH_SENDER` und `GRAPH_SECRET_EXPIRES_ON`. Ohne `MAIL_TRANSPORT` bleibt alles beim bisherigen SMTP-Versand. Fehlt einer der vier Zugangswerte oder ist `MAIL_TRANSPORT` unbekannt, startet die API nicht. Ein fehlendes Ablaufdatum verhindert den Start nicht, es wird gemeldet. Mailpit im Staging (`SMTP_ADDRESS`) hat immer Vorrang.
+  - Umschaltung per `MAIL_TRANSPORT=graph` in der `.env` der API, dazu `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET`, `GRAPH_SENDER` und `GRAPH_SECRET_EXPIRES_ON`. Ohne `MAIL_TRANSPORT` bleibt alles beim bisherigen SMTP-Versand. Fehlt einer der vier Zugangswerte, ist `MAIL_TRANSPORT` unbekannt oder nennt `GRAPH_SENDER` eine andere Adresse als `system@saisonmanager.de`, startet die API nicht. Ein fehlendes Ablaufdatum verhindert den Start nicht, es wird gemeldet. Mailpit im Staging (`SMTP_ADDRESS`) hat immer Vorrang.
   - Die Mail geht unverändert als MIME raus, mit Bcc, Anhängen, Kalenderdatei und Message-ID. Eine Kopie liegt in den Gesendeten Elementen von `system@saisonmanager.de`.
-  - Fehler werden nach Schritt unterschieden: Ist sicher nichts verschickt (Graph nicht erreichbar, 429, 503), wird gleich bis zu zweimal und dann im Zustellauftrag wiederholt. Damit wiederholen jetzt auch die synchronen Versandwege. Ist die Zustellung unklar (Zeitüberschreitung beim Warten auf die Antwort, 500, 502, 504), wird nicht wiederholt, damit keine Mail doppelt rausgeht; Sentry meldet die Message-ID zum Nachsehen. Dauerhafte Fehler (abgelaufenes Secret, fehlendes Recht, falscher Absender) gehen sofort an Sentry.
+  - Fehler werden nach Schritt unterschieden: Ist sicher nichts verschickt (Graph nicht erreichbar, 429, 503), wird gleich bis zu zweimal und dann im Zustellauftrag wiederholt. Damit wiederholen jetzt auch die synchronen Versandwege. Bricht die Verbindung ab, bevor die Anfrage ganz hochgeladen ist, gilt das ebenfalls als sicher nicht verschickt. Ist die Zustellung unklar (Zeitüberschreitung beim Warten auf die Antwort, 500, 502, 504), wird nicht wiederholt, damit keine Mail doppelt rausgeht; Sentry meldet die Message-ID zum Nachsehen.
+  - Bei unklarer Zustellung bleibt der verschickte Link gültig und wird nicht gleich ein zweites Mal verschickt: „Bestätigungsmail erneut senden“ beim Transfer behält den neuen Link und drosselt, „Passwort vergessen“ und der Passwort-Reset aus der Verwaltung behalten die Sperre gegen schnelles Nachfordern, der Highlight-Link aus dem Tabletmodus und die Scan-Erinnerung gelten als verschickt. Die Verwaltung meldet „unklar“ statt „nicht versendet“.
+  - Ein Versandfehler bei der Erinnerung an den Beobachtungsbogen geht jetzt auch an Sentry. Dauerhafte Fehler (abgelaufenes Secret, fehlendes Recht, falscher Absender) gehen sofort an Sentry.
   - „Passwort vergessen“ antwortet auch bei gestörtem Mailversand wie bei einem unbekannten Benutzernamen, verrät also nicht, ob es ein Konto gibt.
 - Frühwarnung zum Ablauf des Graph-Secrets (#771). Der tägliche Lauf `system:disk_check` schickt 30 und 7 Tage vor dem Ablauf eine Warnmail, bei Versand über Graph ohne gültiges Ablaufdatum einmal einen Hinweis. Der Systemzustand zeigt das Ablaufdatum, ab 7 Tagen vorher erscheint der Hinweisstreifen für Admins.
 
 ### Verbessert
 
-- Mailvorlagen nehmen als Absender nur noch `system@saisonmanager.de` oder leer an (#771). Ein anderer Absender ließe jede Mail der Vorlage scheitern.
+- Mailvorlagen nehmen als Absender nur noch `system@saisonmanager.de` oder leer an (#771), auch keine Liste mehrerer Adressen. Ein anderer Absender ließe jede Mail der Vorlage scheitern.
 
 ## [2.13.1] - 2026-12-10
 

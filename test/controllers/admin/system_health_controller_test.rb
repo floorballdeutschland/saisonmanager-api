@@ -76,6 +76,24 @@ module Admin
       assert_equal %w[status expires_on days_left expiry_missing].sort, body['mail_secret'].keys.sort
     end
 
+    # Der Platten-Streifen liest `status`, der Secret-Streifen `mail_secret`.
+    # Ein kritisches Secret darf den Platten-Streifen nicht auslösen.
+    test 'Die Kurzfassung trennt Platte und Secret' do
+      login(@admin)
+      disk = { status: 'ok', used_percent: 12.5, free_bytes: 1024 }
+      with_env('GRAPH_SECRET_EXPIRES_ON' => (Date.current + 5).iso8601) do
+        SystemHealth.stub(:uploads_disk, disk) { get '/api/v2/admin/system_health/summary' }
+      end
+
+      assert_response :success
+      body = response.parsed_body
+      assert_equal 'ok', body['status']
+      assert_in_delta 12.5, body['used_percent']
+      assert_equal 'critical', body['mail_secret']['status']
+      assert_equal 5, body['mail_secret']['days_left']
+      assert_equal (Date.current + 5).iso8601, body['mail_secret']['expires_on']
+    end
+
     test 'Der Bericht nennt Versandweg und Ablauf des Graph-Secrets' do
       login(@admin)
       expires_on = (Date.current + 5).iso8601

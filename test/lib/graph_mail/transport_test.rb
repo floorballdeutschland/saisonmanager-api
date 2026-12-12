@@ -43,6 +43,16 @@ class GraphMailTransportTest < ActiveSupport::TestCase
     end
   end
 
+  # Mailer und Vorlagen senden als system@. Ein anderer GRAPH_SENDER ließe die
+  # API starten, und danach scheiterte jede Mail an der Absenderprüfung.
+  test 'ein anderer GRAPH_SENDER verhindert den Start' do
+    error = assert_raises(GraphMail::ConfigurationError) do
+      GraphMail::Transport.delivery_method(GRAPH_ENV.merge('GRAPH_SENDER' => 'noreply@saisonmanager.de'))
+    end
+    assert_match 'system@saisonmanager.de', error.message
+    assert_equal :graph, GraphMail::Transport.delivery_method(GRAPH_ENV.merge('GRAPH_SENDER' => ' System@Saisonmanager.de '))
+  end
+
   test 'ein ungültiger Absender verhindert den Start, das Secret steht in keiner Meldung' do
     error = assert_raises(GraphMail::ConfigurationError) do
       GraphMail::Transport.delivery_method(GRAPH_ENV.merge('GRAPH_SENDER' => 'system'))

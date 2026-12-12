@@ -167,8 +167,6 @@ class SystemHealthTest < ActiveSupport::TestCase
     SystemHealth.stub(:disk_usage, usage, &block)
   end
 
-  # In Produktion ist raise_delivery_errors aktiv, ein SMTP-Aussetzer schlägt bei
-  # deliver_now also sofort auf. Genau das wird hier nachgestellt.
   # --- Ablauf des Graph-Secrets (api#771) ---------------------------------
 
   test 'Ampel des Secrets nach Resttagen' do
@@ -288,6 +286,34 @@ class SystemHealthTest < ActiveSupport::TestCase
     end
   end
 
+  # DRY_RUN=1 rake system:disk_check: Schriebe die Vorschau den Tageswert, sähe
+  # der echte Lauf danach keine Verschlechterung mehr, und die Warnmail käme nie.
+  test 'Secret: Vorschau ohne Mail und ohne Tageswert, der echte Lauf warnt danach' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2027-01-20') do
+      preview = SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), notify: false, record: false)
+
+      assert_equal 'warning', preview[:status]
+      assert_not preview[:notified]
+      assert_empty ActionMailer::Base.deliveries
+      assert_nil DailyMetric.find_by(metric_key: SystemHealth::SECRET_METRIC_KEY)
+
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1))[:notified]
+    end
+  end
+
+  test 'Secret: Vorschau bei fehlendem Datum ohne Mail und ohne Merker' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => nil) do
+      preview = SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), delivery_method: :graph,
+                                               notify: false, record: false)
+
+      assert preview[:missing]
+      assert_empty ActionMailer::Base.deliveries
+      assert_nil DailyMetric.find_by(metric_key: SystemHealth::SECRET_MISSING_METRIC_KEY)
+
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), delivery_method: :graph)[:notified]
+    end
+  end
+
   test 'Gesamtzustand ist der schlechtere aus Platte und Secret' do
     assert_equal 'critical', SystemHealth.overall_status({ status: 'ok' }, { status: 'critical' })
     assert_equal 'warning', SystemHealth.overall_status({ status: 'warning' }, { status: 'ok' })
@@ -303,6 +329,8 @@ class SystemHealthTest < ActiveSupport::TestCase
     saved.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
   end
 
+  # In Produktion ist raise_delivery_errors aktiv, ein SMTP-Aussetzer schlägt bei
+  # deliver_now also sofort auf. Genau das wird hier nachgestellt.
   def with_failing_delivery(&block)
     mail = Object.new
     mail.define_singleton_method(:deliver_now) { raise Net::SMTPServerBusy, 'Postfach nicht erreichbar' }

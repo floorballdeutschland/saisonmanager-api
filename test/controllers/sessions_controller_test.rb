@@ -181,14 +181,44 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
   # (abgelaufenes Secret). Den meldet die Delivery Method selbst an Sentry.
   test 'Passwort vergessen fängt jeden Graph-Fehler ab' do
     [GraphMail::TransientError, GraphMail::AmbiguousError, GraphMail::PermanentError].each do |error_class|
+      @user.update_columns(password_reset_sent_at: nil)
       failing = Object.new
       failing.define_singleton_method(:deliver_now) { raise error_class, 'Graph' }
 
       UserMailer.stub(:reset_password, ->(*, **) { failing }) do
         assert_not @user.request_password_reset, error_class.name
       end
-      assert_nil @user.reload.password_reset_sent_at
     end
+  end
+
+  # Sicher nicht verschickt: Die Sperre gegen schnelles Nachfordern fällt,
+  # damit ein zweiter Versuch sofort geht.
+  test 'Passwort vergessen hebt die Sperre auf, wenn die Mail sicher nicht rausging' do
+    [GraphMail::TransientError, GraphMail::PermanentError].each do |error_class|
+      failing = Object.new
+      failing.define_singleton_method(:deliver_now) { raise error_class, 'Graph' }
+
+      UserMailer.stub(:reset_password, ->(*, **) { failing }) { @user.request_password_reset }
+
+      assert_nil @user.reload.password_reset_sent_at, error_class.name
+      assert_not @user.reset_delivery_unclear
+    end
+  end
+
+  # Zustellung unklar: Die Mail kann angekommen sein. Ein zweites „Passwort
+  # vergessen“ darf ihren Link nicht entwerten, die Sperre bleibt also.
+  test 'Passwort vergessen behält die Sperre, wenn die Zustellung unklar ist' do
+    failing = Object.new
+    failing.define_singleton_method(:deliver_now) { raise GraphMail::AmbiguousError, 'unklar' }
+
+    UserMailer.stub(:reset_password, ->(*, **) { failing }) { @user.request_password_reset }
+
+    assert_not_nil @user.reload.password_reset_sent_at
+    assert @user.reset_delivery_unclear
+    digest = @user.password_reset_token_digest
+
+    assert_not @user.request_password_reset
+    assert_equal digest, @user.reload.password_reset_token_digest, 'der erste Link bleibt gültig'
   end
 
   # Die Antwort darf nicht verraten, ob es den Benutzernamen gibt, auch dann

@@ -85,6 +85,26 @@ class TabletHighlightLinksTest < ActiveSupport::TestCase
     assert_equal 1, @anfrage.send_attempts
   end
 
+  # Graph (api#771): Bei unklarer Zustellung bleibt die Anfrage als verschickt
+  # stehen. Sonst ginge dieselbe Mail mit jedem Lauf erneut raus.
+  test 'unklare Zustellung: Anfrage bleibt verschickt, kein zweiter Versand' do
+    @broadcast.update!(vod_duration_seconds: 7200)
+    aufrufe = 0
+    TabletHighlightMailer.stub(:calibration_link, lambda { |*, **|
+      aufrufe += 1
+      raise GraphMail::AmbiguousError, 'Zustellung unklar (HTTP 504)'
+    }) do
+      lauf = TabletHighlightLinks.new(now: @now).run
+      assert_match(/Zustellung unklar/, lauf.probleme.first)
+      TabletHighlightLinks.new(now: @now + 5.minutes).run
+    end
+
+    assert_equal 1, aufrufe
+    @anfrage.reload
+    assert_not_nil @anfrage.sent_at
+    assert_equal 0, @anfrage.send_attempts
+  end
+
   test 'Fehler nach der Annahme: der nächste Lauf schickt DENSELBEN Link' do
     @broadcast.update!(vod_duration_seconds: 7200)
     erster_token = nil

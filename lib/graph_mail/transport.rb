@@ -19,6 +19,13 @@ module GraphMail
     # (SystemHealth::SecretCheck).
     REQUIRED_ENV = %w[GRAPH_TENANT_ID GRAPH_CLIENT_ID GRAPH_CLIENT_SECRET GRAPH_SENDER].freeze
 
+    # Der eine Absender aller Mails. ApplicationMailer setzt ihn als From,
+    # EmailTemplate lässt in Vorlagen nur ihn zu, und GRAPH_SENDER muss ihn
+    # nennen: Die App darf nur als dieses Postfach senden, und die Delivery
+    # Method lehnt jeden anderen Absender ab. Stünde in GRAPH_SENDER etwas
+    # anderes, startete die API, und jede Mail scheiterte.
+    SYSTEM_SENDER = 'system@saisonmanager.de'.freeze
+
     module_function
 
     # :smtp oder :graph.
@@ -56,9 +63,11 @@ module GraphMail
               "MAIL_TRANSPORT=graph, aber es fehlen: #{missing.join(', ')}. Werte in die .env der API eintragen."
       end
 
-      return if env['GRAPH_SENDER'].to_s.strip.match?(/\A[^@\s]+@[^@\s]+\z/)
+      return if env['GRAPH_SENDER'].to_s.strip.casecmp?(SYSTEM_SENDER)
 
-      raise ConfigurationError, 'GRAPH_SENDER ist keine Mailadresse.'
+      raise ConfigurationError,
+            "GRAPH_SENDER=#{env['GRAPH_SENDER'].to_s.strip.inspect} weicht vom Absender aller Mails ab. " \
+            "Erlaubt ist nur #{SYSTEM_SENDER}."
     end
 
     # Einstellungen für die Delivery Method. Wird bei der Registrierung gelesen,
