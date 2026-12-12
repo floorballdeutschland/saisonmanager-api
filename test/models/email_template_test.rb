@@ -58,4 +58,19 @@ class EmailTemplateTest < ActiveSupport::TestCase
       assert_includes template.errors.full_messages.join, 'Absender muss leer bleiben oder system@saisonmanager.de lauten'
     end
   end
+
+  # Mail::Address läse hier nur die erste Adresse. Die Delivery Method verlangt
+  # aber genau einen Absender, jede Mail der Vorlage scheiterte.
+  test 'Absender: mehrere Adressen werden abgelehnt, auch wenn die erste stimmt' do
+    ['system@saisonmanager.de, andere@example.org', 'system@saisonmanager.de, system@saisonmanager.de'].each do |from|
+      template = EmailTemplate.new(mailer_class: 'UserMailer', action_name: 'reset_password', locale: 'de',
+                                   from_address: from)
+      assert_not template.valid?, "#{from.inspect} sollte ungültig sein"
+    end
+  end
+
+  test 'Absender: Vorlage, Mailer und Graph meinen dieselbe Adresse' do
+    assert_equal GraphMail::Transport::SYSTEM_SENDER, EmailTemplate.allowed_from_address
+    assert_equal GraphMail::Transport::SYSTEM_SENDER, ApplicationMailer.default[:from]
+  end
 end

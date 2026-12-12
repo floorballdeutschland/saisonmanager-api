@@ -232,6 +232,11 @@ module Admin
       # nie ankommt.
       if @managed_user.send_reset_information
         render json: { success: true }
+      elsif @managed_user.reset_delivery_unclear
+        render json: { success: false,
+                       message: 'Unklar, ob die Reset-Mail angekommen ist. Bitte erst beim Empfänger nachfragen: ' \
+                                'Ein erneuter Versand macht den Link der ersten Mail ungültig.' },
+               status: :bad_gateway
       else
         render json: { success: false, message: 'Die Reset-Mail konnte nicht versendet werden. Bitte später erneut versuchen.' },
                status: :bad_gateway

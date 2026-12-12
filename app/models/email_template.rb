@@ -18,7 +18,7 @@ class EmailTemplate < ApplicationRecord
   # hat für kein anderes ein Recht. Ein anderer Absender in einer Vorlage
   # ließe jede Mail dieser Vorlage scheitern. Leer heißt: Standard-Absender.
   def self.allowed_from_address
-    ApplicationMailer.default[:from]
+    GraphMail::Transport::SYSTEM_SENDER
   end
 
   # Findet die Vorlage für (Mailer, Action, Sprache). Fällt auf die Default-
@@ -42,12 +42,15 @@ class EmailTemplate < ApplicationRecord
     return if from_address.blank?
 
     allowed = self.class.allowed_from_address
-    address = begin
-      Mail::Address.new(from_address.strip).address.to_s
+    # AddressList statt Address: Address liest bei „a@x, b@y“ nur die erste
+    # Adresse und ließe die zweite durch. Die Delivery Method verlangt aber
+    # genau einen Absender, jede Mail der Vorlage scheiterte dann.
+    addresses = begin
+      Mail::AddressList.new(from_address.strip).addresses.map { |entry| entry.address.to_s }
     rescue Mail::Field::ParseError
-      nil
+      []
     end
-    return if address.present? && address.casecmp?(allowed)
+    return if addresses.size == 1 && addresses.first.casecmp?(allowed)
 
     # :base statt :from_address: Ohne Attribut-Übersetzung stünde sonst
     # „From address muss …“ in der Meldung, die die Admin-Maske anzeigt.

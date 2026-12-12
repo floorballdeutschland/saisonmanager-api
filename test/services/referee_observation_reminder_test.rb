@@ -106,6 +106,19 @@ class RefereeObservationReminderTest < ActiveSupport::TestCase
     assert_not_nil assignment.reload.observation_reminder_sent_at
   end
 
+  # Die Erinnerung wird nicht nachgeholt, also muss der Fehler in Sentry stehen.
+  test 'ein Versandfehler geht an Sentry' do
+    assignment = assignment_for(kickoff: 2.hours.ago)
+    reported = []
+    RefereeMailer.stub :observation_due, ->(*) { raise GraphMail::TransientError, 'Graph weg' } do
+      Sentry.stub(:capture_exception, ->(error, *) { reported << error.class }) do
+        RefereeObservationReminder.new(assignment).notify(deliver_now: true)
+      end
+    end
+
+    assert_equal [GraphMail::TransientError], reported
+  end
+
   private
 
   def game_at(kickoff)

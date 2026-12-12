@@ -379,6 +379,15 @@ module Admin
       previous_digest = tr.player_confirmation_token_digest
       begin
         TransferRequestMailer.player_confirmation_request(tr).deliver_now
+      rescue GraphMail::AmbiguousError
+        # Die Mail mit dem NEUEN Link kann angekommen sein. Der neue Digest
+        # bleibt deshalb stehen, und die Drossel greift wie nach einem
+        # Versand, sonst ginge mit dem nächsten Klick eine zweite Mail raus
+        # und der Link der ersten wäre tot. Gemeldet hat die Delivery Method.
+        tr.update!(player_confirmation_resent_at: Time.current, player_confirmation_resent_by: current_user.id)
+        return render json: { error: 'Unklar, ob die E-Mail angekommen ist. Bitte bei der Person nachfragen, ' \
+                                     'bevor du sie erneut sendest: Ein neuer Versand macht den Link ungültig.' },
+                      status: :bad_gateway
       rescue StandardError => e
         tr.update_columns(player_confirmation_token_digest: previous_digest)
         Sentry.capture_exception(e) if defined?(Sentry)

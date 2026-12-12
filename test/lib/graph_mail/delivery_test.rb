@@ -245,6 +245,155 @@ class GraphMailDeliveryTest < ActiveSupport::TestCase
     assert_equal [GraphMail::AmbiguousError, GraphMail::PermanentError], reported
   end
 
+  # Attrappe für Net::HTTP: Die Verbindung steht, `request` macht, was der
+  # Block vorgibt. webmock liest den Stream immer ganz, bevor es einen Fehler
+  # wirft; ein Abriss mitten im Hochladen lässt sich nur so nachstellen.
+  def connection_with(&on_request)
+    connection = Object.new
+    %i[use_ssl= open_timeout= write_timeout= read_timeout= max_retries=].each do |setter|
+      connection.define_singleton_method(setter) { |_value| nil }
+    end
+    connection.define_singleton_method(:start) { nil }
+    connection.define_singleton_method(:started?) { true }
+    connection.define_singleton_method(:finish) { nil }
+    connection.define_singleton_method(:request, &on_request)
+    connection
+  end
+
+  test 'Abriss mitten im Hochladen ist vorübergehend, die Anfrage war unvollständig' do
+    stub_token
+    GraphMail::Token.fetch(SETTINGS)
+    [Errno::EPIPE, Errno::ECONNRESET, OpenSSL::SSL::SSLError].each do |error_class|
+      connection = connection_with do |request|
+        request.body_stream.read(16)
+        raise error_class
+      end
+      instance, pauses = delivery
+
+      Net::HTTP.stub(:new, connection) do
+        assert_raises(GraphMail::TransientError, error_class.name) { instance.deliver!(sample_mail) }
+      end
+      assert_equal 2, pauses.size, 'zwei kurze Wiederholungen erwartet'
+    end
+  end
+
+  test 'Abriss nach dem letzten Byte ist unklar' do
+    stub_token
+    GraphMail::Token.fetch(SETTINGS)
+    connection = connection_with do |request|
+      request.body_stream.read
+      raise Errno::ECONNRESET
+    end
+
+    Net::HTTP.stub(:new, connection) do
+      assert_raises(GraphMail::AmbiguousError) { delivery.first.deliver!(sample_mail) }
+    end
+  end
+
+  test 'die Anfrage meldet ihre Länge, sonst lehnt Net::HTTP den Stream ab' do
+    stub_token
+    stub_request(:post, SEND_URL).to_return(status: 202)
+    mail = sample_mail
+
+    delivery.first.deliver!(mail)
+
+    assert_requested(:post, SEND_URL) do |request|
+      request.headers['Content-Length'].to_i == request.body.bytesize &&
+        sent_mime(request).message_id == mail.message_id
+    end
+  end
+
+  test 'ein unerwarteter Fehler ist vor dem Senden dauerhaft, danach unklar' do
+    stub_token
+    GraphMail::Token.fetch(SETTINGS)
+    before = connection_with { |_request| raise ArgumentError, 'kaputter Kopf' }
+    Net::HTTP.stub(:new, before) do
+      assert_raises(GraphMail::PermanentError) { delivery.first.deliver!(sample_mail) }
+    end
+
+    stub_request(:post, SEND_URL).to_raise(Zlib::DataError)
+    assert_raises(GraphMail::AmbiguousError) { delivery.first.deliver!(sample_mail) }
+  end
+
+  test 'sonstige Statuscodes und kaputte Antworten sind unklar' do
+    [->(stub) { stub.to_return(status: 302) }, ->(stub) { stub.to_raise(Net::HTTPBadResponse) }].each do |outcome|
+      WebMock.reset!
+      GraphMail::Token.reset!
+      stub_token
+      send = outcome.call(stub_request(:post, SEND_URL))
+
+      assert_raises(GraphMail::AmbiguousError) { delivery.first.deliver!(sample_mail) }
+      assert_requested send, times: 1
+    end
+  end
+
+  test 'Retry-After als HTTP-Datum, in der Vergangenheit und unlesbar' do
+    now = Time.now
+    {
+      (now + 3).httpdate => [3, 4],
+      (now - 60).httpdate => [0, 0],
+      'demnächst' => [GraphMail::Delivery::DEFAULT_INLINE_WAIT, GraphMail::Delivery::DEFAULT_INLINE_WAIT]
+    }.each do |header, (min, max)|
+      WebMock.reset!
+      GraphMail::Token.reset!
+      stub_token
+      stub_request(:post, SEND_URL).to_return(status: 429, headers: { 'Retry-After' => header }).then.to_return(status: 202)
+      instance, pauses = delivery
+
+      instance.deliver!(sample_mail)
+
+      assert_equal 1, pauses.size, header
+      assert_includes min..max, pauses.first, header
+    end
+  end
+
+  # Der wahrscheinlichste Ernstfall: Das Secret ist abgelaufen. Mehrere
+  # Aufrufer fangen Versandfehler ab, Sentry ist dann das einzige Signal.
+  test 'abgelaufenes Secret: dauerhaft, ohne Versandanfrage, ohne Pause, an Sentry' do
+    stub_request(:post, TOKEN_URL).to_return(
+      status: 401, body: { error: 'invalid_client', error_codes: [7_000_222] }.to_json
+    )
+    send = stub_request(:post, SEND_URL).to_return(status: 202)
+    reported = []
+    instance, pauses = delivery
+
+    Sentry.stub(:initialized?, true) do
+      Sentry.stub(:capture_exception, ->(error, *) { reported << error }) do
+        error = assert_raises(GraphMail::PermanentError) { instance.deliver!(sample_mail) }
+        assert_match 'AADSTS7000222', error.message
+      end
+    end
+
+    assert_not_requested send
+    assert_empty pauses
+    assert_equal [GraphMail::PermanentError], reported.map(&:class)
+  end
+
+  test 'jeder dauerhafte und unklare Fall geht an Sentry' do
+    cases = {
+      'zweimal 401' => [->(stub) { stub.to_return(status: 401) }, GraphMail::PermanentError],
+      '403' => [->(stub) { stub.to_return(status: 403) }, GraphMail::PermanentError],
+      'ReadTimeout' => [->(stub) { stub.to_raise(Net::ReadTimeout) }, GraphMail::AmbiguousError],
+      '500' => [->(stub) { stub.to_return(status: 500) }, GraphMail::AmbiguousError]
+    }
+
+    cases.each do |label, (outcome, error_class)|
+      WebMock.reset!
+      GraphMail::Token.reset!
+      stub_token
+      outcome.call(stub_request(:post, SEND_URL))
+      reported = []
+
+      Sentry.stub(:initialized?, true) do
+        Sentry.stub(:capture_exception, ->(error, *) { reported << error.class }) do
+          assert_raises(error_class, label) { delivery.first.deliver!(sample_mail) }
+        end
+      end
+
+      assert_equal [error_class], reported, label
+    end
+  end
+
   test 'kein Token: vorübergehend ohne Versandanfrage' do
     stub_request(:post, TOKEN_URL).to_return(status: 503)
     send = stub_request(:post, SEND_URL).to_return(status: 202)

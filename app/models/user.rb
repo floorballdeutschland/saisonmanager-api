@@ -288,9 +288,24 @@ class User < ApplicationRecord
     token ? deliver_reset_information(token) : false
   end
 
+  # Nach einem gescheiterten Versand true, wenn offen ist, ob die Mail doch
+  # ankam (GraphMail::AmbiguousError). Der Aufrufer kann das anders melden als
+  # „nicht versendet“: Ein erneuter Versand machte den Link der vielleicht
+  # angekommenen Mail ungültig.
+  attr_reader :reset_delivery_unclear
+
   def deliver_reset_information(token)
+    @reset_delivery_unclear = false
     UserMailer.reset_password(self, token).deliver_now
     true
+  rescue GraphMail::AmbiguousError => e
+    # Die Mail kann angekommen sein. Die Sperre gegen schnelles Nachfordern
+    # bleibt deshalb stehen: Ein zweites „Passwort vergessen“ stellte sonst
+    # einen neuen Link aus und entwertete den der ersten Mail. Gemeldet hat
+    # den Fehler schon die Delivery Method.
+    Rails.logger.error("Passwort-Reset-Mail: Zustellung unklar – User #{id}: #{e.message}")
+    @reset_delivery_unclear = true
+    false
   rescue *MAIL_TRANSPORT_ERRORS => e
     Rails.logger.error(
       "Passwort-Reset-Mail fehlgeschlagen (Transport) – User #{id}: #{e.class}: #{e.message}"
