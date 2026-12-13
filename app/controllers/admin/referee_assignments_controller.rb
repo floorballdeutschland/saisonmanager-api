@@ -133,6 +133,7 @@ module Admin
       # Rückfall die globalen Einstellungen.
       durations = games.map { |g| g.game_day.league }.compact.uniq
                        .to_h { |l| [l.id, l.effective_game_duration_minutes] }
+      same_day = club_level_view? ? {} : same_day_for_games(games)
 
       render json: games.map { |g|
         a = g.referee_assignment
@@ -186,6 +187,11 @@ module Admin
           # in RefereeDayAssignments.
           arena_id: g.game_day.arena_id,
           duration_minutes: durations[g.game_day.league_id],
+          # Andere Ansetzungen des Tages für die hier angesetzten Personen, je
+          # Person. Die Kandidatenliste bringt dasselbe, lädt aber erst beim
+          # Klick ins Feld; ohne diese Angabe sähe eine gespeicherte Ansetzung
+          # einen später entstandenen Konflikt erst nach dem Klick.
+          same_day_assignments: same_day[g.id] || {},
           arena_postcode: g.game_day.arena&.postcode,
           arena_city: g.game_day.arena&.city,
           club: g.game_day.club&.name,
@@ -798,6 +804,17 @@ module Admin
         date:, referee_ids: referees.map(&:id), target_game: game,
         detail_go_ids: assigner_scope_go_ids
       ).by_referee
+    end
+
+    # Wie #same_day_assignments, für alle Spiele der Liste mit angesetzten
+    # Personen auf einmal (eine Abfrage).
+    def same_day_for_games(games)
+      people = games.each_with_object({}) do |g, h|
+        a = g.referee_assignment
+        ids = [a&.referee1_id, a&.referee2_id, a&.coach_id].compact.uniq
+        h[g.id] = ids if ids.any?
+      end
+      RefereeDayAssignments.for_games(games, people, detail_go_ids: assigner_scope_go_ids)
     end
 
     # Samstag des Spielwochenendes für ein Datum: So → Vortag (Sa),

@@ -402,7 +402,7 @@ module Admin
       get "/api/v2/admin/referee_assignments/available?date=#{date}&game_id=#{target.id}"
 
       entry = response.parsed_body.find { |r| r['id'] == referee.id }
-      assert_equal [{ 'role' => 'referee2', 'status' => 'tentative', 'restricted' => true }],
+      assert_equal [{ 'status' => 'tentative', 'restricted' => true }],
                    entry['same_day_assignments']
     end
 
@@ -435,6 +435,25 @@ module Admin
       entry = response.parsed_body.find { |g| g['id'] == game.id }
       assert_equal game.game_day.arena_id, entry['arena_id']
       assert_equal 75, entry['duration_minutes']
+    end
+
+    test 'games liefert die anderen Ansetzungen des Tages fuer die angesetzten Personen' do
+      sa = create(:state_association, referee_assignment_enabled: true)
+      go = create(:game_operation, state_association_id: sa.id)
+      game = assignable_game(go)
+      game.update!(start_time: '10:00')
+      elsewhere = assignable_game(go) # eigener Spieltag, eigene Halle, selbes Datum
+      elsewhere.update!(start_time: '18:00')
+      referee = create(:referee)
+      RefereeAssignment.create!(game: game, referee1_id: referee.id, status: 'tentative')
+      RefereeAssignment.create!(game: elsewhere, referee2_id: referee.id, status: 'tentative')
+
+      login(create(:user, :assigner_scoped, game_operation_id: go.id))
+      get '/api/v2/admin/referee_assignments/games'
+
+      entry = response.parsed_body.find { |g| g['id'] == game.id }
+      hints = entry['same_day_assignments'][referee.id.to_s]
+      assert_equal([[elsewhere.id, 'other_arena']], hints.map { |h| [h['game_id'], h['kind']] })
     end
 
     # Nach einem Merge bleibt der aufgeloeste Datensatz bestehen; er darf nicht

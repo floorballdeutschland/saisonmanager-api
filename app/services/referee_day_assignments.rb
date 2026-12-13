@@ -16,23 +16,62 @@
 # der Hallenbelegungsprüfung (GameScheduleConflicts).
 #
 # Sichtbarkeit: Details (Spiel, Anpfiff, Halle, Einstufung) gibt es nur, wenn
-# die andere Ansetzung veröffentlicht ist – dann steht sie ohnehin öffentlich
-# im Spielplan – oder das Spiel im Bereich des Ansetzers liegt. Eine vorläufige
-# Ansetzung eines fremden Bereichs erscheint nur als `restricted`, ohne Spiel,
-# Halle und Einstufung.
+# das Spiel im Bereich des Ansetzers liegt oder die Person dort veröffentlicht
+# als Schiri 1/2 steht – dann steht sie ohnehin öffentlich im Spielplan
+# (nominated_referee_string). Der Coach steht dort nicht; sein Einsatz in einem
+# fremden Bereich bleibt deshalb auch veröffentlicht ohne Details. Alles
+# andere erscheint nur als `restricted`, ohne Spiel, Halle, Einstufung und
+# Rolle.
 class RefereeDayAssignments
   ROLES = { referee1_id: 'referee1', referee2_id: 'referee2', coach_id: 'coach' }.freeze
+  STATUSES = %w[tentative published].freeze
+
+  # Für viele Zielspiele auf einmal (Spieleliste der Ansetzung): eine Abfrage
+  # für alle Tage statt einer je Spiel.
+  #
+  # people_by_game: { game_id => [referee_id, …] } – die Personen, die im
+  #                 jeweiligen Spiel angesetzt sind
+  # Ergebnis:       { game_id => { referee_id => [Eintrag, …] } }, nur Spiele
+  #                 mit Einträgen
+  def self.for_games(games, people_by_game, detail_go_ids:)
+    targets = games.select { |g| people_by_game[g.id].present? && g.game_day&.date.present? }
+    return {} if targets.empty?
+
+    ids = targets.flat_map { |g| people_by_game[g.id] }.uniq
+    dates = targets.map { |g| g.game_day.date }.uniq
+    by_date = base_scope(ids).where(game_days: { date: dates }).to_a.group_by { |a| a.game.game_day.date }
+
+    targets.each_with_object({}) do |game, out|
+      date = begin
+        Date.parse(game.game_day.date)
+      rescue Date::Error
+        next
+      end
+      result = new(date:, referee_ids: people_by_game[game.id], target_game: game,
+                   detail_go_ids:, preloaded: by_date[game.game_day.date] || []).by_referee
+      out[game.id] = result if result.present?
+    end
+  end
+
+  def self.base_scope(referee_ids)
+    RefereeAssignment.where(status: STATUSES)
+                     .where('referee1_id IN (:ids) OR referee2_id IN (:ids) OR coach_id IN (:ids)', ids: referee_ids)
+                     .joins(game: :game_day)
+                     .includes(game: [:home_team, :guest_team, { game_day: %i[league arena] }])
+  end
 
   # date:          Datum des Spieltags (Date)
   # referee_ids:   Kandidaten, für die Einträge gebraucht werden
   # target_game:   das Spiel, das besetzt wird (nil → Halle und Zeit unbekannt)
   # detail_go_ids: Spielbetriebe mit vollen Details für vorläufige Ansetzungen;
   #                nil = alle (Admin, bundesweite Ansetzung)
-  def initialize(date:, referee_ids:, target_game: nil, detail_go_ids: nil)
+  # preloaded:     bereits geladene Ansetzungen des Tages (siehe .for_games)
+  def initialize(date:, referee_ids:, target_game: nil, detail_go_ids: nil, preloaded: nil)
     @date = date
     @referee_ids = referee_ids.compact.uniq
     @target_game = target_game
     @detail_go_ids = detail_go_ids
+    @preloaded = preloaded
   end
 
   # { referee_id => [Eintrag, …] }, nur für Kandidaten mit anderen Ansetzungen.
@@ -56,21 +95,18 @@ class RefereeDayAssignments
   private
 
   def assignments
-    ids = @referee_ids
-    scope = RefereeAssignment.where(status: %w[tentative published])
-                             .where('referee1_id IN (:ids) OR referee2_id IN (:ids) OR coach_id IN (:ids)', ids:)
-                             .joins(game: :game_day)
-                             .where("TO_DATE(game_days.date, 'YYYY-MM-DD') = ?", @date)
-                             .includes(game: [:home_team, :guest_team, { game_day: %i[league arena] }])
-    scope = scope.where.not(game_id: @target_game.id) if @target_game&.id
+    target_id = @target_game&.id
+    return @preloaded.reject { |a| a.game_id == target_id } if @preloaded
+
+    scope = self.class.base_scope(@referee_ids)
+                .where("TO_DATE(game_days.date, 'YYYY-MM-DD') = ?", @date)
+    scope = scope.where.not(game_id: target_id) if target_id
     scope.to_a
   end
 
   def entry_for(assignment, role)
     game = assignment.game
-    unless details_visible?(assignment)
-      return { role:, status: assignment.status, restricted: true }
-    end
+    return { status: assignment.status, restricted: true } unless details_visible?(assignment, role)
 
     kind = classify(game)
     return nil unless kind
@@ -91,9 +127,9 @@ class RefereeDayAssignments
     }
   end
 
-  def details_visible?(assignment)
-    return true if assignment.status == 'published'
+  def details_visible?(assignment, role)
     return true if @detail_go_ids.nil?
+    return true if assignment.status == 'published' && role != 'coach'
 
     @detail_go_ids.include?(assignment.game.game_day.league&.game_operation_id)
   end

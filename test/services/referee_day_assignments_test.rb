@@ -113,7 +113,7 @@ class RefereeDayAssignmentsTest < ActiveSupport::TestCase
            referee1_id: @referee.id)
 
     entry = entries(detail_go_ids: [@go.id]).sole
-    assert_equal({ role: 'referee1', status: 'tentative', restricted: true }, entry)
+    assert_equal({ status: 'tentative', restricted: true }, entry)
   end
 
   test 'veröffentlichte Ansetzung eines fremden Bereichs erscheint mit Details' do
@@ -137,5 +137,42 @@ class RefereeDayAssignmentsTest < ActiveSupport::TestCase
     assign(build_game(arena: @other_arena, start_time: '10:00'), referee2_id: @referee.id)
 
     assert_equal(['10:00', '19:00', nil], entries.map { |e| e[:start_time] })
+  end
+
+  # Der Coach steht nicht im öffentlichen Spielplan: Sein Einsatz in einem
+  # fremden Bereich bleibt auch veröffentlicht ohne Details.
+  test 'veröffentlichter Coach-Einsatz eines fremden Bereichs erscheint ohne Details' do
+    assign(build_game(arena: @other_arena, start_time: '13:30', league: @other_league),
+           status: 'published', coach_id: @referee.id)
+
+    assert_equal({ status: 'published', restricted: true }, entries(detail_go_ids: [@go.id]).sole)
+  end
+
+  test 'for_games stuft für mehrere Zielspiele mit einer Abfrage ein' do
+    second = build_game(arena: @arena, start_time: '14:30')
+    other_day = build_game(arena: @other_arena, start_time: '10:00', date: '2027-01-10')
+    elsewhere = build_game(arena: @other_arena, start_time: '18:00')
+    [@target, second, other_day, elsewhere].each { |g| assign(g, referee1_id: @referee.id) }
+    games = Game.includes(game_day: %i[league arena]).where(id: [@target.id, second.id, other_day.id]).to_a
+    people = games.to_h { |g| [g.id, [@referee.id]] }
+
+    result = nil
+    queries = count_queries { result = RefereeDayAssignments.for_games(games, people, detail_go_ids: nil) }
+
+    assert_equal(%w[same_arena_overlap other_arena], result[@target.id][@referee.id].map { |e| e[:kind] })
+    assert_equal(%w[same_arena_overlap other_arena], result[second.id][@referee.id].map { |e| e[:kind] })
+    assert_nil result[other_day.id], 'anderer Tag ohne weitere Ansetzung'
+    assert_operator queries, :<=, 6, 'eine Abfrage plus Preloads, nicht eine je Spiel'
+  end
+
+  private
+
+  def count_queries(&)
+    count = 0
+    counter = lambda { |*, payload|
+      count += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) || payload[:cached]
+    }
+    ActiveSupport::Notifications.subscribed(counter, 'sql.active_record', &)
+    count
   end
 end
