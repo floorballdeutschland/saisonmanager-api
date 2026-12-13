@@ -129,6 +129,10 @@ module Admin
 
       games = scope.to_a
       note_authors = note_author_names(games)
+      # Spieldauer je Liga einmal: effective_game_duration_minutes liest im
+      # Rückfall die globalen Einstellungen.
+      durations = games.map { |g| g.game_day.league }.compact.uniq
+                       .to_h { |l| [l.id, l.effective_game_duration_minutes] }
 
       render json: games.map { |g|
         a = g.referee_assignment
@@ -177,6 +181,11 @@ module Admin
           # Lizenz-Vorauswahl (FD-Spiele defaulten auf N-Lizenz).
           national: go.present? && go.national?,
           arena: g.game_day.arena&.name,
+          # Halle und angenommene Spieldauer für die clientseitige Prüfung noch
+          # nicht gespeicherter Mehrfachansetzungen (#1050), dieselbe Regel wie
+          # in RefereeDayAssignments.
+          arena_id: g.game_day.arena_id,
+          duration_minutes: durations[g.game_day.league_id],
           arena_postcode: g.game_day.arena&.postcode,
           arena_city: g.game_day.arena&.city,
           club: g.game_day.club&.name,
@@ -361,39 +370,31 @@ module Admin
       date = Date.parse(params[:date]) rescue nil
       return render json: { error: 'Ungültiges Datum' }, status: :bad_request unless date
 
-      game = Game.find_by(id: params[:game_id])
-      is_cup = game&.league&.league_category_id.to_s.in?(%w[3 4])
+      game = Game.includes(game_day: %i[league arena]).find_by(id: params[:game_id])
 
       # Nur Schiris, die für den Tag aktiv ihre Verfügbarkeit hinterlegt haben,
       # kommen für eine Ansetzung infrage.
       available_ids = RefereeAvailability.where(date: date).pluck(:referee_id)
 
-      if is_cup
-        # For cup games, only same-day conflicts are ignored
-        assigned_ids = []
-      else
-        assigned_ids = RefereeAssignment
-          .where(status: %w[tentative published])
-          .joins(game: :game_day)
-          .where("TO_DATE(game_days.date, 'YYYY-MM-DD') = ?", date)
-          .pluck(:referee1_id, :referee2_id)
-          .flatten
-          .compact
-      end
-
       # Verbands-Scope wie in der Verfügbarkeits-Matrix: ein LV-Ansetzer sieht nur
       # Schiris seines Verbands (inkl. via Freigabe zugeordneter Vereine), ein
       # globaler/FD-Ansetzer alle. Die Lizenz-Vorauswahl passiert clientseitig.
       # Verfügbar = hat für den Tag eine Verfügbarkeit hinterlegt (Gäste: immer,
-      # siehe #selectable_referees) und ist nicht bereits tagesgleich angesetzt.
+      # siehe #selectable_referees).
+      #
+      # Bis #1050 fiel hier heraus, wer am selben Tag schon angesetzt war (außer
+      # bei Pokalspielen). Turniere mit festem Schiri-Pool ließen sich so nicht
+      # besetzen. Jetzt bleibt die Person wählbar und bringt ihre anderen
+      # Ansetzungen des Tages als Hinweis mit (same_day_assignments).
       referees = scope_to_permitted_referees(
-        selectable_referees(available_ids).where.not(id: assigned_ids)
+        selectable_referees(available_ids)
       ).includes(referee_taggings: :referee_tag).order(:nachname, :vorname).to_a
 
       # Vereine, für die die Person nicht angesetzt werden möchte (eigener Verein
       # plus genehmigte Ausschlüsse). Das Frontend warnt damit bei der Auswahl;
       # gefiltert wird bewusst nicht, die Entscheidung bleibt bei der Ansetzung.
       excluded_clubs = RefereeClubExclusion.club_ids_by_referee(referees)
+      same_day = same_day_assignments(date, referees, game)
 
       render json: referees.map { |r|
         tags = r.referee_taggings.map(&:referee_tag).compact.sort_by { |t| t.name.to_s.downcase }
@@ -419,12 +420,13 @@ module Admin
           partner_lizenznummer: r.partner_lizenznummer,
           club_id: r.club_id,
           excluded_club_ids: excluded_clubs[r.id] || [],
+          same_day_assignments: same_day[r.id] || [],
           tags: tags.map { |t| { id: t.id, name: t.name, color: t.color } }
         }
       }
     end
 
-    # GET /api/v2/admin/referee_assignments/available_coaches?date=YYYY-MM-DD
+    # GET /api/v2/admin/referee_assignments/available_coaches?date=YYYY-MM-DD&game_id=X
     # Mögliche Schiedsrichtercoaches: Schiedsrichter mit gültiger Beobachtungs-
     # Zusatzlizenz (Qualifikationstyp „B…") und hinterlegter Verfügbarkeit am Spieltag.
     def available_coaches
@@ -447,6 +449,10 @@ module Admin
                  .to_a
 
       excluded_clubs = RefereeClubExclusion.club_ids_by_referee(referees)
+      # Wie in #available (#1050): Hinweis auf andere Ansetzungen des Tages,
+      # auch auf Einsätze als Schiedsrichter, nicht nur als Coach.
+      game = Game.includes(game_day: %i[league arena]).find_by(id: params[:game_id])
+      same_day = same_day_assignments(date, referees, game)
 
       render json: referees.map { |r|
         {
@@ -463,7 +469,8 @@ module Admin
           kurzfristig_mobil: r.kurzfristig_mobil,
           telefonnummer: r.telefonnummer,
           club_id: r.club_id,
-          excluded_club_ids: excluded_clubs[r.id] || []
+          excluded_club_ids: excluded_clubs[r.id] || [],
+          same_day_assignments: same_day[r.id] || []
         }
       }
     end
@@ -781,6 +788,16 @@ module Admin
     # `Referee.active` ohnehin anwendet.
     def selectable_referees(available_ids)
       Referee.canonical.where(id: available_ids).or(Referee.canonical.where(guest: true))
+    end
+
+    # Andere Ansetzungen des Tages je Kandidat (#1050). Details zu vorläufigen
+    # Ansetzungen nur im eigenen Bereich des Ansetzers, siehe
+    # RefereeDayAssignments.
+    def same_day_assignments(date, referees, game)
+      RefereeDayAssignments.new(
+        date:, referee_ids: referees.map(&:id), target_game: game,
+        detail_go_ids: assigner_scope_go_ids
+      ).by_referee
     end
 
     # Samstag des Spielwochenendes für ein Datum: So → Vortag (Sa),

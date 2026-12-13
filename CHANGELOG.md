@@ -9,6 +9,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Verbessert
+
+- Schiedsrichter lassen sich am selben Tag mehrfach ansetzen, mit Hinweis statt Tagessperre (#1050).
+  - `admin/referee_assignments/available` nimmt Personen, die am selben Tag schon angesetzt sind, nicht mehr aus der Auswahl. Bisher galt das nur für Pokalspiele; Turniere mit festem Schiri-Pool (Trophy) ließen sich nicht besetzen.
+  - `available` und `available_coaches` liefern je Person `same_day_assignments`: die anderen Ansetzungen des Tages (als Schiri oder Coach), eingestuft gegen das Spiel aus `game_id`. Gleiche Halle ohne Überschneidung erscheint nicht, gleiche Halle mit Überschneidung als `same_arena_overlap`, eine andere oder unbekannte Halle als `other_arena` bzw. `other_arena_overlap`, ein unbekannter Anpfiff in derselben Halle als `unknown_time`. Zeitfenster wie bei der Hallenbelegungsprüfung (Anpfiff plus Spieldauer der Liga).
+  - Vorläufige Ansetzungen außerhalb des eigenen Bereichs erscheinen nur als `restricted`, ohne Spiel, Halle und Einstufung. Veröffentlichte Ansetzungen stehen ohnehin im Spielplan und erscheinen mit Details.
+  - `admin/referee_assignments/games` liefert zusätzlich `arena_id` und `duration_minutes`, damit das Frontend noch nicht gespeicherte Auswahlen nach derselben Regel prüft.
+  - Gespeichert wird wie bisher ohne Sperre.
+
 ## [2.13.1] - 2026-12-10
 
 ### Behoben
