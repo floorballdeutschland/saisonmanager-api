@@ -22,15 +22,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Verbessert
 
+- Mailvorlagen nehmen als Absender nur noch `system@saisonmanager.de` oder leer an (#771), auch keine Liste mehrerer Adressen. Ein anderer Absender ließe jede Mail der Vorlage scheitern.
+- Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
+- Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
+
+## [2.14.0] - 2026-12-13
+
+### Verbessert
+
 - Schiedsrichter lassen sich am selben Tag mehrfach ansetzen, mit Hinweis statt Tagessperre (#1050).
   - `admin/referee_assignments/available` nimmt Personen, die am selben Tag schon angesetzt sind, nicht mehr aus der Auswahl. Bisher galt das nur für Pokalspiele; Turniere mit festem Schiri-Pool (Trophy) ließen sich nicht besetzen.
   - `available` und `available_coaches` liefern je Person `same_day_assignments`: die anderen Ansetzungen des Tages (als Schiri oder Coach), eingestuft gegen das Spiel aus `game_id`. Gleiche Halle ohne Überschneidung erscheint nicht, gleiche Halle mit Überschneidung als `same_arena_overlap`, eine andere oder unbekannte Halle als `other_arena` bzw. `other_arena_overlap`, ein unbekannter Anpfiff in derselben Halle als `unknown_time`. Zeitfenster wie bei der Hallenbelegungsprüfung (Anpfiff plus Spieldauer der Liga).
   - Ansetzungen außerhalb des eigenen Bereichs erscheinen nur als `restricted`, ohne Spiel, Halle, Einstufung und Rolle. Ausnahme: veröffentlichte Einsätze als Schiri 1/2, die ohnehin im Spielplan stehen. Coach-Einsätze stehen dort nicht und bleiben auch veröffentlicht `restricted`.
   - `admin/referee_assignments/games` liefert zusätzlich `arena_id` und `duration_minutes`, damit das Frontend noch nicht gespeicherte Auswahlen nach derselben Regel prüft, und je angesetzter Person `same_day_assignments` (eine Abfrage für die ganze Liste). So zeigt eine gespeicherte Ansetzung einen später entstandenen Konflikt, ohne dass erst die Kandidatenliste geladen werden muss.
   - Gespeichert wird wie bisher ohne Sperre.
-- Mailvorlagen nehmen als Absender nur noch `system@saisonmanager.de` oder leer an (#771), auch keine Liste mehrerer Adressen. Ein anderer Absender ließe jede Mail der Vorlage scheitern.
-- Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
-- Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
 
 ## [2.13.1] - 2026-12-10
 
