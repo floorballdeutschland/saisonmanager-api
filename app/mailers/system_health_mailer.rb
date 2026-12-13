@@ -20,4 +20,26 @@ class SystemHealthMailer < ApplicationMailer
       }
     )
   end
+
+  # Frühwarnung zum Ablauf des Client-Secrets für den Mailversand über
+  # Microsoft Graph (SystemHealth::SecretCheck).
+  def secret_expiry_warning(info)
+    @info = info
+    @expires_on = Date.iso8601(info[:secret_expires_on])
+    @days_left = info[:secret_days_left]
+
+    templated_mail(
+      to: NOTIFY_EMAIL,
+      placeholders: {
+        days_left: @days_left.to_s,
+        expires_on: @expires_on.strftime('%d.%m.%Y')
+      }
+    )
+  end
+
+  # Versand über Graph, aber kein gültiges Ablaufdatum in
+  # GRAPH_SECRET_EXPIRES_ON: Die Frühwarnung oben kann dann nicht greifen.
+  def secret_expiry_missing(_info)
+    templated_mail(to: NOTIFY_EMAIL, placeholders: {})
+  end
 end

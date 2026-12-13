@@ -167,6 +167,168 @@ class SystemHealthTest < ActiveSupport::TestCase
     SystemHealth.stub(:disk_usage, usage, &block)
   end
 
+  # --- Ablauf des Graph-Secrets (api#771) ---------------------------------
+
+  test 'Ampel des Secrets nach Resttagen' do
+    assert_equal 'ok', SystemHealth.status_for_secret_days(nil)
+    assert_equal 'ok', SystemHealth.status_for_secret_days(31)
+    assert_equal 'warning', SystemHealth.status_for_secret_days(30)
+    assert_equal 'warning', SystemHealth.status_for_secret_days(8)
+    assert_equal 'critical', SystemHealth.status_for_secret_days(7)
+    assert_equal 'critical', SystemHealth.status_for_secret_days(0)
+    assert_equal 'critical', SystemHealth.status_for_secret_days(-3)
+  end
+
+  test 'Ohne Ablaufdatum gibt es beim Secret nichts zu prüfen' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => nil) do
+      result = SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1))
+
+      assert_not result[:configured]
+      assert_empty ActionMailer::Base.deliveries
+      assert_nil DailyMetric.find_by(metric_key: SystemHealth::SECRET_METRIC_KEY)
+    end
+  end
+
+  test 'Secret: je eine Warnmail bei 30 und bei 7 Tagen, dazwischen keine' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2027-03-31') do
+      sent = (Date.new(2027, 2, 1)..Date.new(2027, 3, 31)).select do |date|
+        SystemHealth::SecretCheck.run!(date: date)[:notified]
+      end
+
+      assert_equal [Date.new(2027, 3, 1), Date.new(2027, 3, 24)], sent
+      assert_equal 2, ActionMailer::Base.deliveries.size
+      mail = ActionMailer::Base.deliveries.last
+      assert_equal [SystemHealthMailer::NOTIFY_EMAIL], mail.to
+      assert_includes mail.subject, '31.03.2027'
+      assert_includes mail.html_part ? mail.html_part.body.decoded : mail.body.decoded, 'GRAPH_SECRET_EXPIRES_ON'
+    end
+  end
+
+  test 'Secret: die erste Messung warnt sofort, wenn der Ablauf schon nah ist' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2027-01-05') do
+      result = SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1))
+
+      assert result[:notified]
+      assert_equal 'unknown', result[:previous_status]
+      assert_equal 4, DailyMetric.find_by(metric_key: SystemHealth::SECRET_METRIC_KEY).count
+    end
+  end
+
+  test 'Secret: nach einem Wechsel wird der nächste Ablauf wieder gemeldet' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2027-01-05') do
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1))[:notified]
+    end
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2028-01-05') do
+      assert_not SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 2))[:notified]
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 12, 10))[:notified]
+    end
+  end
+
+  test 'Secret: verlorene Warnmail wird am nächsten Tag nachgeholt' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2027-01-20') do
+      failing = Object.new
+      failing.define_singleton_method(:deliver_now) { raise GraphMail::TransientError, 'Graph nicht erreichbar' }
+      result = SystemHealthMailer.stub(:secret_expiry_warning, failing) do
+        SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1))
+      end
+
+      assert result[:delivery_failed]
+      assert_nil DailyMetric.find_by(metric_key: SystemHealth::SECRET_METRIC_KEY)
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 2))[:notified]
+    end
+  end
+
+  test 'Secret: Versand über Graph ohne Ablaufdatum ist gelb' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => nil) do
+      info = SystemHealth.mail_transport(delivery_method: :graph)
+
+      assert info[:secret_expiry_missing]
+      assert_equal 'warning', info[:status]
+      assert_not SystemHealth.mail_transport(delivery_method: :smtp)[:secret_expiry_missing]
+    end
+  end
+
+  test 'Secret: fehlendes Ablaufdatum wird einmal gemeldet, nicht täglich' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => 'kein-datum') do
+      results = (Date.new(2027, 1, 1)..Date.new(2027, 1, 5)).map do |date|
+        SystemHealth::SecretCheck.run!(date: date, delivery_method: :graph)
+      end
+
+      assert(results.all? { |r| r[:missing] })
+      assert_equal([true, false, false, false, false], results.map { |r| r[:notified] })
+      assert_equal 1, ActionMailer::Base.deliveries.size
+      assert_includes ActionMailer::Base.deliveries.last.subject, 'Ablaufdatum des Mail-Secrets fehlt'
+    end
+  end
+
+  test 'Secret: fehlt das Datum nach einer Messung erneut, wird wieder gemeldet' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => nil) do
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), delivery_method: :graph)[:notified]
+    end
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2029-01-01') do
+      SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 2), delivery_method: :graph)
+    end
+    with_env('GRAPH_SECRET_EXPIRES_ON' => nil) do
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 3), delivery_method: :graph)[:notified]
+    end
+  end
+
+  test 'Secret: verlorene Hinweismail wird am nächsten Tag nachgeholt' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => nil) do
+      failing = Object.new
+      failing.define_singleton_method(:deliver_now) { raise GraphMail::TransientError, 'Graph nicht erreichbar' }
+      result = SystemHealthMailer.stub(:secret_expiry_missing, failing) do
+        SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), delivery_method: :graph)
+      end
+
+      assert result[:delivery_failed]
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 2), delivery_method: :graph)[:notified]
+    end
+  end
+
+  # DRY_RUN=1 rake system:disk_check: Schriebe die Vorschau den Tageswert, sähe
+  # der echte Lauf danach keine Verschlechterung mehr, und die Warnmail käme nie.
+  test 'Secret: Vorschau ohne Mail und ohne Tageswert, der echte Lauf warnt danach' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => '2027-01-20') do
+      preview = SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), notify: false, record: false)
+
+      assert_equal 'warning', preview[:status]
+      assert_not preview[:notified]
+      assert_empty ActionMailer::Base.deliveries
+      assert_nil DailyMetric.find_by(metric_key: SystemHealth::SECRET_METRIC_KEY)
+
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1))[:notified]
+    end
+  end
+
+  test 'Secret: Vorschau bei fehlendem Datum ohne Mail und ohne Merker' do
+    with_env('GRAPH_SECRET_EXPIRES_ON' => nil) do
+      preview = SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), delivery_method: :graph,
+                                               notify: false, record: false)
+
+      assert preview[:missing]
+      assert_empty ActionMailer::Base.deliveries
+      assert_nil DailyMetric.find_by(metric_key: SystemHealth::SECRET_MISSING_METRIC_KEY)
+
+      assert SystemHealth::SecretCheck.run!(date: Date.new(2027, 1, 1), delivery_method: :graph)[:notified]
+    end
+  end
+
+  test 'Gesamtzustand ist der schlechtere aus Platte und Secret' do
+    assert_equal 'critical', SystemHealth.overall_status({ status: 'ok' }, { status: 'critical' })
+    assert_equal 'warning', SystemHealth.overall_status({ status: 'warning' }, { status: 'ok' })
+    assert_equal 'unknown', SystemHealth.overall_status({ status: 'unknown' }, { status: 'ok' })
+    assert_equal 'warning', SystemHealth.overall_status({ status: 'unknown' }, { status: 'warning' })
+  end
+
+  def with_env(values)
+    saved = values.keys.to_h { |key| [key, ENV.fetch(key, nil)] }
+    values.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+    yield
+  ensure
+    saved.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+  end
+
   # In Produktion ist raise_delivery_errors aktiv, ein SMTP-Aussetzer schlägt bei
   # deliver_now also sofort auf. Genau das wird hier nachgestellt.
   def with_failing_delivery(&block)

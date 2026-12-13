@@ -86,6 +86,12 @@ class GameDayScanReminder
 
     begin
       ClubMailer.game_day_scan_reminder(@game_day.club, @game_day).deliver_now
+    rescue GraphMail::AmbiguousError => e
+      # Die Mail kann angekommen sein. Als verschickt stempeln statt im
+      # nächsten Lauf erneut zu senden. Gemeldet hat die Delivery Method.
+      Rails.logger.warn("Scan-Erinnerung für Spieltag #{@game_day.id}: #{e.message}")
+      @game_day.update_column(:scan_reminder_sent_at, now)
+      return 0
     rescue StandardError => e
       record_failure(e, now)
       return 0

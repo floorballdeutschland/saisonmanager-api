@@ -177,6 +177,70 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Graph (api#771): Jeder Graph-Fehler wird abgefangen, auch ein dauerhafter
+  # (abgelaufenes Secret). Den meldet die Delivery Method selbst an Sentry.
+  test 'Passwort vergessen fängt jeden Graph-Fehler ab' do
+    [GraphMail::TransientError, GraphMail::AmbiguousError, GraphMail::PermanentError].each do |error_class|
+      @user.update_columns(password_reset_sent_at: nil)
+      failing = Object.new
+      failing.define_singleton_method(:deliver_now) { raise error_class, 'Graph' }
+
+      UserMailer.stub(:reset_password, ->(*, **) { failing }) do
+        assert_not @user.request_password_reset, error_class.name
+      end
+    end
+  end
+
+  # Sicher nicht verschickt: Die Sperre gegen schnelles Nachfordern fällt,
+  # damit ein zweiter Versuch sofort geht.
+  test 'Passwort vergessen hebt die Sperre auf, wenn die Mail sicher nicht rausging' do
+    [GraphMail::TransientError, GraphMail::PermanentError].each do |error_class|
+      failing = Object.new
+      failing.define_singleton_method(:deliver_now) { raise error_class, 'Graph' }
+
+      UserMailer.stub(:reset_password, ->(*, **) { failing }) { @user.request_password_reset }
+
+      assert_nil @user.reload.password_reset_sent_at, error_class.name
+      assert_not @user.reset_delivery_unclear
+    end
+  end
+
+  # Zustellung unklar: Die Mail kann angekommen sein. Ein zweites „Passwort
+  # vergessen“ darf ihren Link nicht entwerten, die Sperre bleibt also.
+  test 'Passwort vergessen behält die Sperre, wenn die Zustellung unklar ist' do
+    failing = Object.new
+    failing.define_singleton_method(:deliver_now) { raise GraphMail::AmbiguousError, 'unklar' }
+
+    UserMailer.stub(:reset_password, ->(*, **) { failing }) { @user.request_password_reset }
+
+    assert_not_nil @user.reload.password_reset_sent_at
+    assert @user.reset_delivery_unclear
+    digest = @user.password_reset_token_digest
+
+    assert_not @user.request_password_reset
+    assert_equal digest, @user.reload.password_reset_token_digest, 'der erste Link bleibt gültig'
+  end
+
+  # Die Antwort darf nicht verraten, ob es den Benutzernamen gibt, auch dann
+  # nicht, wenn der Mailversand dauerhaft gestört ist.
+  test 'Passwort vergessen antwortet bei abgelaufenem Secret wie bei einem unbekannten Namen' do
+    failing = Object.new
+    def failing.deliver_now
+      raise GraphMail::PermanentError, 'Graph-Anmeldung abgelehnt (AADSTS7000222)'
+    end
+
+    UserMailer.stub(:reset_password, ->(*, **) { failing }) do
+      post '/api/v2/lost_password', params: { username: @user.user_name }, as: :json
+    end
+    known = [response.status, response.parsed_body]
+
+    post '/api/v2/lost_password', params: { username: 'gibt-es-nicht-771' }, as: :json
+    unknown = [response.status, response.parsed_body]
+
+    assert_equal unknown, known
+    assert_equal 200, known.first
+  end
+
   test 'Passwort vergessen für einen unbekannten Benutzernamen bleibt unauffällig' do
     assert_emails 0 do
       post '/api/v2/lost_password', params: { username: 'gibtesnicht' }, as: :json

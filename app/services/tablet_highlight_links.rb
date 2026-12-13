@@ -20,6 +20,9 @@
 # der Versand, rollt alles zurück, auch das Löschen der Adresse; der nächste
 # Lauf schickt denselben Link (der Rohtoken ist wiederholbar). Nach
 # MAX_SEND_ATTEMPTS Fehlversuchen wird die Anfrage verworfen und gemeldet.
+# Ausnahme: Ist die Zustellung unklar (GraphMail::AmbiguousError), bleibt die
+# Anfrage als verschickt stehen und wird nur gemeldet, damit dieselbe Mail
+# nicht mehrfach rausgeht.
 #
 # ERSATZWEG ÜBER DAS TABLET-KONTO: Hat beim Beenden des Tabletmodus niemand
 # einen Link angefordert, käme sonst nie jemand außer Admin und SBK zum
@@ -85,8 +88,16 @@ class TabletHighlightLinks
       token = anfrage.claim!(@now)
       next false if token.nil?
 
-      TabletHighlightMailer.calibration_link(anfrage.game, empfaenger, token, anfrage.expires_at,
-                                             fallback: anfrage.fallback).deliver_now
+      begin
+        TabletHighlightMailer.calibration_link(anfrage.game, empfaenger, token, anfrage.expires_at,
+                                               fallback: anfrage.fallback).deliver_now
+      rescue GraphMail::AmbiguousError => e
+        # Die Mail kann angekommen sein. Der Anspruch bleibt deshalb stehen
+        # (kein Rollback), sonst schickte der nächste Lauf denselben Link
+        # noch einmal, bis zu MAX_SEND_ATTEMPTS Mal.
+        problem("Highlight-Link für Spiel #{anfrage.game_id}: Zustellung unklar, nicht wiederholt (#{e.message})")
+        next false
+      end
       true
     end
     return unless verschickt
