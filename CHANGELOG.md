@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-13
+
 ### Verbessert
 
 - Schiedsrichter lassen sich am selben Tag mehrfach ansetzen, mit Hinweis statt Tagessperre (#1050).
