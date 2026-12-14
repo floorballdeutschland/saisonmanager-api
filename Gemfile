@@ -61,6 +61,11 @@ group :test do
   # Auf der 5er-Linie halten: test_helper.rb nutzt `require 'minitest/mock'`,
   # das minitest 6 entfernt/verschiebt. Ohne Pin zieht bundler 6.0 → LoadError.
   gem 'minitest', '~> 5.27'
+
+  # HTTP-Attrappe für die Tests des Graph-Mailversands (api#771). Nur dort
+  # eingeschaltet (WebMock.enable!/disable!), der Rest der Suite bleibt
+  # unberührt.
+  gem 'webmock', require: false
 end
 
 group :development do

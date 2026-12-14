@@ -58,6 +58,10 @@ class RefereeObservationReminder
         "RefereeObservationReminder Versand fehlgeschlagen: " \
         "assignment=#{@assignment.id} game=#{game&.id} #{e.class}: #{e.message}"
       )
+      # Die Erinnerung wird nicht nachgeholt, der Fehler muss also sichtbar
+      # sein. Sentry meldet dasselbe Fehlerobjekt nur einmal, auch wenn die
+      # Delivery Method es schon gemeldet hat.
+      Sentry.capture_exception(e) if defined?(Sentry)
     end
 
     @assignment.update_columns(observation_reminder_sent_at: Time.current)

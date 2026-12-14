@@ -92,4 +92,25 @@ class RetryingMailDeliveryJob < ActionMailer::MailDeliveryJob
            OpenSSL::SSL::SSLError,
            wait: ->(executions) { (executions * 5).seconds },
            attempts: 5
+
+  # Versand über Microsoft Graph (api#771, lib/graph_mail.rb).
+  #
+  # Wiederholt wird nur GraphMail::TransientError: Bei diesen Fehlern ist die
+  # Mail sicher nicht verschickt (kein Token, keine Verbindung, 429, 503).
+  # Retry-After beachtet schon die Delivery Method bei ihren eigenen kurzen
+  # Wiederholungen, hier reichen feste Abstände (10, 20, 30, 40 Sekunden).
+  # Sie sind länger als bei SMTP, weil jeder Versuch bereits bis zu drei
+  # Anfragen enthält.
+  #
+  # Bewusst nicht wiederholt:
+  # - GraphMail::AmbiguousError: Die Anfrage war vollständig abgeschickt, die
+  #   Antwort blieb aus oder war 500/502/504. Graph kann die Mail angenommen
+  #   haben, eine Wiederholung riskierte sie doppelt. Dieselbe Abwägung wie
+  #   oben bei EOFError.
+  # - GraphMail::PermanentError: abgelaufenes Secret, fehlendes Recht,
+  #   abgelehnte Mail. Jeder weitere Versuch scheitert genauso.
+  # Beide meldet die Delivery Method selbst an Sentry.
+  retry_on GraphMail::TransientError,
+           wait: ->(executions) { (executions * 10).seconds },
+           attempts: 5
 end

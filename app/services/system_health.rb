@@ -45,20 +45,61 @@ module SystemHealth
   # Tage, über die der gemessene Verlauf auf der Admin-Seite gezeigt wird.
   HISTORY_DAYS = 60
 
+  # Ablauf des Client-Secrets für den Mailversand über Microsoft Graph
+  # (api#771). Läuft es ab, scheitert jede Mail. Ampel in Resttagen: ab
+  # SECRET_WARNING_DAYS gelb, ab SECRET_CRITICAL_DAYS und nach dem Ablauf rot.
+  # Gemeldet wird je Stufe einmal, wie beim Speicherplatz (SecretCheck).
+  SECRET_WARNING_DAYS = 30
+  SECRET_CRITICAL_DAYS = 7
+
+  # Tageswert der Resttage, Vergleichsmaßstab der Frühwarnung.
+  SECRET_METRIC_KEY = 'graph_secret_days_left'.freeze
+
+  # Merker für die einmalige Meldung „Ablaufdatum fehlt“ (SecretCheck).
+  SECRET_MISSING_METRIC_KEY = 'graph_secret_expiry_missing'.freeze
+
   class << self
     def report
       disk = uploads_disk
 
       {
         generated_at: Time.current.iso8601,
-        status: overall_status(disk),
+        status: overall_status(disk, mail_transport),
         thresholds: { warning_percent: WARNING_PERCENT, critical_percent: CRITICAL_PERCENT },
         disk: disk.merge(history: disk_history),
         uploads: Inventory.uploads,
         database: Inventory.database,
         growth: Inventory.growth(disk[:free_bytes]),
+        mail: mail_transport,
         operations: operations
       }
+    end
+
+    # Versandweg und Ablauf des Graph-Secrets. Das Ablaufdatum kommt aus
+    # GRAPH_SECRET_EXPIRES_ON. Läuft der Versand über Graph und das Datum fehlt
+    # oder ist ungültig, steht die Ampel auf gelb (`secret_expiry_missing`):
+    # Der Versand funktioniert, aber niemand würde vor dem Ablauf gewarnt.
+    # Läuft er noch über SMTP, gibt es ohne Datum nichts zu überwachen.
+    def mail_transport(today: Date.current, delivery_method: ActionMailer::Base.delivery_method)
+      expires_on = GraphMail::Transport.secret_expires_on
+      days_left = expires_on && (expires_on - today).to_i
+      missing = delivery_method.to_s == 'graph' && expires_on.nil?
+
+      {
+        delivery_method: delivery_method.to_s,
+        secret_expires_on: expires_on&.iso8601,
+        secret_days_left: days_left,
+        secret_expiry_missing: missing,
+        status: missing ? 'warning' : status_for_secret_days(days_left)
+      }
+    end
+
+    def status_for_secret_days(days_left)
+      return 'ok' if days_left.nil?
+      return 'critical' if days_left <= SECRET_CRITICAL_DAYS
+      return 'warning' if days_left <= SECRET_WARNING_DAYS
+
+      'ok'
     end
 
     # Gemessener Verlauf der Belegung. Leer, solange der tägliche Job noch nicht
@@ -169,10 +210,11 @@ module SystemHealth
       'ok'
     end
 
-    # Derzeit hängt der Gesamtzustand allein an der Platte. Kommen weitere
-    # Kennzahlen mit Ampel hinzu, wird hier der schlechteste Wert gebildet.
-    def overall_status(disk = uploads_disk)
-      disk[:status] || 'unknown'
+    # Der schlechteste Wert aus Platte und Secret-Ablauf. „unknown“ der Platte
+    # bleibt sichtbar, solange das Secret nicht schlechter steht.
+    def overall_status(disk = uploads_disk, mail = mail_transport)
+      statuses = [disk[:status] || 'unknown', mail[:status]]
+      statuses.max_by { |status| [severity(status), status == 'unknown' ? 1 : 0] }
     end
 
     def severity(status)

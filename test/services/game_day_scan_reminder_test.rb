@@ -135,6 +135,17 @@ class GameDayScanReminderTest < ActiveSupport::TestCase
 
   # Eine dauerhaft kaputte Adresse darf den Verein nicht stuendlich in denselben
   # Fehler laufen lassen.
+  # Graph (api#771): Die Mail kann angekommen sein, also nicht stündlich erneut.
+  test 'unklare Zustellung gilt als verschickt' do
+    ClubMailer.stub(:game_day_scan_reminder, ->(*) { raise GraphMail::AmbiguousError, 'unklar' }) do
+      assert_equal 0, GameDayScanReminder.notify_due
+    end
+
+    assert_not_nil @game_day.reload.scan_reminder_sent_at
+    assert_equal 0, @game_day.scan_reminder_attempts.to_i
+    assert_equal 0, GameDayScanReminder.notify_due
+  end
+
   test 'nach MAX_ATTEMPTS Fehlversuchen wird aufgegeben' do
     ClubMailer.stub(:game_day_scan_reminder, ->(*) { raise IOError, 'Adresse kaputt' }) do
       GameDayScanReminder::MAX_ATTEMPTS.times { GameDayScanReminder.notify_due }

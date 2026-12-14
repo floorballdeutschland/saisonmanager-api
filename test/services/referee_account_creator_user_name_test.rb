@@ -75,4 +75,33 @@ class RefereeAccountCreatorUserNameTest < ActiveSupport::TestCase
     assert result.success?, result.error
     assert_equal 'sr-kowalczyk', result.user.user_name
   end
+
+  # Graph (api#771): Die Begrüßungsmail kann angekommen sein. Der Aufrufer darf
+  # dann nicht zum Passwort-Reset raten, der machte ihren Link ungültig.
+  test 'unklare Zustellung der Begrüßungsmail wird eigens gemeldet' do
+    referee = create(:referee, guest: true, lizenznummer: nil, nachname: 'Unklar', email: 'sr-unklar@example.org')
+    unclear = Object.new
+    def unclear.deliver_now = raise(GraphMail::AmbiguousError, 'Zustellung unklar (HTTP 504)')
+
+    result = UserMailer.stub(:referee_account_created, ->(*, **) { unclear }) do
+      RefereeAccountCreator.new(referee).call
+    end
+
+    assert result.success?
+    assert_not result.email_sent
+    assert result.email_unclear
+  end
+
+  test 'gescheiterte Begrüßungsmail ist nicht unklar' do
+    referee = create(:referee, guest: true, lizenznummer: nil, nachname: 'Gescheitert', email: 'sr-weg@example.org')
+    failing = Object.new
+    def failing.deliver_now = raise(GraphMail::PermanentError, 'abgelehnt')
+
+    result = UserMailer.stub(:referee_account_created, ->(*, **) { failing }) do
+      RefereeAccountCreator.new(referee).call
+    end
+
+    assert_not result.email_sent
+    assert_not result.email_unclear
+  end
 end

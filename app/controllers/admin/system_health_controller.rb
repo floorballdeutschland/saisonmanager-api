@@ -18,17 +18,27 @@ module Admin
 
     # GET /api/v2/admin/system_health/summary
     #
-    # Nur der Zustand der Platte, für den Hinweisstreifen im Frontend. Absichtlich
+    # Nur der Zustand der Platte und des Mail-Secrets, für den Hinweisstreifen
+    # im Frontend. Absichtlich
     # getrennt von #show: Der Streifen wird bei jedem App-Start eines Admins
     # geladen und soll dafür nicht die Aufschlüsselungen und Tabellengrößen
     # mitberechnen.
     def summary
       disk = SystemHealth.uploads_disk
+      mail = SystemHealth.mail_transport
 
       render json: {
         status: disk[:status],
         used_percent: disk[:used_percent],
-        free_bytes: disk[:free_bytes]
+        free_bytes: disk[:free_bytes],
+        # Ablauf des Graph-Secrets (api#771): Der Streifen erscheint auch,
+        # wenn das Secret in den letzten 7 Tagen steht oder abgelaufen ist.
+        mail_secret: {
+          status: mail[:status],
+          expires_on: mail[:secret_expires_on],
+          days_left: mail[:secret_days_left],
+          expiry_missing: mail[:secret_expiry_missing]
+        }
       }
     rescue StandardError => e
       Rails.logger.error("SystemHealthController#summary failed: #{e.class}: #{e.message}")

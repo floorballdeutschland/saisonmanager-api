@@ -106,6 +106,36 @@ module Admin
       assert_equal @tr, TransferRequest.find_by_player_confirmation_token(erster_link)
     end
 
+    # Graph (api#771): Bei unklarer Zustellung kann die Mail mit dem NEUEN Link
+    # angekommen sein. Der neue Link muss gelten, und die Drossel greift, damit
+    # ein zweiter Klick ihn nicht gleich wieder entwertet.
+    test 'ist die Zustellung unklar, gilt der neue Link und die Drossel greift' do
+      erster_link = @tr.player_confirmation_token
+      neuer_digest = nil
+      login(@sbk)
+      original = TransferRequestMailer.method(:player_confirmation_request)
+      rendert_dann_unklar = lambda do |tr|
+        original.call(tr).message # rendert, schreibt den neuen Digest
+        neuer_digest = tr.reload.player_confirmation_token_digest
+        failing = Object.new
+        def failing.deliver_now = raise(GraphMail::AmbiguousError, 'Zustellung unklar (Net::ReadTimeout)')
+        failing
+      end
+
+      TransferRequestMailer.stub(:player_confirmation_request, rendert_dann_unklar) { resend }
+
+      assert_response :bad_gateway
+      assert_match 'Unklar', response.parsed_body['error']
+      assert_nil TransferRequest.find_by_player_confirmation_token(erster_link)
+      assert_not_nil neuer_digest
+      assert_equal neuer_digest, @tr.reload.player_confirmation_token_digest
+      assert_not_nil @tr.player_confirmation_resent_at
+      assert_equal @sbk.id, @tr.player_confirmation_resent_by
+
+      assert_no_emails { resend }
+      assert_response :too_many_requests
+    end
+
     test 'haelt fest, wer erneut gesendet hat, und drosselt den naechsten Versuch' do
       login(@vm_requesting)
       assert_emails(1) { resend }
