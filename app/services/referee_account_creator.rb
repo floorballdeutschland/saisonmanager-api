@@ -8,7 +8,10 @@ class RefereeAccountCreator
   # Benutzergruppe „Schiedsrichter".
   REFEREE_USER_GROUP_ID = 6
 
-  Result = Struct.new(:user, :error, :email_sent, :duplicate_email, keyword_init: true) do
+  # email_unclear (api#771): Versand über Graph ohne klare Antwort, die Mail
+  # kann angekommen sein. Dann nicht zum Passwort-Reset raten, der machte den
+  # Link ungültig.
+  Result = Struct.new(:user, :error, :email_sent, :email_unclear, :duplicate_email, keyword_init: true) do
     def success?
       user.present?
     end
@@ -154,7 +157,9 @@ class RefereeAccountCreator
                                'Das Benutzerkonto konnte nicht angelegt werden.')
     end
 
-    Result.new(user: user, email_sent: send_welcome_mail(user), duplicate_email: duplicate_email)
+    @email_unclear = false
+    email_sent = send_welcome_mail(user)
+    Result.new(user: user, email_sent: email_sent, email_unclear: @email_unclear, duplicate_email: duplicate_email)
   end
 
   private
@@ -178,6 +183,11 @@ class RefereeAccountCreator
     return false if user.email.blank?
 
     user.send_referee_account_information(deliver_later: @deliver_later)
+  rescue GraphMail::AmbiguousError => e
+    # Gemeldet hat die Delivery Method.
+    Rails.logger.warn("RefereeAccountCreator: Begrüßungs-Mail für User #{user.id}: #{e.message}")
+    @email_unclear = true
+    false
   rescue StandardError => e
     Rails.logger.warn("RefereeAccountCreator: Begrüßungs-Mail für User #{user.id} fehlgeschlagen: #{e.message}")
     false

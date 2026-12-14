@@ -103,6 +103,7 @@ class TabletHighlightLinksTest < ActiveSupport::TestCase
     @anfrage.reload
     assert_not_nil @anfrage.sent_at
     assert_equal 0, @anfrage.send_attempts
+    assert_nil @anfrage.email, 'die eingegebene Adresse bleibt gelöscht'
   end
 
   test 'Fehler nach der Annahme: der nächste Lauf schickt DENSELBEN Link' do

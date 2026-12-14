@@ -384,7 +384,8 @@ module Admin
         # bleibt deshalb stehen, und die Drossel greift wie nach einem
         # Versand, sonst ginge mit dem nächsten Klick eine zweite Mail raus
         # und der Link der ersten wäre tot. Gemeldet hat die Delivery Method.
-        tr.update!(player_confirmation_resent_at: Time.current, player_confirmation_resent_by: current_user.id)
+        # update_columns: Eine fremde Validierung darf die Drossel nicht verhindern.
+        tr.update_columns(player_confirmation_resent_at: Time.current, player_confirmation_resent_by: current_user.id)
         return render json: { error: 'Unklar, ob die E-Mail angekommen ist. Bitte bei der Person nachfragen, ' \
                                      'bevor du sie erneut sendest: Ein neuer Versand macht den Link ungültig.' },
                       status: :bad_gateway

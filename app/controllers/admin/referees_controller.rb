@@ -329,7 +329,8 @@ module Admin
       end
 
       render json: referee_json(@referee.reload, full: true, contact: can_view_contact_data?)
-                   .merge(email_sent: result.email_sent, duplicate_email: result.duplicate_email)
+                   .merge(email_sent: result.email_sent, email_unclear: result.email_unclear,
+                          duplicate_email: result.duplicate_email)
     end
 
     # POST /api/v2/admin/referees/import_emails

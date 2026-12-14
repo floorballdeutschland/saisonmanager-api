@@ -62,11 +62,42 @@ module GraphMail
     # Fehler beim Verbindungsaufbau: Bis dahin ist nichts gesendet.
     CONNECT_ERRORS = [Timeout::Error, IOError, SystemCallError, SocketError, OpenSSL::SSL::SSLError].freeze
 
-    # Fehler während der Anfrage. Ob sie vorübergehend oder unklar sind,
-    # entscheidet, ob die Anfrage schon vollständig geschrieben war (siehe
-    # #post): Bricht die Verbindung mitten im Hochladen ab, etwa bei einer
-    # Mail mit großem Anhang, kann Graph nichts verarbeitet haben.
-    REQUEST_ERRORS = [Timeout::Error, IOError, SystemCallError, OpenSSL::SSL::SSLError, Net::HTTPBadResponse].freeze
+    # Fehler, die nur beim Lesen der Antwort entstehen: Die Anfrage war
+    # vollständig geschrieben, Graph kann die Mail angenommen haben.
+    RESPONSE_ERRORS = [Net::ReadTimeout, EOFError, Net::HTTPBadResponse].freeze
+
+    # Fehler, die beim Schreiben wie beim Lesen auftreten können. Ob sie
+    # vorübergehend oder unklar sind, entscheidet BodyStream#sent?: Bricht die
+    # Verbindung ab, bevor das letzte Byte geschrieben war, kann Graph nichts
+    # verarbeitet haben.
+    REQUEST_ERRORS = [Timeout::Error, IOError, SystemCallError, OpenSSL::SSL::SSLError].freeze
+
+    # Body der Anfrage, der weiß, ob er vollständig geschrieben wurde.
+    #
+    # Net::HTTP schreibt ihn mit IO.copy_stream: Block lesen (bis 16 KiB),
+    # Block schreiben, wieder lesen, bis das Lesen „Ende“ meldet. Dieses
+    # letzte Lesen kommt erst NACH dem letzten Schreiben. Ein Blick auf eof?
+    # genügte nicht: Eine Mail unter 16 KiB ist schon nach dem ersten Lesen am
+    # Ende, bevor ein Byte geschrieben ist (gemessen mit Ruby 3.4 und einem
+    # echten Socket, siehe Test „echter Socket“).
+    class BodyStream < StringIO
+      def sent?
+        @sent == true
+      end
+
+      def read(length = nil, outbuf = nil)
+        data = super
+        @sent = true if length && data.nil?
+        data
+      end
+
+      def readpartial(length, outbuf = nil)
+        super
+      rescue EOFError
+        @sent = true
+        raise
+      end
+    end
 
     attr_accessor :settings
 
@@ -171,10 +202,8 @@ module GraphMail
         'Content-Length' => payload.bytesize.to_s
       )
       # Als Stream statt als String, damit sich nach einem Fehler sagen lässt,
-      # ob die Anfrage vollständig hinausging: Net::HTTP liest den Stream
-      # stückweise in die Verbindung. Ist er nicht bis zum Ende gelesen, fehlt
-      # Graph ein Teil der Anfrage, und die Mail ist sicher nicht verschickt.
-      body = StringIO.new(payload)
+      # ob die Anfrage vollständig hinausging (BodyStream#sent?).
+      body = BodyStream.new(payload)
       request.body_stream = body
 
       begin
@@ -184,22 +213,24 @@ module GraphMail
         # also unvollständig. OpenTimeout: Net::HTTP hat die Verbindung neu
         # aufbauen wollen und keine bekommen, gesendet ist also nichts.
         raise TransientError, "Anfrage an Graph nicht vollständig gesendet (#{e.class})"
-      rescue *REQUEST_ERRORS => e
-        # Abriss, bevor das letzte Byte geschrieben war: sicher nicht verschickt.
-        # Umgekehrt gilt ein Fehler beim letzten Stück als unklar, obwohl auch
-        # dort die Anfrage noch unvollständig sein kann: lieber eine Mail zu
-        # wenig als eine doppelt.
-        raise TransientError, "Anfrage an Graph nicht vollständig gesendet (#{e.class})" unless body.eof?
-
+      rescue *RESPONSE_ERRORS => e
+        # Entstehen nur beim Lesen der Antwort, die Anfrage war also ganz
+        # geschrieben.
         raise ambiguous(mail, sender, e.class.name)
+      rescue *REQUEST_ERRORS => e
+        # Abriss vor dem letzten Byte: sicher nicht verschickt, Graph
+        # verarbeitet nur eine vollständige Anfrage. Danach unklar.
+        raise ambiguous(mail, sender, e.class.name) if body.sent?
+
+        raise TransientError, "Anfrage an Graph nicht vollständig gesendet (#{e.class}: #{e.message})"
       rescue StandardError => e
         # Alles Unerwartete, etwa ein Fehler beim Entpacken der Antwort. Nach
         # dem letzten Byte unklar, davor sicher nicht verschickt. Beides geht
         # als GraphMail-Fehler an Sentry und an die Aufrufer, die
         # Versandfehler abfangen, statt als roher Fehler durchzuschlagen.
-        raise PermanentError, "Unerwarteter Fehler vor dem vollständigen Senden (#{e.class})" unless body.eof?
+        raise ambiguous(mail, sender, "#{e.class}: #{e.message}") if body.sent?
 
-        raise ambiguous(mail, sender, e.class.name)
+        raise PermanentError, "Unerwarteter Fehler vor dem vollständigen Senden (#{e.class}: #{e.message})"
       end
     ensure
       begin
