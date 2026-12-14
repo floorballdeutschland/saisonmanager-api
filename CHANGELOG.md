@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-12-14
+
 ### Neu
 
 - Mailversand über Microsoft Graph statt SMTP Basic Auth (#771). Microsoft schaltet Basic Auth für SMTP Ende Dezember 2026 standardmäßig ab.
