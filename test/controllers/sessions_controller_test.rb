@@ -241,6 +241,20 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 200, known.first
   end
 
+  test 'Passwort vergessen antwortet bei unklarer Zustellung wie bei einem unbekannten Namen' do
+    unclear = Object.new
+    def unclear.deliver_now = raise(GraphMail::AmbiguousError, 'Zustellung unklar (HTTP 504)')
+
+    UserMailer.stub(:reset_password, ->(*, **) { unclear }) do
+      post '/api/v2/lost_password', params: { username: @user.user_name }, as: :json
+    end
+    known = [response.status, response.parsed_body]
+
+    post '/api/v2/lost_password', params: { username: 'gibt-es-nicht-771b' }, as: :json
+
+    assert_equal [response.status, response.parsed_body], known
+  end
+
   test 'Passwort vergessen für einen unbekannten Benutzernamen bleibt unauffällig' do
     assert_emails 0 do
       post '/api/v2/lost_password', params: { username: 'gibtesnicht' }, as: :json

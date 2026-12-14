@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'socket'
 require_relative 'graph_mail_test_support'
 
 class GraphMailDeliveryTest < ActiveSupport::TestCase
@@ -198,10 +199,9 @@ class GraphMailDeliveryTest < ActiveSupport::TestCase
 
   # Bei diesen Fällen kann Graph die Mail angenommen haben. Eine Wiederholung
   # könnte sie doppelt verschicken.
-  test 'ReadTimeout, Verbindungsabriss, 500, 502 und 504 werden nicht wiederholt' do
+  test 'ReadTimeout, Abriss beim Lesen, 500, 502 und 504 werden nicht wiederholt' do
     outcomes = [
       ->(stub) { stub.to_raise(Net::ReadTimeout) },
-      ->(stub) { stub.to_raise(Errno::ECONNRESET) },
       ->(stub) { stub.to_raise(EOFError) },
       ->(stub) { stub.to_return(status: 500) },
       ->(stub) { stub.to_return(status: 502) },
@@ -260,6 +260,14 @@ class GraphMailDeliveryTest < ActiveSupport::TestCase
     connection
   end
 
+  # Liest den Body wie Net::HTTP (IO.copy_stream): blockweise, bis das Lesen
+  # „Ende“ meldet. Erst danach gilt die Anfrage als vollständig geschrieben.
+  def self.drain(stream)
+    loop { stream.readpartial(16_384) }
+  rescue EOFError
+    nil
+  end
+
   test 'Abriss mitten im Hochladen ist vorübergehend, die Anfrage war unvollständig' do
     stub_token
     GraphMail::Token.fetch(SETTINGS)
@@ -277,11 +285,29 @@ class GraphMailDeliveryTest < ActiveSupport::TestCase
     end
   end
 
+  # Eine Mail unter 16 KiB liest Net::HTTP in einem Block, der Stream steht
+  # danach am Ende, BEVOR geschrieben ist. Scheitert dieses Schreiben, ist
+  # trotzdem nichts verschickt.
+  test 'kleine Mail: Abriss beim Schreiben des einzigen Blocks ist vorübergehend' do
+    stub_token
+    GraphMail::Token.fetch(SETTINGS)
+    connection = connection_with do |request|
+      request.body_stream.readpartial(16_384)
+      raise Errno::EPIPE
+    end
+    instance, pauses = delivery
+
+    Net::HTTP.stub(:new, connection) do
+      assert_raises(GraphMail::TransientError) { instance.deliver!(sample_mail) }
+    end
+    assert_equal 2, pauses.size
+  end
+
   test 'Abriss nach dem letzten Byte ist unklar' do
     stub_token
     GraphMail::Token.fetch(SETTINGS)
     connection = connection_with do |request|
-      request.body_stream.read
+      GraphMailDeliveryTest.drain(request.body_stream)
       raise Errno::ECONNRESET
     end
 
@@ -311,8 +337,85 @@ class GraphMailDeliveryTest < ActiveSupport::TestCase
       assert_raises(GraphMail::PermanentError) { delivery.first.deliver!(sample_mail) }
     end
 
-    stub_request(:post, SEND_URL).to_raise(Zlib::DataError)
-    assert_raises(GraphMail::AmbiguousError) { delivery.first.deliver!(sample_mail) }
+    after = connection_with do |request|
+      GraphMailDeliveryTest.drain(request.body_stream)
+      raise Zlib::DataError, 'kaputte Antwort'
+    end
+    Net::HTTP.stub(:new, after) do
+      error = assert_raises(GraphMail::AmbiguousError) { delivery.first.deliver!(sample_mail) }
+      assert_match 'kaputte Antwort', error.message
+    end
+  end
+
+  # Ohne Attrappe: echtes Net::HTTP gegen einen lokalen Socket. webmock liest
+  # den Body selbst ein und verdeckte, wie Net::HTTP ihn wirklich schreibt.
+  # Geprüft wird, dass Länge und Inhalt stimmen und wann ein Abriss als
+  # „sicher nicht verschickt“ gilt.
+  def with_local_server(handler, &block)
+    server = TCPServer.new('127.0.0.1', 0)
+    thread = Thread.new do
+      client = server.accept
+      headers = {}
+      while (line = client.gets) && line != "\r\n"
+        key, value = line.split(':', 2)
+        headers[key.downcase] = value.to_s.strip
+      end
+      handler.call(client, headers)
+    ensure
+      client&.close
+    end
+    connection = Net::HTTP.new('127.0.0.1', server.addr[1])
+    connection.define_singleton_method(:use_ssl=) { |_value| nil }
+    GraphMail::Token.fetch(SETTINGS)
+    WebMock.disable!
+    Net::HTTP.stub(:new, connection, &block)
+  ensure
+    WebMock.enable!
+    thread&.join(5)
+    server&.close
+  end
+
+  test 'echter Socket: die Anfrage kommt mit Länge und vollständig an' do
+    stub_token
+    received = nil
+    respond = lambda do |client, headers|
+      received = [headers, client.read(headers['content-length'].to_i)]
+      client.write("HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+    end
+    mail = sample_mail
+    mail.attachments['gross.bin'] = SecureRandom.random_bytes(200_000)
+
+    with_local_server(respond) { delivery.first.deliver!(mail) }
+
+    headers, body = received
+    assert_nil headers['transfer-encoding']
+    assert_equal body.bytesize, headers['content-length'].to_i
+    assert_equal mail.message_id, Mail.new(Base64.strict_decode64(body)).message_id
+  end
+
+  test 'echter Socket: Abriss mitten im Hochladen ist vorübergehend' do
+    stub_token
+    hang_up = ->(client, _headers) { client.read(32_768) }
+    mail = sample_mail
+    mail.attachments['gross.bin'] = SecureRandom.random_bytes(3 * 1024 * 1024)
+    instance, pauses = delivery
+
+    with_local_server(hang_up) do
+      assert_raises(GraphMail::TransientError) { instance.deliver!(mail) }
+    end
+    assert_equal 2, pauses.size
+  end
+
+  # Eine kleine Mail passt in den Puffer des Betriebssystems: Das Schreiben
+  # gelingt, erst die Antwort bleibt aus. Ob Graph sie verarbeitet hat, ist
+  # dann offen.
+  test 'echter Socket: kleine Mail ganz geschrieben, Antwort bleibt aus: unklar' do
+    stub_token
+    silent = ->(_client, _headers) {}
+
+    with_local_server(silent) do
+      assert_raises(GraphMail::AmbiguousError) { delivery.first.deliver!(sample_mail) }
+    end
   end
 
   test 'sonstige Statuscodes und kaputte Antworten sind unklar' do

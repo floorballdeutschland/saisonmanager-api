@@ -16,6 +16,11 @@ module Admin
 
       TestMailer.send_test(recipient).deliver_now
       render json: { ok: true }
+    rescue GraphMail::AmbiguousError
+      # Graph hat nicht klar geantwortet, die Mail kann angekommen sein
+      # (api#771). Gemeldet hat die Delivery Method.
+      render json: { error: 'Unklar, ob die Testmail angekommen ist. Bitte im Postfach nachsehen.' },
+             status: :service_unavailable
     rescue StandardError => e
       Rails.logger.error("EmailLogsController#send_test failed for #{recipient}: #{e.class}: #{e.message}")
       Sentry.capture_exception(e)

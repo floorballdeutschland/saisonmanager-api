@@ -90,6 +90,26 @@ module Admin
       assert User.exists?(user_name: 'ohne.mail')
     end
 
+    # Graph (api#771): Die Einladung kann angekommen sein. Das Frontend rät dann
+    # nicht zum Passwort-Reset, der ihren Link ungültig machte.
+    test 'Kontoanlage meldet eine unklare Zustellung der Einladung eigens' do
+      login(@admin)
+      unclear = Object.new
+      def unclear.deliver_now = raise(GraphMail::AmbiguousError, 'Zustellung unklar (HTTP 504)')
+
+      UserMailer.stub(:reset_password, ->(*, **) { unclear }) do
+        post '/api/v2/admin/users', params: {
+          user: { user_name: 'unklar.konto', first_name: 'Unklar', last_name: 'Konto', email: 'unklar@example.org' },
+          role: { user_group_id: 1 }
+        }
+      end
+
+      assert_response :created
+      body = JSON.parse(response.body)
+      refute body['email_sent']
+      assert body['email_unclear']
+    end
+
     test 'neu angelegtes Konto bekommt einen 14 Tage gueltigen Einladungslink' do
       login(@admin)
 
