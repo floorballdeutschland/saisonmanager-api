@@ -104,11 +104,10 @@ module Admin
     end
 
     # Der Frontend-Rueckfall der Ansetzungsansicht liest die Nummer einer bereits
-    # gespeicherten Ansetzung ausschliesslich aus diesem Stub -- und zwar im
-    # Regelfall, nicht als Notbehelf: #available wirft tagesgleich Angesetzte per
-    # `where.not(id: assigned_ids)` aus der Kandidatenliste, fuer ein gesetztes
-    # Gespann greift also immer der Stub. Faellt das Feld weg, zeigt die Ansicht
-    # stumm keine Nummer mehr; bis hierher hat das kein Test bemerkt.
+    # gespeicherten Ansetzung aus diesem Stub, wenn die Person nicht in der
+    # Kandidatenliste steht (Liste noch nicht geladen, Verfuegbarkeit
+    # zurueckgezogen). Faellt das Feld weg, zeigt die Ansicht stumm keine Nummer
+    # mehr; bis hierher hat das kein Test bemerkt.
     test 'index liefert die Telefonnummer des angesetzten Gespanns mit' do
       sa = create(:state_association, referee_assignment_enabled: true)
       go = create(:game_operation, state_association_id: sa.id)
@@ -340,7 +339,9 @@ module Admin
       assert_not_includes response.parsed_body.map { |r| r['id'] }, without_availability.id
     end
 
-    test 'available wirft einen tagesgleich angesetzten Gast aus der Auswahl' do
+    # Bis #1050 fiel ein tagesgleich Angesetzter aus der Auswahl. Jetzt bleibt er
+    # waehlbar und bringt die andere Ansetzung als Hinweis mit.
+    test 'available bietet einen tagesgleich angesetzten Gast weiter an, mit Hinweis' do
       sa = create(:state_association, referee_assignment_enabled: true)
       go = create(:game_operation, state_association_id: sa.id)
       club = create(:club, state_association_id: sa.id)
@@ -352,7 +353,107 @@ module Admin
       get "/api/v2/admin/referee_assignments/available?date=#{Date.today + 7}"
 
       assert_response :success
-      assert_not_includes response.parsed_body.map { |r| r['id'] }, guest.id
+      entry = response.parsed_body.find { |r| r['id'] == guest.id }
+      assert_not_nil entry, 'tagesgleich Angesetzter bleibt waehlbar'
+      assert_equal([game.id], entry['same_day_assignments'].map { |a| a['game_id'] })
+    end
+
+    test 'available stuft die andere Ansetzung gegen das Zielspiel ein (#1050)' do
+      sa = create(:state_association, referee_assignment_enabled: true)
+      go = create(:game_operation, state_association_id: sa.id)
+      club = create(:club, state_association_id: sa.id)
+      date = Date.today + 7
+      first = assignable_game(go)
+      first.update!(start_time: '10:00')
+      first.league.update!(game_duration_minutes: 60)
+      same_hall_later = create(:game, game_day: first.game_day, start_time: '11:45',
+                                      game_status: 'pregame', person_level_assignment: true)
+      parallel = create(:game, game_day: first.game_day, start_time: '10:30',
+                               game_status: 'pregame', person_level_assignment: true)
+      referee = create(:referee, club_id: club.id)
+      RefereeAvailability.create!(referee: referee, date: date)
+      RefereeAssignment.create!(game: first, referee1_id: referee.id, status: 'published')
+
+      login(create(:user, :assigner_scoped, game_operation_id: go.id))
+
+      get "/api/v2/admin/referee_assignments/available?date=#{date}&game_id=#{same_hall_later.id}"
+      entry = response.parsed_body.find { |r| r['id'] == referee.id }
+      assert_not_nil entry
+      assert_empty entry['same_day_assignments'], 'gleiche Halle, keine Ueberschneidung: kein Hinweis'
+
+      get "/api/v2/admin/referee_assignments/available?date=#{date}&game_id=#{parallel.id}"
+      entry = response.parsed_body.find { |r| r['id'] == referee.id }
+      assert_equal(['same_arena_overlap'], entry['same_day_assignments'].map { |a| a['kind'] })
+    end
+
+    test 'available zeigt die vorlaeufige Ansetzung eines fremden Verbands ohne Details' do
+      sa = create(:state_association, referee_assignment_enabled: true)
+      go = create(:game_operation, state_association_id: sa.id)
+      other_go = create(:game_operation, state_association_id: create(:state_association).id)
+      club = create(:club, state_association_id: sa.id)
+      date = Date.today + 7
+      target = assignable_game(go)
+      foreign = assignable_game(other_go)
+      referee = create(:referee, club_id: club.id)
+      RefereeAvailability.create!(referee: referee, date: date)
+      RefereeAssignment.create!(game: foreign, referee2_id: referee.id, status: 'tentative')
+
+      login(create(:user, :assigner_scoped, game_operation_id: go.id))
+      get "/api/v2/admin/referee_assignments/available?date=#{date}&game_id=#{target.id}"
+
+      entry = response.parsed_body.find { |r| r['id'] == referee.id }
+      assert_equal [{ 'status' => 'tentative', 'restricted' => true }],
+                   entry['same_day_assignments']
+    end
+
+    test 'available_coaches liefert die anderen Ansetzungen des Tages mit' do
+      sa = create(:state_association, referee_assignment_enabled: true)
+      go = create(:game_operation, state_association_id: sa.id)
+      club = create(:club, state_association_id: sa.id)
+      date = Date.today + 7
+      coach = coach_referee(club, date)
+      other = assignable_game(go)
+      RefereeAssignment.create!(game: other, referee1_id: coach.id, status: 'tentative')
+
+      login(create(:user, :assigner_scoped, game_operation_id: go.id))
+      get "/api/v2/admin/referee_assignments/available_coaches?date=#{date}"
+
+      entry = response.parsed_body.find { |r| r['id'] == coach.id }
+      assert_equal([['referee1', other.id]],
+                   entry['same_day_assignments'].map { |a| [a['role'], a['game_id']] })
+    end
+
+    test 'games liefert Halle und Spieldauer fuer die clientseitige Pruefung' do
+      sa = create(:state_association, referee_assignment_enabled: true)
+      go = create(:game_operation, state_association_id: sa.id)
+      game = assignable_game(go)
+      game.league.update!(game_duration_minutes: 75)
+
+      login(create(:user, :assigner_scoped, game_operation_id: go.id))
+      get '/api/v2/admin/referee_assignments/games'
+
+      entry = response.parsed_body.find { |g| g['id'] == game.id }
+      assert_equal game.game_day.arena_id, entry['arena_id']
+      assert_equal 75, entry['duration_minutes']
+    end
+
+    test 'games liefert die anderen Ansetzungen des Tages fuer die angesetzten Personen' do
+      sa = create(:state_association, referee_assignment_enabled: true)
+      go = create(:game_operation, state_association_id: sa.id)
+      game = assignable_game(go)
+      game.update!(start_time: '10:00')
+      elsewhere = assignable_game(go) # eigener Spieltag, eigene Halle, selbes Datum
+      elsewhere.update!(start_time: '18:00')
+      referee = create(:referee)
+      RefereeAssignment.create!(game: game, referee1_id: referee.id, status: 'tentative')
+      RefereeAssignment.create!(game: elsewhere, referee2_id: referee.id, status: 'tentative')
+
+      login(create(:user, :assigner_scoped, game_operation_id: go.id))
+      get '/api/v2/admin/referee_assignments/games'
+
+      entry = response.parsed_body.find { |g| g['id'] == game.id }
+      hints = entry['same_day_assignments'][referee.id.to_s]
+      assert_equal([[elsewhere.id, 'other_arena']], hints.map { |h| [h['game_id'], h['kind']] })
     end
 
     # Nach einem Merge bleibt der aufgeloeste Datensatz bestehen; er darf nicht
