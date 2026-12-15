@@ -84,14 +84,14 @@ class ProtestsControllerTest < ActionDispatch::IntegrationTest
     assert_includes response.parsed_body['message'], 'PDF'
   end
 
-  test 'ohne SBK-Adresse geht das Formular an das Ansetzungs-Postfach' do
+  test 'ohne SBK-Adresse geht das Formular an die SBK von Floorball Deutschland' do
     @sa.update!(sbk_email: nil)
     perform_enqueued_jobs do
       post "/api/v2/protests/#{@token}", params: { file: pdf }
     end
 
     mail = ActionMailer::Base.deliveries.find { |m| m.subject.include?('Protestformular eingegangen') }
-    assert_equal [RefereeMailer::REPLY_TO], mail.to
+    assert_equal [StateAssociation::SBK_FALLBACK_EMAIL], mail.to
   end
 
   test 'die Mail an die SBK nennt Partei, Zeitpunkt und den Weg zur Übersicht' do

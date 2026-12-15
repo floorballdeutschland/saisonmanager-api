@@ -569,8 +569,8 @@ class RefereeMailer < ApplicationMailer
 
   # SBK-Adresse des Spielbetriebs (Landesverband des game_operation, aufgelöst
   # über Game#state_association); ohne eigenen Eintrag greift der übergeordnete
-  # Verbund, zuletzt das Ansetzungs-Postfach aus REPLY_TO.
+  # Verbund, zuletzt die SBK von Floorball Deutschland (api#1057).
   def sbk_reply_to(game)
-    game.state_association&.effective_sbk_email.presence || REPLY_TO
+    StateAssociation.sbk_email_for(game.state_association)
   end
 end
