@@ -9,6 +9,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- Antworten auf die Scan-Erinnerung („Spielbericht-Scans einreichen“) gehen an die SBK des Spielbetriebs der Liga statt an `system@saisonmanager.de` (#1057). Die Mail fordert ausdrücklich zur Antwort auf, Rückfragen und Korrekturen zum Spielbericht kamen bisher aber nie bei der SBK an. Ohne eigene SBK-Adresse gilt wie überall die des übergeordneten Verbunds. Der Mailtext nennt jetzt die SBK als Empfänger. Eine gepflegte Mailvorlage behält den Vorrang.
+- Hat ein Landesverband keine SBK-Adresse, auch keine geerbte, gehen Protestformular und Berichtsformular an die SBK von Floorball Deutschland (`sbk@floorball.de`) statt an die Schiedsrichteransetzung (`sr-ansetzungen@floorball.de`) (#1057). Dasselbe gilt für die Antwortadresse der Einladung zum Protest-Upload, der Erinnerung ans Berichtsformular und der Weiterleitung an die VSK. Neu ist dafür die gemeinsame Stelle `StateAssociation.sbk_email_for`.
+
 ### Verbessert
 
 - Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
