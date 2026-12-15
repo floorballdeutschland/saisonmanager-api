@@ -218,10 +218,10 @@ class GameRefereeReportsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'opened', ProceedingProposal.find_by(game_id: @game.id).status
   end
 
-  test 'ohne SBK-Adresse geht der Bericht ans Ansetzungs-Postfach' do
+  test 'ohne SBK-Adresse geht der Bericht an die SBK von Floorball Deutschland' do
     @sa.update!(sbk_email: nil)
     @game.update!(events: [TECH])
-    assert_forwarded_to [RefereeMailer::REPLY_TO], proposals: 0
+    assert_forwarded_to [StateAssociation::SBK_FALLBACK_EMAIL], proposals: 0
   end
 
   # --- GET: Upload-Bereich ---------------------------------------------------

@@ -1,6 +1,4 @@
 class ClubMailer < ApplicationMailer
-  REPLY_TO = 'system@saisonmanager.de'
-
   def game_day_scan_reminder(club, game_day)
     @club = club
     @game_day = game_day
@@ -14,7 +12,11 @@ class ClubMailer < ApplicationMailer
     templated_mail(
       to: club.notification_emails,
       subject: "Spielbericht-Scans einreichen – Spieltag #{date_label}",
-      default_reply_to: REPLY_TO,
+      # Antworten gehen an die SBK des Spielbetriebs der Liga, derselbe
+      # Landesverband, der den Scan verlangt (GameDayScanReminder#scan_required?).
+      # Vorher stand hier system@saisonmanager.de: Rückfragen und Korrekturen
+      # der Vereine kamen nie bei der SBK an (api#1057).
+      default_reply_to: StateAssociation.sbk_email_for(game_day.league&.state_association),
       placeholders: { game_day_date: date_label }
     )
   end

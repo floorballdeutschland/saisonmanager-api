@@ -9,6 +9,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- Antworten auf die Scan-Erinnerung („Spielbericht-Scans einreichen“) gehen an die SBK des Spielbetriebs der Liga statt an `system@saisonmanager.de` (#1057). Die Mail fordert ausdrücklich zur Antwort auf, Rückfragen und Korrekturen zum Spielbericht kamen bisher aber nie bei der SBK an. Ohne eigene SBK-Adresse gilt wie überall die des übergeordneten Verbunds. Der Mailtext nennt jetzt die SBK als Empfänger. Eine gepflegte Mailvorlage behält den Vorrang.
+- Hat ein Landesverband keine SBK-Adresse, auch keine geerbte, gehen Protestformular und Berichtsformular an die SBK von Floorball Deutschland (`sbk@floorball.de`) statt an die Schiedsrichteransetzung (`sr-ansetzungen@floorball.de`) (#1057). Dasselbe gilt für die Antwortadresse der Einladung zum Protest-Upload, der Erinnerung ans Berichtsformular und der Weiterleitung an die VSK. Neu ist dafür die gemeinsame Stelle `StateAssociation.sbk_email_for`.
+
 ## [2.15.0] - 2026-12-14
 
 ### Neu

@@ -287,10 +287,11 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
     'ClubMailer#game_day_scan_reminder' => {
       mailer_class: 'ClubMailer',
       action_name: 'game_day_scan_reminder',
-      description: 'Erinnerung an den Verein, Spielbericht-Scans eines Spieltags einzureichen.',
+      description: 'Erinnerung an den Verein, Spielbericht-Scans eines Spieltags einzureichen. ' \
+                   'Antworten gehen an die SBK des Spielbetriebs der Liga.',
       default_subject: 'Spielbericht-Scans einreichen – Spieltag {{game_day_date}}',
       default_from: nil,
-      default_reply_to: 'system@saisonmanager.de',
+      default_reply_to: nil,
       placeholders: [
         { key: 'game_day_date', description: 'Datum des Spieltags (lang formatiert)' }
       ]
