@@ -52,7 +52,7 @@ class TabletHighlightLinksEscalationTest < ActiveSupport::TestCase
     assert_equal jetzt.to_i, @broadcast.reload.highlight_escalated_at.to_i
 
     text = mailtext(ActionMailer::Base.deliveries.first)
-    assert_match(/vor mehr als 24 Stunden an den Ausrichter/, text)
+    assert_match(/vor mehr als 24 Stunden an den Verein/, text)
     assert_match(/Diese Mail geht an den Bundesligarat/, text)
     assert_no_match(/wurde für diese Adresse der Link zum Bearbeiten angefordert/, text)
   end
@@ -109,7 +109,7 @@ class TabletHighlightLinksEscalationTest < ActiveSupport::TestCase
     assert_equal ['bundesligarat@floorball.de'], empfaenger
   end
 
-  test 'Ersatzweg ohne Empfänger: Frist ab der Prüfung' do
+  test 'Ersatzweg ohne Empfänger: Frist ab der Prüfung, Mail sagt, dass sonst niemand den Link hat' do
     TabletHighlightRequest.delete_all
     @broadcast.update_columns(highlight_fallback_at: @versand)
 
@@ -118,9 +118,50 @@ class TabletHighlightLinksEscalationTest < ActiveSupport::TestCase
 
     lauf(now: @versand + 24.hours)
     assert_equal ['bundesligarat@floorball.de'], empfaenger
+    assert_match(/außer euch hat niemand einen Link/, mailtext(ActionMailer::Base.deliveries.first))
   end
 
-  test 'kein Link verschickt und kein Ersatzweg: keine Eskalation' do
+  test 'Ersatzweg an ein Tablet-Konto: Frist ab dessen Link' do
+    TabletHighlightRequest.delete_all
+    erfasser = create(:user, email: 'tablet@verein.de')
+    GameShot.create!(game: @game, client_uuid: 'm1', kind: 'mark', period: 1, tapped_at: @start + 1.minute,
+                     created_by: erfasser.id)
+    lauf(now: @versand)
+    assert_equal ['tablet@verein.de'], empfaenger
+    ActionMailer::Base.deliveries.clear
+
+    lauf(now: @versand + 24.hours)
+
+    assert_equal ['bundesligarat@floorball.de'], empfaenger
+    assert_match(/vor mehr als 24 Stunden an den Verein/, mailtext(ActionMailer::Base.deliveries.first))
+  end
+
+  test 'Versandfehler: Eskalation bleibt offen und geht im nächsten Lauf genau einmal raus' do
+    ergebnis = TabletHighlightMailer.stub(:calibration_link, ->(*, **) { raise 'SMTP weg' }) do
+      lauf(now: @versand + 24.hours)
+    end
+    assert_match(/Eskalation an den Bundesligarat\), Versuch 1/, ergebnis.probleme.join)
+    assert_not_nil @broadcast.reload.highlight_escalated_at
+    assert_nil TabletHighlightRequest.find_by!(game: @game, escalation: true).sent_at
+
+    lauf(now: @versand + 24.hours + 5.minutes)
+
+    assert_equal ['bundesligarat@floorball.de'], empfaenger
+    assert_equal 1, TabletHighlightRequest.where(game: @game, escalation: true).count
+  end
+
+  test 'Fehler beim Anlegen: gemeldet, Vermerk zurückgerollt, nächster Lauf versucht es erneut' do
+    ergebnis = TabletHighlightRequest.stub(:create!, ->(*, **) { raise ActiveRecord::RecordInvalid }) do
+      lauf(now: @versand + 24.hours)
+    end
+    assert_match(/Highlight-Link-Eskalation für Spiel #{@game.id}/, ergebnis.probleme.join)
+    assert_nil @broadcast.reload.highlight_escalated_at
+
+    lauf(now: @versand + 24.hours + 5.minutes)
+    assert_equal ['bundesligarat@floorball.de'], empfaenger
+  end
+
+  test 'Aufzeichnung nicht mehr fertig: keine Eskalation' do
     TabletHighlightRequest.delete_all
     TabletHighlightRequest.create!(game: @game, email: 'kamera@verein.de')
     @broadcast.update!(vod_duration_seconds: nil)

@@ -60,7 +60,8 @@
 # zuständig.
 class TabletHighlightLinks
   ESCALATE_AFTER = 24.hours
-  ESCALATION_EMAIL = ENV.fetch('HIGHLIGHT_ESCALATION_EMAIL', 'bundesligarat@floorball.de').freeze
+  # `presence`: Compose setzt eine nicht belegte Variable als leeren String.
+  ESCALATION_EMAIL = (ENV['HIGHLIGHT_ESCALATION_EMAIL'].presence || 'bundesligarat@floorball.de').freeze
 
   attr_reader :notes, :probleme, :sent
 
@@ -106,14 +107,17 @@ class TabletHighlightLinks
       next false if token.nil?
 
       begin
-        TabletHighlightMailer.calibration_link(anfrage.game, empfaenger, token, anfrage.expires_at,
-                                               fallback: anfrage.fallback,
-                                               escalation: anfrage.escalation).deliver_now
+        mail = TabletHighlightMailer.calibration_link(
+          anfrage.game, empfaenger, token, anfrage.expires_at,
+          fallback: anfrage.fallback, escalation: anfrage.escalation,
+          link_sent_before: anfrage.escalation && vorher_verschickt?(anfrage)
+        )
+        mail.deliver_now
       rescue GraphMail::AmbiguousError => e
         # Die Mail kann angekommen sein. Der Anspruch bleibt deshalb stehen
         # (kein Rollback), sonst schickte der nächste Lauf denselben Link
         # noch einmal, bis zu MAX_SEND_ATTEMPTS Mal.
-        problem("Highlight-Link für Spiel #{anfrage.game_id}: Zustellung unklar, nicht wiederholt (#{e.message})")
+        problem("#{bezeichnung(anfrage)}: Zustellung unklar, nicht wiederholt (#{e.message})")
         next false
       end
       true
@@ -129,14 +133,28 @@ class TabletHighlightLinks
     versuche = anfrage.send_attempts + 1
     if versuche >= TabletHighlightRequest::MAX_SEND_ATTEMPTS
       TabletHighlightRequest.where(id: anfrage.id).delete_all
-      problem("Highlight-Link für Spiel #{anfrage.game_id} nach #{versuche} Fehlversuchen verworfen: " \
+      problem("#{bezeichnung(anfrage)} nach #{versuche} Fehlversuchen verworfen: " \
               "#{fehler.class} #{fehler.message}")
     else
       TabletHighlightRequest.where(id: anfrage.id).update_all(send_attempts: versuche)
-      problem("Highlight-Link für Spiel #{anfrage.game_id}, Versuch #{versuche}: #{fehler.class} #{fehler.message}")
+      problem("#{bezeichnung(anfrage)}, Versuch #{versuche}: #{fehler.class} #{fehler.message}")
     end
   rescue StandardError => e
-    problem("Highlight-Link für Spiel #{anfrage.game_id}: Fehlversuch nicht vermerkt: #{e.class} #{e.message}")
+    problem("#{bezeichnung(anfrage)}: Fehlversuch nicht vermerkt: #{e.class} #{e.message}")
+  end
+
+  # Eine verworfene Eskalation wird nicht wiederholt (`highlight_escalated_at`
+  # bleibt stehen); die Meldung muss deshalb sagen, dass sie es war, damit
+  # jemand den Bundesligarat von Hand informiert.
+  def bezeichnung(anfrage)
+    text = "Highlight-Link für Spiel #{anfrage.game_id}"
+    anfrage.escalation ? "#{text} (Eskalation an den Bundesligarat)" : text
+  end
+
+  # Ging vor der Eskalation überhaupt ein Link raus? Ohne (Ersatzweg ohne
+  # Empfänger) sagt die Mail dem Bundesligarat, dass sonst niemand ihn hat.
+  def vorher_verschickt?(anfrage)
+    TabletHighlightRequest.where(game_id: anfrage.game_id, escalation: false).where.not(sent_at: nil).exists?
   end
 
   # Wie StreamChapters#problem: in die Notizen (der Rake-Task schreibt sie nach

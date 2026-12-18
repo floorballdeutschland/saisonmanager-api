@@ -8,10 +8,14 @@
 </p>
 
 <p>
-  <% if @escalation %>
-    Der Link zum Kalibrieren ging vor mehr als 24 Stunden an den Ausrichter, kalibriert ist bis jetzt nicht.
-    Ihr bekommt einen eigenen Link, um es zu übernehmen. Der Link des Ausrichters bleibt gültig; wer zuerst
-    kalibriert, gilt.
+  <% if @escalation && @link_sent_before %>
+    Der Link zum Kalibrieren ging vor mehr als 24 Stunden an den Verein bzw. an die Konten, mit denen am Tablet
+    erfasst wurde, kalibriert ist bis jetzt nicht. Ihr bekommt einen eigenen Link, um es zu übernehmen. Der
+    bisherige Link bleibt gültig; wer zuerst kalibriert, gilt.
+  <% elsif @escalation %>
+    Seit mehr als 24 Stunden ist das Spiel nicht kalibriert, und außer euch hat niemand einen Link: Beim Beenden
+    des Tabletmodus wurde keiner angefordert, und kein Konto, mit dem am Tablet erfasst wurde, hat eine Adresse.
+    Ihr bekommt deshalb den Link, um es zu übernehmen.
   <% elsif @fallback %>
     Beim Beenden des Tabletmodus hat niemand den Link zum Bearbeiten angefordert. Du bekommst ihn,
     weil die Szenen am Tablet mit deinem Konto erfasst wurden, entweder direkt oder über einen
