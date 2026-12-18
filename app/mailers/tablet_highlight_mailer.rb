@@ -6,7 +6,7 @@
 # an das Konto, mit dem am Tablet erfasst wurde (direkt angemeldet oder als
 # Aussteller des Spielsekretariats-Links). Nur der Text sagt das.
 #
-# `escalation`: 24 Stunden nach dem ersten Link war noch nicht kalibriert, der
+# `escalation`: Spiel im FD-Spielbetrieb, 24 Stunden nach dem ersten Link war noch nicht kalibriert, der
 # Link geht an den Bundesligarat (TabletHighlightLinks::ESCALATION_EMAIL).
 # Auch hier unterscheidet sich nur der Text.
 #

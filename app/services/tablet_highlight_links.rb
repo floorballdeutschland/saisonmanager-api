@@ -46,15 +46,18 @@
 # PENDING_MAX_AGE begonnen haben, kommen in Frage; ältere Spiele bekommen beim
 # Ausrollen keine Post mehr.
 #
-# ESKALATION AN DEN BUNDESLIGARAT: Ist die maßgebliche Übertragung
-# ESCALATE_AFTER nach dem ersten verschickten Link noch nicht kalibriert, legt
+# ESKALATION AN DEN BUNDESLIGARAT: Ist die maßgebliche Übertragung eines
+# Spiels im FD-Spielbetrieb (GameOperation#national?) ESCALATE_AFTER nach dem
+# ersten verschickten Link noch nicht kalibriert, legt
 # der Lauf eine Anfrage für ESCALATION_EMAIL an (`escalation`), die im selben
 # Lauf rausgeht. Der Bundesligarat übernimmt dann, wenn der Ausrichter zu
 # langsam ist; der Link des Ausrichters bleibt gültig, wer zuerst kalibriert,
 # gilt. Gab es niemanden zum Anschreiben (Ersatzweg ohne Tablet-Konto mit
 # Adresse), läuft die Frist ab `highlight_fallback_at`. Je Übertragung
 # HÖCHSTENS EINMAL (`highlight_escalated_at`), und nur innerhalb von
-# PENDING_MAX_AGE nach dem Start der Aufzeichnung.
+# PENDING_MAX_AGE nach dem Start der Aufzeichnung. Spiele der
+# Landesverbände bleiben außen vor: Für sie ist der Bundesligarat nicht
+# zuständig.
 class TabletHighlightLinks
   ESCALATE_AFTER = 24.hours
   ESCALATION_EMAIL = ENV.fetch('HIGHLIGHT_ESCALATION_EMAIL', 'bundesligarat@floorball.de').freeze
@@ -215,8 +218,8 @@ class TabletHighlightLinks
     end
   end
 
-  # Grobe Vorauswahl wie #ersatz_kandidaten: unkalibriert, nicht eskaliert,
-  # und der erste Link (bzw. der Ersatzweg ohne Empfänger) liegt mindestens
+  # Grobe Vorauswahl wie #ersatz_kandidaten: FD-Spielbetrieb, unkalibriert,
+  # nicht eskaliert, und der erste Link (bzw. der Ersatzweg ohne Empfänger) liegt mindestens
   # ESCALATE_AFTER zurück. Die genaue Prüfung macht #eskalation_fuer.
   def eskalations_kandidaten
     faellig = @now - ESCALATE_AFTER
@@ -228,7 +231,9 @@ class TabletHighlightLinks
                     .distinct.pluck(:game_id)
     return [] if game_ids.empty?
 
-    Game.where(id: game_ids).where.not(tablet_capture_at: nil).order(:id).to_a
+    Game.joins(game_day: { league: :game_operation })
+        .where(id: game_ids, game_operations: { national: true })
+        .where.not(tablet_capture_at: nil).order(:id).to_a
   end
 
   def eskalation_fuer(game)

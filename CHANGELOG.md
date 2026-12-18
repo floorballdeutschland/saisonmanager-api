@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
-- **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel.
+- **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels im FD-Spielbetrieb 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel. Spiele der Landesverbände sind nicht betroffen.
 
 ## [2.15.0] - 2026-12-14
 

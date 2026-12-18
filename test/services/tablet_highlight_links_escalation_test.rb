@@ -9,7 +9,8 @@ class TabletHighlightLinksEscalationTest < ActiveSupport::TestCase
     create(:setting)
     @start = Time.zone.parse('2026-10-11 17:50:00')
     @versand = Time.zone.parse('2026-10-11 23:00:00')
-    @game_day = create(:game_day, club: create(:club))
+    @fd = create(:game_operation, :national)
+    @game_day = create(:game_day, club: create(:club), league: create(:league, game_operation: @fd))
     @game = create(:game, game_day: @game_day, ended: true, tablet_capture_at: @start,
                           live_stream_link: 'https://www.youtube.com/watch?v=vid-1')
     @broadcast = StreamBroadcast.create!(broadcast_id: 'vid-1', game: @game, actual_start_at: @start,
@@ -54,6 +55,15 @@ class TabletHighlightLinksEscalationTest < ActiveSupport::TestCase
     assert_match(/vor mehr als 24 Stunden an den Ausrichter/, text)
     assert_match(/Diese Mail geht an den Bundesligarat/, text)
     assert_no_match(/wurde für diese Adresse der Link zum Bearbeiten angefordert/, text)
+  end
+
+  test 'nichts für Spiele eines Landesverbands-Spielbetriebs' do
+    @game_day.league.update!(game_operation: create(:game_operation))
+
+    lauf(now: @versand + 24.hours)
+
+    assert_empty ActionMailer::Base.deliveries
+    assert_nil @broadcast.reload.highlight_escalated_at
   end
 
   test 'der Link des Ausrichters bleibt gültig' do

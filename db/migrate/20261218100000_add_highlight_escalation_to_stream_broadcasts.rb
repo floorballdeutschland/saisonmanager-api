@@ -1,5 +1,5 @@
 # Eskalation des Links zum Kalibrieren der Highlights an den Bundesligarat:
-# Ist eine Übertragung 24 Stunden nach dem ersten Link noch nicht kalibriert,
+# Ist eine Übertragung im FD-Spielbetrieb 24 Stunden nach dem ersten Link noch nicht kalibriert,
 # bekommt der Bundesligarat einen eigenen Link (siehe TabletHighlightLinks).
 #
 # - `stream_broadcasts.highlight_escalated_at`: wann der Wächter für diese
