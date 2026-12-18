@@ -46,4 +46,18 @@ class TabletHighlightMailerTest < ActionMailer::TestCase
     assert_includes body, 'nur an die Konten, mit denen am Tablet erfasst wurde'
     assert_not_includes body, 'nur an die Adresse, für die der Link angefordert wurde'
   end
+
+  test 'Eskalation: Text für den Bundesligarat, Link wie sonst' do
+    mail = TabletHighlightMailer.calibration_link(@game, 'bundesligarat@floorball.de', 'tok', @expires_at,
+                                                  escalation: true)
+    body = body_of(mail)
+
+    assert_equal ['bundesligarat@floorball.de'], mail.to
+    assert_equal 'Kalibrierung erforderlich: Spiel 101, Heim gegen Gast', mail.subject
+    assert_includes body, '/highlights/bearbeiten?token=tok'
+    assert_includes body, 'vor mehr als 24 Stunden an den Ausrichter'
+    assert_includes body, 'Diese Mail geht an den Bundesligarat'
+    assert_not_includes body, 'für diese Adresse der Link zum Bearbeiten angefordert'
+    assert_not_includes body, 'Spielsekretariats-Link'
+  end
 end

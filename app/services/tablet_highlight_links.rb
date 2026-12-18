@@ -45,7 +45,20 @@
 # also nach Wochen erneut raus. Nur Aufzeichnungen, die vor höchstens
 # PENDING_MAX_AGE begonnen haben, kommen in Frage; ältere Spiele bekommen beim
 # Ausrollen keine Post mehr.
+#
+# ESKALATION AN DEN BUNDESLIGARAT: Ist die maßgebliche Übertragung
+# ESCALATE_AFTER nach dem ersten verschickten Link noch nicht kalibriert, legt
+# der Lauf eine Anfrage für ESCALATION_EMAIL an (`escalation`), die im selben
+# Lauf rausgeht. Der Bundesligarat übernimmt dann, wenn der Ausrichter zu
+# langsam ist; der Link des Ausrichters bleibt gültig, wer zuerst kalibriert,
+# gilt. Gab es niemanden zum Anschreiben (Ersatzweg ohne Tablet-Konto mit
+# Adresse), läuft die Frist ab `highlight_fallback_at`. Je Übertragung
+# HÖCHSTENS EINMAL (`highlight_escalated_at`), und nur innerhalb von
+# PENDING_MAX_AGE nach dem Start der Aufzeichnung.
 class TabletHighlightLinks
+  ESCALATE_AFTER = 24.hours
+  ESCALATION_EMAIL = ENV.fetch('HIGHLIGHT_ESCALATION_EMAIL', 'bundesligarat@floorball.de').freeze
+
   attr_reader :notes, :probleme, :sent
 
   def initialize(dry_run: false, now: Time.current)
@@ -59,6 +72,7 @@ class TabletHighlightLinks
   def run
     aufraeumen
     ersatz_an_tablet_konten
+    eskalation_an_bundesligarat
     TabletHighlightRequest.pending.includes(:game, :user).order(:created_at).each do |anfrage|
       verschicke(anfrage)
     rescue StandardError => e
@@ -90,7 +104,8 @@ class TabletHighlightLinks
 
       begin
         TabletHighlightMailer.calibration_link(anfrage.game, empfaenger, token, anfrage.expires_at,
-                                               fallback: anfrage.fallback).deliver_now
+                                               fallback: anfrage.fallback,
+                                               escalation: anfrage.escalation).deliver_now
       rescue GraphMail::AmbiguousError => e
         # Die Mail kann angekommen sein. Der Anspruch bleibt deshalb stehen
         # (kein Rollback), sonst schickte der nächste Lauf denselben Link
@@ -190,6 +205,60 @@ class TabletHighlightLinks
 
     @notes << "Highlight-Link für Spiel #{game.id}: niemand angefordert, und kein Tablet-Konto mit Adresse. " \
               'Kalibrieren nur über Admin oder SBK.'
+  end
+
+  def eskalation_an_bundesligarat
+    eskalations_kandidaten.each do |game|
+      eskalation_fuer(game)
+    rescue StandardError => e
+      problem("Highlight-Link-Eskalation für Spiel #{game.id}: #{e.class} #{e.message}")
+    end
+  end
+
+  # Grobe Vorauswahl wie #ersatz_kandidaten: unkalibriert, nicht eskaliert,
+  # und der erste Link (bzw. der Ersatzweg ohne Empfänger) liegt mindestens
+  # ESCALATE_AFTER zurück. Die genaue Prüfung macht #eskalation_fuer.
+  def eskalations_kandidaten
+    faellig = @now - ESCALATE_AFTER
+    verschickt = TabletHighlightRequest.where(escalation: false).where(sent_at: ..faellig).select(:game_id)
+    offen = StreamBroadcast.where(highlight_escalated_at: nil, calibrated_at: nil)
+                           .where(actual_start_at: (@now - TabletHighlightRequest::PENDING_MAX_AGE)..)
+                           .where.not(game_id: nil)
+    game_ids = offen.where(game_id: verschickt).or(offen.where(highlight_fallback_at: ..faellig))
+                    .distinct.pluck(:game_id)
+    return [] if game_ids.empty?
+
+    Game.where(id: game_ids).where.not(tablet_capture_at: nil).order(:id).to_a
+  end
+
+  def eskalation_fuer(game)
+    broadcast = fertige_uebertragung(game)
+    return if broadcast.nil? || broadcast.calibrated_at.present? || broadcast.highlight_escalated_at.present?
+    return if broadcast.actual_start_at < @now - TabletHighlightRequest::PENDING_MAX_AGE
+    return unless frist_abgelaufen?(game, broadcast)
+
+    if @dry_run
+      @notes << "Highlight-Link für Spiel #{game.id} ginge an den Bundesligarat (nach #{ESCALATE_AFTER.inspect} " \
+                'nicht kalibriert).'
+      return
+    end
+
+    TabletHighlightRequest.transaction do
+      # Wie #ersatz_fuer: Ein paralleler Lauf wartet auf die Zeile und findet
+      # den Vermerk danach gesetzt.
+      next if StreamBroadcast.where(id: broadcast.id, highlight_escalated_at: nil)
+                             .update_all(highlight_escalated_at: @now, updated_at: @now) != 1
+
+      TabletHighlightRequest.create!(game: game, email: ESCALATION_EMAIL, escalation: true)
+    end
+  end
+
+  # Die Frist beginnt mit dem ersten verschickten Link an Ausrichter oder
+  # Tablet-Konto, ohne einen solchen mit dem Ersatzweg, der niemanden fand.
+  def frist_abgelaufen?(game, broadcast)
+    beginn = TabletHighlightRequest.where(game_id: game.id, escalation: false).minimum(:sent_at) ||
+             broadcast.highlight_fallback_at
+    beginn.present? && beginn <= @now - ESCALATE_AFTER
   end
 
   # Die Konten, mit denen am Tablet erfasst wurde, die mit den meisten
