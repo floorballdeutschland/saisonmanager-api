@@ -132,6 +132,8 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     final_team = final_league.teams.find_by(club: club)
     copied = player.licenses.find { |l| l['team_id'].to_i == final_team.id }
     assert_not_nil copied
+    source = player.licenses.find { |l| l['team_id'].to_i == preround_team.id }
+    assert_equal source['id'], copied['copied_from_license_id']
     assert_equal License::APPROVED,
                  copied['history'].max_by { |h| h['created_at'] }['license_status_id'].to_i
   end
