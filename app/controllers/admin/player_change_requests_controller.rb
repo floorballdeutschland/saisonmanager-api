@@ -166,7 +166,7 @@ module Admin
         next false unless entry.is_a?(Hash)
         next false unless entry['club_id'].to_i == club_id
 
-        membership_current?(player, entry['valid_until']) ||
+        membership_current?(player, Player.effective_valid_until(entry)) ||
           player.membership_closed_by_deactivation?(entry)
       end
     end

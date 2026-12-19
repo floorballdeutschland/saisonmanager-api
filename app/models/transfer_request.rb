@@ -161,6 +161,23 @@ class TransferRequest < ApplicationRecord
     Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
   end
 
+  # Die Schlüssel, die eine neue Freigabe trägt: das formale Ende als
+  # `valid_until` und zusätzlich Saison und formales Ende, damit sie bis zum
+  # Saisonwechsel gilt (siehe Player::RELEASE_SEASON_KEY).
+  #
+  # Die Saison ist die, deren formales Ende `valid_until` ist (31.07.2027 →
+  # Saison 2026/2027). Zwischen dem 01.08. und dem Saisonwechsel ist das schon
+  # die kommende. Ist diese Saison noch nicht angelegt, bleibt es beim reinen
+  # Datum; dann gilt die Freigabe wie bisher bis zum 31.07.
+  def self.secondary_club_validity
+    valid_until = secondary_club_valid_until
+    season_id = Setting.season_id_starting_in(valid_until.to_date.year - 1)
+    keys = { 'valid_until' => valid_until }
+    return keys if season_id.nil?
+
+    keys.merge(Player::RELEASE_SEASON_KEY => season_id, Player::RELEASE_FORMAL_END_KEY => valid_until)
+  end
+
   # Geplante Transfers, deren Wunschdatum erreicht ist (rake
   # transfers:execute_scheduled).
   scope :due_for_execution, lambda { |date|
@@ -459,20 +476,17 @@ class TransferRequest < ApplicationRecord
     already_member = player.clubs.any? do |c|
       c['club_id'] == requesting_club_id &&
         !c['home_club'] &&
-        (c['valid_until'].nil? || c['valid_until'].to_time > Time.now)
+        Player.membership_running?(c)
     end
     return if already_member
-
-    valid_until = TransferRequest.secondary_club_valid_until
 
     player.clubs << {
       'club_id' => requesting_club_id,
       'home_club' => false,
       'created_by' => user_id,
       'valid_set_by' => user_id,
-      'created_at' => Time.now,
-      'valid_until' => valid_until
-    }
+      'created_at' => Time.now
+    }.merge(TransferRequest.secondary_club_validity)
     # Wer eine Freigabe erhaelt, spielt im aufnehmenden Verein – siehe
     # Player#clear_deactivation.
     player.clear_deactivation
@@ -482,7 +496,7 @@ class TransferRequest < ApplicationRecord
   def expire_secondary_club_membership!(user_id)
     player.clubs.map! do |c|
       if c['club_id'] == requesting_club_id && !c['home_club'] &&
-         (c['valid_until'].nil? || c['valid_until'].to_time > Time.now)
+         Player.membership_running?(c)
         c['valid_until'] = Time.now
         c['valid_set_by'] = user_id
       end

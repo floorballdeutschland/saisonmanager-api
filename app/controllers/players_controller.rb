@@ -923,21 +923,20 @@ class PlayersController < ApplicationController
          club.present?
 
         if !player.clubs.select do |c|
-              c['valid_until'].nil? || c['valid_until'].to_date > Date.today
+              ende = Player.effective_valid_until(c)
+              ende.nil? || ende.to_date > Date.today
             end.map do |c|
              c['club_id']
            end.include?(club.id)
-          # Bis zum Saisonende (31.07., SPO § 2, api#1062), wie im Antragsweg.
-          valid_until = TransferRequest.secondary_club_valid_until
-
+          # Bis zum Saisonwechsel, formal bis 31.07. (SPO § 2, api#1062), wie im
+          # Antragsweg.
           club_entry = {
             club_id: club.id,
             home_club: false,
             created_by: current_user.id,
             valid_set_by: current_user.id,
-            created_at: Time.now,
-            valid_until:
-          }
+            created_at: Time.now
+          }.merge(TransferRequest.secondary_club_validity.symbolize_keys)
           # Der abgebende Verein wird VOR dem Anhängen gelesen: `home_club_entry`
           # liefe sonst über den frisch angehängten Eintrag mit, der noch
           # Symbol-Schlüssel trägt und dabei als „keine Heimat" durchginge.
@@ -995,7 +994,7 @@ class PlayersController < ApplicationController
           # valid_until should always be present in this case, check to avoid errors and only check for current entries
           if !c['home_club'] &&
              c['club_id'] == club.id &&
-             c['valid_until'].present? && c['valid_until'].to_time > Time.now && c['valid_until'] == params[:valid_until]
+             c['valid_until'].present? && Player.membership_running?(c) && c['valid_until'] == params[:valid_until]
             # Vor dem Ueberschreiben lesen: `created_at` bleibt zwar stehen, aber
             # der Eintrag wird hier veraendert und soll unveraendert weitergereicht
             # werden, was tatsaechlich erteilt wurde.
@@ -1034,7 +1033,8 @@ class PlayersController < ApplicationController
          club.present?
 
         if !player.clubs.select do |c|
-              c['valid_until'].nil? || c['valid_until'].to_date > Date.today
+              ende = Player.effective_valid_until(c)
+              ende.nil? || ende.to_date > Date.today
             end.map do |c|
              c['club_id']
            end.include?(club.id)
@@ -1695,7 +1695,9 @@ class PlayersController < ApplicationController
 
       c.merge(
         'created_by_name' => names[c['created_by'].to_i],
-        'valid_set_by_name' => names[c['valid_set_by'].to_i]
+        'valid_set_by_name' => names[c['valid_set_by'].to_i],
+        # Freigabe, die über ihr Datum hinaus bis zum Saisonwechsel läuft (api#1062).
+        'until_season_switch' => Player.runs_until_season_switch?(c)
       )
     end
   end
@@ -1957,7 +1959,7 @@ class PlayersController < ApplicationController
       next false if entry['club_id'].blank?
       next false unless club_ids.include?(entry['club_id'].to_i)
 
-      membership_current?(player, entry['valid_until']) ||
+      membership_current?(player, Player.effective_valid_until(entry)) ||
         player.membership_closed_by_deactivation?(entry)
     end
   end
@@ -2004,7 +2006,7 @@ class PlayersController < ApplicationController
       next false unless entry.is_a?(Hash)
       next false unless entry['club_id'].to_i == club_id
 
-      membership_current?(player, entry['valid_until']) ||
+      membership_current?(player, Player.effective_valid_until(entry)) ||
         player.membership_closed_by_deactivation?(entry)
     end
   end
