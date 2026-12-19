@@ -18,11 +18,11 @@ module Admin
       tr
     end
 
-    def genehmigen(tr)
+    def genehmigen(antrag)
       login(@sbk)
-      patch "/api/v2/admin/transfer_requests/#{tr.id}/approve_lv"
+      patch "/api/v2/admin/transfer_requests/#{antrag.id}/approve_lv"
       assert_response :success
-      tr.reload
+      antrag.reload
     end
 
     test 'Antrag 15.07., Genehmigung 20.07. ohne Wunschdatum → geplant zum 01.08.' do
