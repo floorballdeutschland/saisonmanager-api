@@ -38,6 +38,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - höchstens eine reine Pokal-Mannschaft je Pokal,
   - Erst- und Zweitlizenz nicht in derselben Liga: neue Liga-Kennung `leagues.division_key` für Staffeln derselben Liga (auch über Spielbetriebe), gepflegt von Admin und SBK FD, wandert beim Kopieren mit; ohne Kennung ist jeder Liga-Datensatz eine eigene Liga,
   - eine Spielerin hat im Herren-Großfeld keine Zweitlizenz (§ 6.3.c).
+- Kopien in Fortführungen (#891 Abschnitt 7):
+  - `copied_from_license_id` zeigt immer auf die ursprüngliche Lizenz der Hauptrunde, auch mehrstufig. Der Kopier-Knopf kopiert nach dem Basis-Status, also auch gesperrte erteilte Lizenzen.
+  - Kopien werden nicht abgerechnet und nicht als Haupt- oder Zusatzlizenz gezählt (`license_type` = `copy`); sie tragen die Rolle der Quelle.
+  - Ein Antrag für eine Mannschaft einer Fortführung mit gespeichertem Vorrundenteam entsteht am Vorrundenteam und wird nach der Erteilung kopiert. Mit erteilter Lizenz am Vorrundenteam wird nur kopiert, mit offenem Antrag die Kopie vorgemerkt.
+  - Kopien folgen dem Status der Quelle (ungültig und wieder gültig).
+  - Sperren für die Vorrundenmannschaft oder ihre Liga gelten auch für die Kopie in der Fortführung.
 - Ligen mit Modus brauchen Feldgröße und Altersklasse, im Modus Liga die Ligaklasse (#891). Geprüft beim Anlegen und Ändern dieser Felder, Altligen ausgenommen. Fortführungen übernehmen Feldgröße, Altersklasse, Ligaklasse und `female` aus der Vorrunde. `League` und `Team` haben PaperTrail.
 
 ### Verbessert

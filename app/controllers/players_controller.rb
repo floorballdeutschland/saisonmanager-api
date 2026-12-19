@@ -1,4 +1,5 @@
 class PlayersController < ApplicationController
+  include LicenseRequestContinuation
   include LicenseScopeAnnotation
   include PlayerReleaseRecording
   include LicenseDocumentPresentation
@@ -147,11 +148,13 @@ class PlayersController < ApplicationController
     express_league = team.express_license_league if params[:express] == true || params[:express] == 'true'
     express_requested = express_league.present?
 
-    # § 6.2 / § 6.3 / § 4.2 LZO (api#891): höchstens zwei GF-Erwachsenen-
-    # lizenzen, eine reine Pokal-Mannschaft je Pokal; gilt auch für eine
-    # Reaktivierung. Vor der Transaktion: Die Erteilung prüft noch einmal.
-    gf_limit_message = gf_request_limit_message(ph, team)
-    return render json: { message: gf_limit_message }, status: :unprocessable_entity if gf_limit_message
+    # § 6.2 / § 6.3 / § 4.2 LZO und Antrag in einer Fortführung (api#891):
+    # Absage, oder bei bestehender Lizenz am Vorrundenteam nur Kopie bzw.
+    # Vormerkung. Sonst entsteht der Antrag am Vorrundenteam und wird nach der
+    # Erteilung kopiert (copy_target).
+    return if license_request_answered?(ph, team)
+
+    team, league, copy_target = license_request_target(team)
 
     result = :ok
     player = nil
@@ -233,6 +236,7 @@ class PlayersController < ApplicationController
           created_at: Time.now
         }]
       }
+      new_license.merge!(copy_target_attributes(copy_target))
       new_license[:guardian_email]   = guardian_email   if guardian_email
       new_license[:minor_consent_at] = minor_consent_at if minor_consent_at
       # Die Sperr-Checks oben können via Lazy-Ablauf ein reload auslösen — Liste erneut absichern.
@@ -428,54 +432,63 @@ class PlayersController < ApplicationController
         waive_express = !express_param
       end
 
-      approved_team_id = nil
-
-      player.licenses.map!.with_index do |lic, idx|
-        # Über License.current_status_id statt über `history.sort_by.last`: Der
-        # Leser kommt mit einer leeren oder fehlenden History zurecht. Vorher
-        # stand dort ein `nil['license_status_id']`, also ein 500 für jede Lizenz
-        # ohne Verlauf. Auf Produktiv gibt es zwei davon.
-        #
-        # Der Zielstatus ist oben geprüft, hier bleibt nur die Frage, ob sich
-        # überhaupt etwas ändert: Derselbe Status noch einmal gesetzt (etwa ein
-        # Doppelklick oder eine veraltete Zeile in der Liste) schreibt keinen
-        # zweiten Eintrag und ist kein Fehler.
-        if idx == license_index &&
-           License.current_status_id(lic) != params[:license_status_id].to_i
-          entry = license_request_entry(free_of_charge, License.current_status_id(lic))
-          (lic['history'] ||= []) << entry
-          # Das Gueltigkeitsdatum stammt aus der Genehmigung, die mit dem
-          # Zuruecksetzen zurueckgenommen wird. Bliebe es stehen, meldete die
-          # Lizenzliste des Spielsekretariats (PublicSecretaryController) fuer
-          # einen offenen Antrag weiter ein "gueltig bis", und die
-          # Lizenzuebersicht faerbte die Zeile nach einem Datum, das zu keinem
-          # erteilten Status mehr gehoert.
-          lic['valid_until'] = nil if params[:license_status_id].to_i == License::REQUESTED
-          if params[:license_status_id].to_i == License::APPROVED
-            approved_team_id = lic['team_id']
-            lic['valid_until'] = params[:valid_until].presence || default_license_valid_until(lic['season_id']).iso8601
-            # Das Flag umschreiben und die Entscheidung am selben Eintrag
-            # festhalten: Die Abrechnung liest nur das Flag (und
-            # License.free_rejection?), ein halbes Jahr
-            # spaeter belegt aber allein die Markierung, wer den Zuschlag
-            # gestrichen hat.
-            if waive_express && lic['express'].present?
-              lic['express'] = false
-              entry[License::EXPRESS_WAIVED_KEY] = true
-            end
-          end
-        end
-
-        lic
-      end
-
       saved = false
       gf_error = nil
+      approved_team_id = nil
       Player.transaction do
+        # Sperre (api#891): Zwei gleichzeitige Entscheidungen dürfen sich nicht
+        # überschreiben, und beide sähen sonst „einzige Ligalizenz“.
+        player.lock!
+        license_index = player.licenses.index { |lic| lic['id'] == params[:license_id] }
+        unless license_index
+          gf_error = 'Lizenz nicht gefunden.'
+          raise ActiveRecord::Rollback
+        end
+
+        player.licenses.map!.with_index do |lic, idx|
+          # Über License.current_status_id statt über `history.sort_by.last`: Der
+          # Leser kommt mit einer leeren oder fehlenden History zurecht. Vorher
+          # stand dort ein `nil['license_status_id']`, also ein 500 für jede Lizenz
+          # ohne Verlauf. Auf Produktiv gibt es zwei davon.
+          #
+          # Der Zielstatus ist oben geprüft, hier bleibt nur die Frage, ob sich
+          # überhaupt etwas ändert: Derselbe Status noch einmal gesetzt (etwa ein
+          # Doppelklick oder eine veraltete Zeile in der Liste) schreibt keinen
+          # zweiten Eintrag und ist kein Fehler.
+          if idx == license_index &&
+             License.current_status_id(lic) != params[:license_status_id].to_i
+            entry = license_request_entry(free_of_charge, License.current_status_id(lic))
+            (lic['history'] ||= []) << entry
+            # Das Gueltigkeitsdatum stammt aus der Genehmigung, die mit dem
+            # Zuruecksetzen zurueckgenommen wird. Bliebe es stehen, meldete die
+            # Lizenzliste des Spielsekretariats (PublicSecretaryController) fuer
+            # einen offenen Antrag weiter ein "gueltig bis", und die
+            # Lizenzuebersicht faerbte die Zeile nach einem Datum, das zu keinem
+            # erteilten Status mehr gehoert.
+            lic['valid_until'] = nil if params[:license_status_id].to_i == License::REQUESTED
+            if params[:license_status_id].to_i == License::APPROVED
+              approved_team_id = lic['team_id']
+              lic['valid_until'] = params[:valid_until].presence || default_license_valid_until(lic['season_id']).iso8601
+              # Das Flag umschreiben und die Entscheidung am selben Eintrag
+              # festhalten: Die Abrechnung liest nur das Flag (und
+              # License.free_rejection?), ein halbes Jahr
+              # spaeter belegt aber allein die Markierung, wer den Zuschlag
+              # gestrichen hat.
+              if waive_express && lic['express'].present?
+                lic['express'] = false
+                entry[License::EXPRESS_WAIVED_KEY] = true
+              end
+            end
+          end
+
+          lic
+        end
+
         if approved_team_id
           approved = player.licenses[license_index]
           gf_error = GfLicenseLimits.new(player).approval_blocked_reason(approved) if ph[:admin].blank?
           gf_error ||= gf.on_approve(approved, gf_role)
+          player.materialize_license_copies(approved, current_user.id) unless gf_error
           raise ActiveRecord::Rollback if gf_error
         elsif gf_role
           gf_error = 'Eine Erst-/Zweitlizenz lässt sich nur beim Erteilen festlegen.'
@@ -1516,14 +1529,6 @@ class PlayersController < ApplicationController
   # REAPPLIED_KEY (api#1062): „gelöscht → beantragt" ist ein neuer Antrag und
   # setzt einen neuen Antragszeitpunkt. Alle anderen Wege nach `beantragt` sind
   # Korrekturen und behalten den ursprünglichen (License.application_time).
-  # Absage nach § 6.2 / § 6.3 / § 4.2 LZO für einen neuen Antrag, nil wenn
-  # zulässig. Admin darf übergehen.
-  def gf_request_limit_message(ph, team)
-    return nil if ph[:admin].present?
-
-    GfLicenseLimits.new(Player.find(params[:id])).request_blocked_reason(team)
-  end
-
   def license_request_entry(free_of_charge, previous_status_id = nil)
     status = params[:license_status_id].to_i
     entry = { license_status_id: status, reason: params[:reason] || '',

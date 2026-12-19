@@ -76,6 +76,20 @@ module PlayerGfRoles
     @gf_role_notifications ||= []
   end
 
+  # Abgleich ohne Änderung an den Lizenzen erzwingen (Umstufung, Bestand).
+  # true, wenn sich etwas geändert hat.
+  def reconcile_gf_roles!
+    with_lock do
+      before = licenses.deep_dup
+      reconcile_gf_roles
+      next false if licenses == before
+
+      # Der Abgleich ist gelaufen; das Speichern soll ihn nicht wiederholen.
+      GfRoleReconciliation.without_reconciliation { save!(validate: false) }
+      true
+    end
+  end
+
   private
 
   def reconcile_gf_roles?
@@ -138,29 +152,6 @@ module PlayerGfRoles
                end
              end
     assign_gf_role(license, nil, user_id, reason) if reason
-  end
-
-  # Kopien folgen dem Status ihrer Quelle (Abschnitt 7): Wird die Quelle
-  # endgültig ungültig, wird die Kopie es auch.
-  def reconcile_gf_copies(relevant, user_id)
-    relevant.each do |copy|
-      next unless gf_copy?(copy)
-
-      source = license_by_id(copy[License::COPIED_FROM_KEY])
-      next unless source
-
-      source_status = gf_base_status(source)
-      copy_status = gf_base_status(copy)
-      next unless TERMINAL_REASONS.key?(source_status)
-      next unless License::ACTIVE_STATUSES.include?(copy_status)
-
-      (copy['history'] ||= []) << {
-        'license_status_id' => source_status,
-        'reason' => 'Quelllizenz ungültig (Fortführung)',
-        'created_by' => user_id,
-        'created_at' => Time.current.iso8601
-      }
-    end
   end
 
   # Schritt 2: Paar auflösen, wenn eine seiner Lizenzen endgültig endet.

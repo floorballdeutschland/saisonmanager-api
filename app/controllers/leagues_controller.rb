@@ -535,30 +535,21 @@ class LeaguesController < ApplicationController
         next unless current_team
 
         Player.find_by_team_id(row[:preround_team_id]).uniq(&:id).each do |player|
+          # Basis-Status (api#891 Abschnitt 7): Eine gesperrte erteilte Lizenz
+          # wird mitkopiert, die Sperre gilt dann auch für die Kopie.
           preround_license = (player.licenses || []).find do |l|
             l['team_id'].to_i == row[:preround_team_id] &&
-              LicenseEffectiveStatus.current_status_id(l) == License::APPROVED
+              LicenseEffectiveStatus.base_status_id(l) == License::APPROVED
           end
           next unless preround_license
           next if (player.licenses || []).any? { |l| l['team_id'].to_i == current_team.id }
 
           fresh_player = Player.lock.find(player.id)
-          new_license = {
-            'id' => SecureRandom.uuid,
-            'team_id' => current_team.id,
-            'season_id' => league.season_id,
-            'league_class_id' => league.league_class_id,
-            # Verweis auf die Quelllizenz im selben Profil: Die Kopie übernimmt
-            # deren Antragszeitpunkt für die Fristen (License.application_time,
-            # api#1062).
-            'copied_from_license_id' => preround_license['id'],
-            'history' => [{
-              'license_status_id' => License::APPROVED,
-              'created_by' => current_user.id,
-              'created_at' => Time.current.iso8601
-            }]
-          }
-          fresh_player.licenses = (fresh_player.licenses || []) + [new_license]
+          source = fresh_player.license_by_id(Player.license_entry_id(preround_license)) || preround_license
+          # Verweis auf die ursprüngliche Lizenz der Hauptrunde: Rolle,
+          # Antragszeitpunkt (License.application_time, api#1062), Abrechnung.
+          fresh_player.licenses = (fresh_player.licenses || []) +
+                                  [fresh_player.build_license_copy(source, current_team, current_user.id)]
           copied_count += 1 if fresh_player.save
         end
       end

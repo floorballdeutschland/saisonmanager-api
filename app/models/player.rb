@@ -2,6 +2,7 @@ class Player < ApplicationRecord
   include PlayerUnmerging
   include PlayerLicenseIds
   include PlayerGfRoles
+  include PlayerLicenseCopies
 
   has_paper_trail
 
@@ -1152,7 +1153,9 @@ class Player < ApplicationRecord
   # fallen heraus und koennen so weder Haupt- noch Zusatzlizenz werden; die
   # Abrechnung fuehrt sie gesondert (fee_exempt_license_hashes).
   def billable_licenses(season_id, extra_licenses: [], exempt_team_ids: nil)
-    all = current_licenses(season_id)&.reject { |l| License.free_rejection?(l) }
+    # Kopien aus Vorrunden sind dieselbe Lizenz in der Fortführung und werden
+    # nicht abgerechnet (api#891 Abschnitt 7).
+    all = current_licenses(season_id)&.reject { |l| License.free_rejection?(l) || l[License::COPIED_FROM_KEY].present? }
     all = (all || []) + extra_licenses if extra_licenses.present?
     all = all&.reject { |l| exempt_team_ids.include?(l['team_id'].to_i) } if exempt_team_ids.present?
     return all if all.blank?

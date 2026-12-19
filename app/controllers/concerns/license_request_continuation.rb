@@ -1,0 +1,57 @@
+# Lizenzantrag und Fortführungen, Prüfungen nach § 6 LZO (api#891
+# Abschnitte 6 und 7). Ausgelagert aus PlayersController#request_license.
+module LicenseRequestContinuation
+  extend ActiveSupport::Concern
+
+  private
+
+  # Vorab-Antworten auf einen Lizenzantrag (api#891), true wenn gerendert:
+  #   - Absage nach § 6.2 / § 6.3 / § 4.2 LZO (Admin darf übergehen; die
+  #     Erteilung prüft noch einmal),
+  #   - Antrag in einer Fortführung mit gespeichertem Vorrundenteam, an dem die
+  #     Person schon eine aktive Lizenz hat: erteilt → nur Kopie, beantragt →
+  #     Kopie nach der Erteilung vormerken.
+  def license_request_answered?(ph, team)
+    player = Player.find(params[:id])
+    main = team.stored_main_round_team
+    if ph[:admin].blank? && (message = GfLicenseLimits.new(player).request_blocked_reason(main))
+      render json: { message: }, status: :unprocessable_entity
+      return true
+    end
+    return false if main.id == team.id
+
+    existing = player.license_for_team(main.id, season_id: main.league&.season_id)
+    status = existing && LicenseEffectiveStatus.base_status_id(existing)
+    return false unless License::ACTIVE_STATUSES.include?(status)
+
+    continuation_copy!(player.id, team, main)
+    true
+  end
+
+  def continuation_copy!(player_id, team, main)
+    copied = false
+    Player.transaction do
+      player = Player.lock.find(player_id)
+      source = player.license_for_team(main.id, season_id: main.league&.season_id)
+      if LicenseEffectiveStatus.base_status_id(source) == License::APPROVED
+        copied = !player.active_license_for_team?(team.id)
+        player.licenses << player.build_license_copy(source, team, current_user.id) if copied
+      else
+        source[PlayerLicenseCopies::COPY_TO_KEY] = (Array(source[PlayerLicenseCopies::COPY_TO_KEY]) | [team.id])
+      end
+      player.save!
+    end
+    render json: { success: true, copied:, pending_copy: !copied, preround_team: main.name }
+  end
+
+  # Antrag in einer Fortführung: Er entsteht am Vorrundenteam (Hauptrunde) und
+  # wird nach der Erteilung an die Fortführung kopiert.
+  def license_request_target(team)
+    main = team.stored_main_round_team
+    main.id == team.id ? [team, team.league, nil] : [main, main.league, team]
+  end
+
+  def copy_target_attributes(copy_target)
+    copy_target ? { PlayerLicenseCopies::COPY_TO_KEY => [copy_target.id] } : {}
+  end
+end

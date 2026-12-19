@@ -24,6 +24,7 @@ module LeagueGfCompetition
   included do
     before_validation :inherit_competition_fields_from_preround
     validate :competition_fields_present
+    after_update_commit :reconcile_gf_roles_after_competition_change
   end
 
   # Großfeld der Erwachsenen (Herren, Damen) nach den geerbten Werten.
@@ -64,6 +65,15 @@ module LeagueGfCompetition
   end
 
   private
+
+  # Ändert sich, was den Wettbewerb ausmacht, werden die Rollen der betroffenen
+  # Lizenzen neu abgeglichen (api#891 Abschnitt 2), ohne Mails.
+  def reconcile_gf_roles_after_competition_change
+    return if legacy_league
+    return unless saved_changes.keys.intersect?(GF_COMPETITION_FIELDS)
+
+    GfRoleReconciliation.reconcile_team_ids!(Team.where(league_id: id).pluck(:id), reason: "league #{id}")
+  end
 
   # Fortführungen übernehmen Feldgröße, Altersklasse, Ligaklasse und `female` aus
   # ihrer (ersten) Vorrunde, wenn sie fehlen (api#891 Abschnitt 2 und 8).

@@ -12,6 +12,7 @@ class Team < ApplicationRecord
   # Zugehörigkeit zu Liga, Pokal, Verein und Vorrunde ist nachvollziehbar
   # (api#891): Sie entscheidet über Wettbewerb und Rolle der Lizenzen.
   has_paper_trail only: %w[name league_id club_id cup_leagues syndicate syndicate_clubs preround_team_id]
+  after_update_commit :reconcile_gf_roles_after_change
 
   # Vier Zeichen wie beim Verein, plus Leerzeichen und römische Nummer für die
   # weiteren Mannschaften ("BW96 III"). Auf Produktion tragen 104 der 502
@@ -181,6 +182,30 @@ class Team < ApplicationRecord
     return self if pre.nil? || pre.id == id
 
     pre.main_round_team(seen)
+  end
+
+  # Hauptliga oder Pokalligen geändert: Rollen der Lizenzen neu abgleichen
+  # (api#891 Abschnitt 2), ohne Mails.
+  def reconcile_gf_roles_after_change
+    return unless saved_changes.keys.intersect?(%w[league_id cup_leagues])
+
+    GfRoleReconciliation.reconcile_team_ids!([id], reason: "team #{id}")
+  end
+
+  # Die Kette über gespeicherte Vorrundenteams (#1065), beginnend mit dieser
+  # Mannschaft. Ohne Heuristik: Antrag in einer Fortführung und Sperren auf
+  # Kopien (api#891 Abschnitt 7) folgen nur der festgelegten Zuordnung.
+  def stored_preround_chain
+    chain = [self]
+    while (pre = chain.last.preround_team) && chain.none? { |t| t.id == pre.id }
+      chain << pre
+    end
+    chain
+  end
+
+  # Mannschaft der Hauptrunde nach der gespeicherten Zuordnung.
+  def stored_main_round_team
+    stored_preround_chain.last
   end
 
   # Hauptliga der Hauptrunde: Liga-Kennung, Ligaklasse und Zuständigkeit

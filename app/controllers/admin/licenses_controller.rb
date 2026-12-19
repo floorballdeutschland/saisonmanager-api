@@ -162,7 +162,9 @@ module Admin
               licenses_requested_season: counts[:requested],
               # Manuelle Erst-/Zweitlizenz-Zuordnung im GF-Erwachsenenbereich
               # ('erstlizenz' | 'zweitlizenz' | nil = nicht zugeordnet).
-              gf_role:              lic['gf_role'],
+              # Bei einer Kopie die Rolle der Quelllizenz (api#891 Abschnitt 7).
+              gf_role:              Player.gf_role_of(lic, player_data[:licenses]),
+              copied_from_license_id: lic[License::COPIED_FROM_KEY],
               license_status_id:    last_status_id,
               license_status:       License::NAMES[last_status_id],
               # Der Status ohne Sperre und die Sperre selbst (#605). Bis dahin
@@ -235,8 +237,11 @@ module Admin
       # aushalten, falls der Endpunkt je mehrere Saisons in einer Antwort
       # ausliefert.
       @season_license_counts[[player_data[:id], season_id.to_s]] ||= begin
+        # Ohne Kopien aus Vorrunden (api#891 Abschnitt 7): Sie sind keine
+        # eigene Lizenz.
         season_licenses = Array(player_data[:licenses]).select do |lic|
-          lic.is_a?(Hash) && license_in_season?(lic, season_id, team_league_id_map)
+          lic.is_a?(Hash) && lic[License::COPIED_FROM_KEY].blank? &&
+            license_in_season?(lic, season_id, team_league_id_map)
         end
 
         approved = season_licenses.count { |lic| ever_approved?(lic) }
@@ -317,9 +322,11 @@ module Admin
     # sich eine der beiden Herleitungen je ändert.
     def license_type(player_data, current_lic, all_season_leagues, team_league_id_map)
       return nil unless License::ACTIVE_STATUSES.include?(player_data[:team_license][:base_status_id].to_i)
+      # Kopie aus einer Vorrunde: weder Haupt- noch Zusatzlizenz (api#891).
+      return 'copy' if current_lic[License::COPIED_FROM_KEY].present?
 
       lics = Array(player_data[:licenses]).select do |l|
-        team_league_id_map.key?(l['team_id'].to_i) && active_license?(l)
+        team_league_id_map.key?(l['team_id'].to_i) && active_license?(l) && l[License::COPIED_FROM_KEY].blank?
       end
 
       primary = lics.min_by do |l|

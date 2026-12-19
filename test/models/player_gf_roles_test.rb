@@ -164,4 +164,25 @@ class PlayerGfRolesTest < ActiveSupport::TestCase
     assert_equal :same_class_different_operations, GfRoleAuthority.for_teams(@team_a, t_rl2).reason
     assert_equal @go.id, GfRoleAuthority.for_teams(@team_a, @team_b).game_operation_id
   end
+
+  test 'Umstufung einer Liga gleicht die Rollen ab, ohne Mails' do
+    player = player_with({ team: @team_a, gf_role: 'erstlizenz' }, { team: @team_b, gf_role: 'zweitlizenz' })
+    pair = pair_for(player, @team_a, @team_b)
+    @vl.update!(age_group: 'U19 Junioren')
+
+    assert_nil lic(player, @team_b)['gf_role']
+    assert_equal 'not_adult', lic(player, @team_b)['gf_role_history'].last['source']
+    assert_equal 'not_adult', pair.reload.dissolved_reason
+    assert pair.not_counted
+  end
+
+  test 'Mannschaft wechselt in eine Pokalliga: Rolle fällt weg' do
+    cup = create(:league, game_operation: @go, league_modus: 'cup', league_class_id: nil)
+    player = player_with({ team: @team_a, gf_role: 'erstlizenz' }, { team: @team_b, gf_role: 'zweitlizenz' })
+    pair_for(player, @team_a, @team_b)
+    @team_b.update!(league: cup)
+
+    assert_nil lic(player, @team_b)['gf_role']
+    assert_equal 'not_league', lic(player, @team_b)['gf_role_history'].last['source']
+  end
 end
