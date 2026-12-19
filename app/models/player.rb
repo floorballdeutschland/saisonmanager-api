@@ -352,7 +352,7 @@ class Player < ApplicationRecord
     # Strukturell kaputte Eintraege (kein Objekt) zaehlen nicht als Mitgliedschaft. Ohne
     # den Riegel bricht jeder Leser darueber ab, und seit home_club_entry DIE Quelle fuer
     # den Heimatverein ist, gehoert er hierher statt in jeden Aufrufer einzeln.
-    clubs.reject { |l| !l.is_a?(Hash) || valid_time?(l['valid_until'], deadline) }
+    clubs.reject { |l| !l.is_a?(Hash) || valid_time?(self.class.effective_valid_until(l), deadline) }
   end
 
   def home_club(deadline)
@@ -475,7 +475,7 @@ class Player < ApplicationRecord
       # String-gegen-Time-Vergleich koerziert. Bei einem unlesbaren valid_until warf sie
       # aber `ArgumentError: comparison of String with Time failed`, und der Vereinswechsel
       # brach ab. Ueber valid_time? ist dieser Fall jetzt abgedeckt.
-      if c.is_a?(Hash) && !valid_time?(c['valid_until'], Date.current)
+      if c.is_a?(Hash) && !valid_time?(self.class.effective_valid_until(c), Date.current)
         c['valid_until'] = Time.now
         c['valid_set_by'] = user_id
       end
@@ -680,6 +680,72 @@ class Player < ApplicationRecord
   # seiner Einführung deaktiviert wurden, fehlt er, dort bleibt es beim bisherigen
   # Verhalten (Befristung entfällt). Neue Deaktivierungen schreiben ihn nicht mehr.
   VALID_BEFORE_DEACTIVATION = 'valid_before_deactivation'.freeze
+
+  # Freigaben gelten bis zum Saisonwechsel (api#1062). Formal enden sie laut
+  # SPO § 2 am 31.07., gespeichert wird deshalb weiter dieses Datum als
+  # `valid_until`. Der Saisonwechsel wird aber von Hand ausgeführt, mal vor,
+  # mal nach dem 31.07. Darum trägt die Freigabe zusätzlich ihre Saison und das
+  # formale Ende:
+  #
+  #   - Solange ihre Saison noch läuft und `valid_until` unverändert das formale
+  #     Ende ist, gilt sie auch über den 31.07. hinaus (siehe
+  #     `effective_valid_until`).
+  #   - Der Saisonwechsel beendet sie mit dem Zeitpunkt des Wechsels
+  #     (ReleaseSeasonSwitch), auch wenn er vor dem 31.07. liegt.
+  #   - Jedes vorzeitige Ende (Widerruf, Transfer, Deaktivierung) überschreibt
+  #     `valid_until` und weicht damit vom formalen Ende ab. Die Verlängerung
+  #     greift dann nicht mehr, ohne dass die schreibenden Stellen davon wissen
+  #     müssen. Stellt eine Rücknahme der Deaktivierung das formale Ende wieder
+  #     her, gilt die Freigabe wieder bis zum Wechsel.
+  RELEASE_SEASON_KEY = 'release_season_id'.freeze
+  RELEASE_FORMAL_END_KEY = 'formal_valid_until'.freeze
+
+  # Das Ende, nach dem Leser eine Zugehörigkeit beurteilen: nil (= läuft), wenn
+  # eine Freigabe bis zum Saisonwechsel weiterläuft, sonst `valid_until` wie
+  # gespeichert. Für Einträge ohne Saisonbezug (Heimat, Altbestand) ändert sich
+  # nichts.
+  def self.effective_valid_until(entry)
+    return nil unless entry.is_a?(Hash)
+
+    valid_until = entry['valid_until'] || entry[:valid_until]
+    return nil if valid_until.present? && runs_until_season_switch?(entry)
+
+    valid_until
+  end
+
+  def self.runs_until_season_switch?(entry)
+    return false unless entry.is_a?(Hash)
+
+    season_id = entry[RELEASE_SEASON_KEY] || entry[RELEASE_SEASON_KEY.to_sym]
+    formal = entry[RELEASE_FORMAL_END_KEY] || entry[RELEASE_FORMAL_END_KEY.to_sym]
+    valid_until = entry['valid_until'] || entry[:valid_until]
+    return false if season_id.blank? || formal.blank? || valid_until.blank?
+    return false if season_id.to_i < Setting.current_season_id.to_i
+
+    # Sekundengenau: Die JSONB-Serialisierung rundet auf Millisekunden, ein
+    # vorzeitiges Ende in derselben Sekunde wie das formale gibt es nicht.
+    _membership_time(valid_until).to_i == _membership_time(formal).to_i
+  rescue ArgumentError, TypeError
+    false
+  end
+
+  def self._membership_time(value)
+    value.respond_to?(:to_time) && !value.is_a?(String) ? value.to_time : Time.zone.parse(value.to_s)
+  end
+
+  # Läuft die Zugehörigkeit jetzt noch? Kein Ende, ein Ende in der Zukunft oder
+  # eine Freigabe, die bis zum Saisonwechsel weiterläuft. Unlesbare Daten gelten
+  # als abgelaufen, wie in `valid_time?`.
+  def self.membership_running?(entry, now = Time.now)
+    return false unless entry.is_a?(Hash)
+
+    valid_until = effective_valid_until(entry)
+    return true if valid_until.blank?
+
+    _membership_time(valid_until) > now
+  rescue ArgumentError, TypeError
+    false
+  end
 
   # Auswählbare Deaktivierungsgründe. Einzige Quelle für die Oberfläche und für
   # die Whitelist in PlayersController#deactivate; freie Gründe kommen zusätzlich
@@ -1320,7 +1386,8 @@ class Player < ApplicationRecord
     self.licenses ||= []
 
     clubs.map! do |c|
-      if c['valid_until'].nil? || c['valid_until'].to_time > Time.now
+      ende = self.class.effective_valid_until(c)
+      if ende.nil? || ende.to_time > Time.now
         # Befristete Zugehörigkeiten (Zweitspielrecht) verlieren durch das Vorziehen
         # ihr Enddatum. Vorher festhalten, damit reset_deactivation_side_effects! sie
         # mit der ursprünglichen Befristung zurückgeben kann statt unbefristet.
@@ -1901,7 +1968,9 @@ class Player < ApplicationRecord
     Array(entries).filter_map do |c|
       next unless c.is_a?(Hash) && c.key?('home_club')
       next unless ActiveModel::Type::Boolean.new.cast(c['home_club']) == false
-      next unless c['valid_until'].blank? || self.class._ende_in_der_zukunft?(c['valid_until'])
+
+      ende = self.class.effective_valid_until(c)
+      next unless ende.blank? || self.class._ende_in_der_zukunft?(ende)
 
       c['club_id'].to_i
     end.to_set

@@ -381,6 +381,21 @@ class License < ApplicationRecord
       .max_by { |h| LicenseEffectiveStatus.sort_key(h) }
   end
 
+  # Ist die Gültigkeit einer Lizenz abgelaufen (api#1062)? Lizenzen gelten bis
+  # zum Saisonwechsel, formal bis 31.07. (SPO § 2). Solange ihre Saison die
+  # laufende ist, gilt eine Lizenz deshalb auch nach dem gespeicherten
+  # `valid_until` noch; die Listen sollen sie zwischen 01.08. und Wechsel nicht
+  # als abgelaufen markieren. Ohne Saisonbezug entscheidet das Datum.
+  def self.validity_expired?(license, today: Setting.berlin_today)
+    valid_until = license['valid_until']
+    return false if valid_until.blank?
+    return false if license['season_id'].present? && license['season_id'].to_i >= Setting.current_season_id.to_i
+
+    Date.parse(valid_until.to_s) < today
+  rescue ArgumentError, TypeError
+    false
+  end
+
   # Antragszeitpunkt einer Lizenz (api#1062): Daran hängen alle Fristen, weil der
   # Antragsteller nur den Antrag beeinflusst, nicht den Zeitpunkt der Genehmigung.
   #

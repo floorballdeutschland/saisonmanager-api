@@ -503,6 +503,7 @@ Rails.application.routes.draw do
         put  'settings/deadlines',      to: 'deadlines#update'
         post 'settings/seasons',        to: 'settings#create_season'
         patch 'settings/current_season', to: 'settings#update_season'
+        get 'settings/season_switch_preview', to: 'settings#season_switch_preview'
       end
 
       namespace :vm do

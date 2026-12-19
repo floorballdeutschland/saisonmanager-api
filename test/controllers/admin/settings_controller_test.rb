@@ -40,6 +40,39 @@ module Admin
       assert_equal 18, body['current_season_id']
     end
 
+    # Freigaben gelten bis zum Saisonwechsel (api#1062): Der Wechsel nach vorn
+    # beendet die der verlassenen Saison, die Vorschau nennt ihre Zahl.
+    test 'Saisonwechsel beendet Freigaben der alten Saison, Vorschau zählt sie' do
+      go = create(:game_operation, state_association_id: create(:state_association).id)
+      ende = Setting.berlin_zone.local(2025, 7, 31).end_of_day
+      player = create(:player, clubs: [
+        { 'club_id' => create(:club, game_operation: go).id, 'home_club' => true },
+        { 'club_id' => create(:club, game_operation: go).id, 'home_club' => false,
+          'valid_until' => ende, Player::RELEASE_SEASON_KEY => 17, Player::RELEASE_FORMAL_END_KEY => ende }
+      ])
+      login(@admin)
+
+      get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 18 }
+      assert_response :ok
+      assert_equal({ 'forward' => true, 'closing_releases' => 1 }, JSON.parse(response.body))
+
+      get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 17 }
+      assert_equal({ 'forward' => false, 'closing_releases' => 0 }, JSON.parse(response.body))
+
+      patch '/api/v2/admin/settings/current_season', params: { season_id: 18 }
+      assert_response :ok
+      assert_equal 1, JSON.parse(response.body)['closed_releases']
+      entry = player.reload.clubs.last
+      assert_in_delta Time.current.to_i, Time.zone.parse(entry['valid_until'].to_s).to_i, 5
+      assert_not Player.membership_running?(entry)
+    end
+
+    test 'VM bekommt keine Saisonwechsel-Vorschau → 403' do
+      login(@vm)
+      get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 18 }
+      assert_response :forbidden
+    end
+
     test 'Admin aktiviert nicht-existierende Saison → 422' do
       login(@admin)
       patch '/api/v2/admin/settings/current_season', params: { season_id: 9999 }
