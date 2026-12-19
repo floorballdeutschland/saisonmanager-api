@@ -1,5 +1,8 @@
 class Player < ApplicationRecord
   include PlayerUnmerging
+  include PlayerLicenseIds
+  include PlayerGfRoles
+  include PlayerLicenseCopies
 
   has_paper_trail
 
@@ -352,7 +355,7 @@ class Player < ApplicationRecord
     # Strukturell kaputte Eintraege (kein Objekt) zaehlen nicht als Mitgliedschaft. Ohne
     # den Riegel bricht jeder Leser darueber ab, und seit home_club_entry DIE Quelle fuer
     # den Heimatverein ist, gehoert er hierher statt in jeden Aufrufer einzeln.
-    clubs.reject { |l| !l.is_a?(Hash) || valid_time?(l['valid_until'], deadline) }
+    clubs.reject { |l| !l.is_a?(Hash) || valid_time?(self.class.effective_valid_until(l), deadline) }
   end
 
   def home_club(deadline)
@@ -475,7 +478,7 @@ class Player < ApplicationRecord
       # String-gegen-Time-Vergleich koerziert. Bei einem unlesbaren valid_until warf sie
       # aber `ArgumentError: comparison of String with Time failed`, und der Vereinswechsel
       # brach ab. Ueber valid_time? ist dieser Fall jetzt abgedeckt.
-      if c.is_a?(Hash) && !valid_time?(c['valid_until'], Date.current)
+      if c.is_a?(Hash) && !valid_time?(self.class.effective_valid_until(c), Date.current)
         c['valid_until'] = Time.now
         c['valid_set_by'] = user_id
       end
@@ -525,51 +528,62 @@ class Player < ApplicationRecord
     raise ArgumentError, 'Beide Spieler kommen im selben Spiel vor' if _shares_game_with?(master)
 
     skipped_associations = []
-    ActiveRecord::Base.transaction do
-      %w[first_name last_name birthdate gender nation_id email].each do |field|
-        master[field] = self[field] if master[field].blank? && self[field].present?
+    LicenseMergeMode.run do
+      ActiveRecord::Base.transaction do
+        # Beide Profile sperren (api#1065): Beide Lizenz-Arrays werden als Ganzes
+        # geschrieben, eine gleichzeitige Erteilung ginge sonst still verloren.
+        # Reihenfolge nach ID, damit zwei gegenläufige Merges sich nicht verklemmen.
+        [self, master].sort_by(&:id).each(&:lock!)
+        _merge_into_locked!(master, user_id, skipped_associations)
       end
-      # Eine echte security_id des Secondary schlägt einen Platzhalter des Masters,
-      # auch wenn der Master (kleinste ID) bestehen bleibt.
-      if _blank_security_id?(master.security_id) && !_blank_security_id?(security_id)
-        master.security_id = security_id
-      end
-
-      # deep_dup: die zusammengeführten Einträge landen auf dem Master; das
-      # anschließende deactivate! mutiert die Clubs/Lizenzen der Secondary und
-      # darf die Master-Kopien nicht mit anfassen.
-      #
-      # Lizenzen zuerst: Stehen nach dem Zusammenfuehren zwei Heimatvereine offen,
-      # entscheidet die zuletzt erteilte Lizenz, welcher davon bleibt (siehe
-      # `_close_surplus_home_clubs`). Dafuer muss der gemeinsame Lizenzbestand beider
-      # Profile schon stehen -- die entscheidende Lizenz kann von jedem der beiden
-      # kommen.
-      master.licenses = _merge_licenses(licenses, master.licenses)
-      master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
-                                     release_club_ids: -> { _approved_release_club_ids(master) })
-      master.save!(validate: false)
-
-      _rewrite_player_game_references(master.id)
-      skipped_associations = _repoint_player_associations(master.id)
-
-      self.merged_into_id = master.id
-      # Beim Merge sind die Nebenwirkungen richtig: Zugehoerigkeiten und Lizenzen
-      # liegen jetzt am Master (siehe _merge_clubs/_merge_licenses), und die Dublette
-      # darf nirgends mehr als aktives Mitglied oder Lizenznehmer auftauchen. Die
-      # regulaere Deaktivierung ruehrt beides bewusst nicht mehr an, deshalb steht das
-      # hier explizit.
-      _void_memberships_and_licenses!(user_id, reason: MERGE_REASON)
-      deactivate!(user_id, reason: MERGE_REASON)
-
-      MergeLog.record!(
-        object_type: 'player',
-        master_id: master.id, master_label: "#{master.last_name}, #{master.first_name}",
-        merged_id: id, merged_label: "#{last_name}, #{first_name}",
-        user_id: user_id
-      )
     end
     skipped_associations
   end
+
+  def _merge_into_locked!(master, user_id, skipped_associations)
+    %w[first_name last_name birthdate gender nation_id email].each do |field|
+      master[field] = self[field] if master[field].blank? && self[field].present?
+    end
+    # Eine echte security_id des Secondary schlägt einen Platzhalter des Masters,
+    # auch wenn der Master (kleinste ID) bestehen bleibt.
+    if _blank_security_id?(master.security_id) && !_blank_security_id?(security_id)
+      master.security_id = security_id
+    end
+
+    # deep_dup: die zusammengeführten Einträge landen auf dem Master; das
+    # anschließende deactivate! mutiert die Clubs/Lizenzen der Secondary und
+    # darf die Master-Kopien nicht mit anfassen.
+    #
+    # Lizenzen zuerst: Stehen nach dem Zusammenfuehren zwei Heimatvereine offen,
+    # entscheidet die zuletzt erteilte Lizenz, welcher davon bleibt (siehe
+    # `_close_surplus_home_clubs`). Dafuer muss der gemeinsame Lizenzbestand beider
+    # Profile schon stehen -- die entscheidende Lizenz kann von jedem der beiden
+    # kommen.
+    master.licenses = _merge_licenses(licenses, master.licenses)
+    master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
+                                   release_club_ids: -> { _approved_release_club_ids(master) })
+    master.save!(validate: false)
+
+    _rewrite_player_game_references(master.id)
+    skipped_associations.concat(_repoint_player_associations(master.id))
+
+    self.merged_into_id = master.id
+    # Beim Merge sind die Nebenwirkungen richtig: Zugehoerigkeiten und Lizenzen
+    # liegen jetzt am Master (siehe _merge_clubs/_merge_licenses), und die Dublette
+    # darf nirgends mehr als aktives Mitglied oder Lizenznehmer auftauchen. Die
+    # regulaere Deaktivierung ruehrt beides bewusst nicht mehr an, deshalb steht das
+    # hier explizit.
+    _void_memberships_and_licenses!(user_id, reason: MERGE_REASON)
+    deactivate!(user_id, reason: MERGE_REASON)
+
+    MergeLog.record!(
+      object_type: 'player',
+      master_id: master.id, master_label: "#{master.last_name}, #{master.first_name}",
+      merged_id: id, merged_label: "#{last_name}, #{first_name}",
+      user_id: user_id
+    )
+  end
+  private :_merge_into_locked!
 
   # Öffentliche Vorab-Prüfung für Merge-Anträge: kommen beide Spieler gemeinsam
   # in einer Aufstellung vor, sind es sicher zwei verschiedene Personen.
@@ -590,79 +604,28 @@ class Player < ApplicationRecord
     }.compact
   end
 
-  # --- Erst-/Zweitlizenz im Großfeld-Erwachsenenbereich ----------------------
+  # --- Erst-/Zweitlizenz im Ligenwettbewerb GF-Erwachsene ---------------------
   #
-  # Die Zuordnung ist eine manuelle Entscheidung (Wahl des Spielers, dokumentiert
-  # durch SBK/Admin) und wird pro Wettbewerb (GF Erwachsene, getrennt nach
-  # männlich/weiblich = League#female) im Lizenz-Eintrag gespeichert:
+  # Regeln, Paar und Abgleich: PlayerGfRoles (api#891). An der Lizenz stehen
   #   gf_role:         'erstlizenz' | 'zweitlizenz' | nicht gesetzt
   #   gf_role_history: [{ gf_role, source, created_by, created_at }]
-  # source: 'assign' = Erstzuordnung, 'swap' = Tausch (max. 1x/Saison),
-  #         'auto' = automatische Gegenbuchung der Partner-Lizenz.
 
-  GF_ROLES = %w[erstlizenz zweitlizenz].freeze
-  GF_ROLE_SWAP_LIMIT = 1
-
-  # Aktive Lizenz-Einträge desselben GF-Erwachsenen-Wettbewerbs (gleiche Saison,
-  # gleiches female-Flag) – ohne den übergebenen Eintrag selbst.
+  # Aktive Lizenz-Einträge desselben Ligenwettbewerbs GF-Erwachsene (gleiche
+  # Saison, gleiches female-Flag), ohne den übergebenen Eintrag selbst und ohne
+  # Kopien aus Vorrunden.
   def gf_competition_licenses(license, league)
     (licenses || []).select do |l|
       next false if l['id'] == license['id']
       next false unless l['season_id'].to_s == license['season_id'].to_s
+      next false if gf_copy?(l)
 
       # Aktueller Status, Sperre eingeschlossen, und ueber den Zeitpunkt statt
-      # als Text (#725). Das Frontend spiegelt genau diese Partnerlogik in der
-      # Spielermaske; beide muessen dieselbe Regel haben.
+      # als Text (#725).
       next false unless License::ACTIVE_STATUSES.include?(LicenseEffectiveStatus.current_status_id(l))
 
-      other_league = Team.find_by(id: l['team_id'])&.league
-      other_league.present? && other_league.gf_adult? && other_league.female == league.female
+      other_league = gf_league_of(l)
+      other_league.present? && other_league.gf_league_competition? && other_league.female == league.female
     end
-  end
-
-  # Anzahl bereits erfolgter Tausch-Operationen in diesem Wettbewerb. Jeder
-  # Tausch schreibt genau einen 'swap'-Eintrag auf die gewechselte Lizenz
-  # (die Partner-Lizenz wird mit 'auto' gegengebucht); die Summe über alle
-  # Wettbewerbs-Lizenzen zählt daher die Tausch-Vorgänge unabhängig davon,
-  # von welcher Lizenz aus getauscht wurde.
-  def gf_role_swap_count(license, league)
-    ([license] + gf_competition_licenses(license, league)).sum do |l|
-      Array(l['gf_role_history']).count { |h| h['source'] == 'swap' }
-    end
-  end
-
-  # Setzt die Zuordnung einer Lizenz und bucht die Partner-Lizenzen des
-  # Wettbewerbs gegen (mutiert nur, speichert nicht):
-  # - Wird eine Lizenz Erstlizenz, werden alle anderen zur Zweitlizenz.
-  # - Wird eine Lizenz Zweitlizenz und die einzige Partner-Lizenz ist noch
-  #   nicht markiert, wird diese zur Erstlizenz.
-  # role = nil entfernt die Zuordnung ohne Gegenbuchung.
-  def apply_gf_role(license, role, league, user_id, source:)
-    assign_gf_role(license, role, user_id, source)
-    return if role.blank?
-
-    partners = gf_competition_licenses(license, league)
-    if role == 'erstlizenz'
-      partners.each do |l|
-        assign_gf_role(l, 'zweitlizenz', user_id, 'auto') unless l['gf_role'] == 'zweitlizenz'
-      end
-    elsif partners.size == 1 && partners.first['gf_role'] != 'erstlizenz'
-      assign_gf_role(partners.first, 'erstlizenz', user_id, 'auto')
-    end
-  end
-
-  def assign_gf_role(license, role, user_id, source)
-    if role.blank?
-      license.delete('gf_role')
-    else
-      license['gf_role'] = role
-    end
-    (license['gf_role_history'] ||= []) << {
-      'gf_role' => role,
-      'source' => source,
-      'created_by' => user_id,
-      'created_at' => Time.current.iso8601
-    }
   end
 
   # Fenster um deactivated_at, in dem ein valid_until noch zu dieser Deaktivierung
@@ -680,6 +643,72 @@ class Player < ApplicationRecord
   # seiner Einführung deaktiviert wurden, fehlt er, dort bleibt es beim bisherigen
   # Verhalten (Befristung entfällt). Neue Deaktivierungen schreiben ihn nicht mehr.
   VALID_BEFORE_DEACTIVATION = 'valid_before_deactivation'.freeze
+
+  # Freigaben gelten bis zum Saisonwechsel (api#1062). Formal enden sie laut
+  # SPO § 2 am 31.07., gespeichert wird deshalb weiter dieses Datum als
+  # `valid_until`. Der Saisonwechsel wird aber von Hand ausgeführt, mal vor,
+  # mal nach dem 31.07. Darum trägt die Freigabe zusätzlich ihre Saison und das
+  # formale Ende:
+  #
+  #   - Solange ihre Saison noch läuft und `valid_until` unverändert das formale
+  #     Ende ist, gilt sie auch über den 31.07. hinaus (siehe
+  #     `effective_valid_until`).
+  #   - Der Saisonwechsel beendet sie mit dem Zeitpunkt des Wechsels
+  #     (ReleaseSeasonSwitch), auch wenn er vor dem 31.07. liegt.
+  #   - Jedes vorzeitige Ende (Widerruf, Transfer, Deaktivierung) überschreibt
+  #     `valid_until` und weicht damit vom formalen Ende ab. Die Verlängerung
+  #     greift dann nicht mehr, ohne dass die schreibenden Stellen davon wissen
+  #     müssen. Stellt eine Rücknahme der Deaktivierung das formale Ende wieder
+  #     her, gilt die Freigabe wieder bis zum Wechsel.
+  RELEASE_SEASON_KEY = 'release_season_id'.freeze
+  RELEASE_FORMAL_END_KEY = 'formal_valid_until'.freeze
+
+  # Das Ende, nach dem Leser eine Zugehörigkeit beurteilen: nil (= läuft), wenn
+  # eine Freigabe bis zum Saisonwechsel weiterläuft, sonst `valid_until` wie
+  # gespeichert. Für Einträge ohne Saisonbezug (Heimat, Altbestand) ändert sich
+  # nichts.
+  def self.effective_valid_until(entry)
+    return nil unless entry.is_a?(Hash)
+
+    valid_until = entry['valid_until'] || entry[:valid_until]
+    return nil if valid_until.present? && runs_until_season_switch?(entry)
+
+    valid_until
+  end
+
+  def self.runs_until_season_switch?(entry)
+    return false unless entry.is_a?(Hash)
+
+    season_id = entry[RELEASE_SEASON_KEY] || entry[RELEASE_SEASON_KEY.to_sym]
+    formal = entry[RELEASE_FORMAL_END_KEY] || entry[RELEASE_FORMAL_END_KEY.to_sym]
+    valid_until = entry['valid_until'] || entry[:valid_until]
+    return false if season_id.blank? || formal.blank? || valid_until.blank?
+    return false if season_id.to_i < Setting.current_season_id.to_i
+
+    # Sekundengenau: Die JSONB-Serialisierung rundet auf Millisekunden, ein
+    # vorzeitiges Ende in derselben Sekunde wie das formale gibt es nicht.
+    _membership_time(valid_until).to_i == _membership_time(formal).to_i
+  rescue ArgumentError, TypeError
+    false
+  end
+
+  def self._membership_time(value)
+    value.respond_to?(:to_time) && !value.is_a?(String) ? value.to_time : Time.zone.parse(value.to_s)
+  end
+
+  # Läuft die Zugehörigkeit jetzt noch? Kein Ende, ein Ende in der Zukunft oder
+  # eine Freigabe, die bis zum Saisonwechsel weiterläuft. Unlesbare Daten gelten
+  # als abgelaufen, wie in `valid_time?`.
+  def self.membership_running?(entry, now = Time.now)
+    return false unless entry.is_a?(Hash)
+
+    valid_until = effective_valid_until(entry)
+    return true if valid_until.blank?
+
+    _membership_time(valid_until) > now
+  rescue ArgumentError, TypeError
+    false
+  end
 
   # Auswählbare Deaktivierungsgründe. Einzige Quelle für die Oberfläche und für
   # die Whitelist in PlayersController#deactivate; freie Gründe kommen zusätzlich
@@ -1055,7 +1084,7 @@ class Player < ApplicationRecord
                   .max
     return false unless transfer_at
 
-    team_club_ids = ([team.club_id] + team.syndicate_clubs.to_a).compact.map(&:to_i)
+    team_club_ids = team.all_club_ids.compact.map(&:to_i)
     valid_clubs(Date.current).any? do |c|
       next false unless team_club_ids.include?(c['club_id'].to_i)
 
@@ -1124,7 +1153,9 @@ class Player < ApplicationRecord
   # fallen heraus und koennen so weder Haupt- noch Zusatzlizenz werden; die
   # Abrechnung fuehrt sie gesondert (fee_exempt_license_hashes).
   def billable_licenses(season_id, extra_licenses: [], exempt_team_ids: nil)
-    all = current_licenses(season_id)&.reject { |l| License.free_rejection?(l) }
+    # Kopien aus Vorrunden sind dieselbe Lizenz in der Fortführung und werden
+    # nicht abgerechnet (api#891 Abschnitt 7).
+    all = current_licenses(season_id)&.reject { |l| License.free_rejection?(l) || l[License::COPIED_FROM_KEY].present? }
     all = (all || []) + extra_licenses if extra_licenses.present?
     all = all&.reject { |l| exempt_team_ids.include?(l['team_id'].to_i) } if exempt_team_ids.present?
     return all if all.blank?
@@ -1320,7 +1351,8 @@ class Player < ApplicationRecord
     self.licenses ||= []
 
     clubs.map! do |c|
-      if c['valid_until'].nil? || c['valid_until'].to_time > Time.now
+      ende = self.class.effective_valid_until(c)
+      if ende.nil? || ende.to_time > Time.now
         # Befristete Zugehörigkeiten (Zweitspielrecht) verlieren durch das Vorziehen
         # ihr Enddatum. Vorher festhalten, damit reset_deactivation_side_effects! sie
         # mit der ursprünglichen Befristung zurückgeben kann statt unbefristet.
@@ -1901,7 +1933,9 @@ class Player < ApplicationRecord
     Array(entries).filter_map do |c|
       next unless c.is_a?(Hash) && c.key?('home_club')
       next unless ActiveModel::Type::Boolean.new.cast(c['home_club']) == false
-      next unless c['valid_until'].blank? || self.class._ende_in_der_zukunft?(c['valid_until'])
+
+      ende = self.class.effective_valid_until(c)
+      next unless ende.blank? || self.class._ende_in_der_zukunft?(ende)
 
       c['club_id'].to_i
     end.to_set
@@ -2018,12 +2052,37 @@ class Player < ApplicationRecord
         existing['history'] = ((existing['history'] || []) + (lic['history'] || []))
                               .uniq { |h| [h['created_at'].to_s, h['license_status_id'].to_s] }
                               .sort_by { |h| LicenseEffectiveStatus.sort_key(h) }
+        _merge_license_extras!(existing, lic)
       else
+        if result.any? { |l| self.class.license_entry_id(l) && self.class.license_entry_id(l) == self.class.license_entry_id(lic) }
+          # Gleiche ID, anderes Team (api#1065): Der Master hätte danach zwei Lizenzen
+          # mit derselben ID, und Kopien, Paare und die Rückabwicklung des Merges
+          # zeigten auf die falsche. Kommt im Bestand nicht vor; lieber verweigern.
+          raise ArgumentError, "Lizenz-ID #{self.class.license_entry_id(lic).to_s[0, 8]} steht an beiden Profilen " \
+                               'in verschiedenen Teams; bitte vor dem Zusammenführen prüfen'
+        end
         result << lic
       end
     end
 
     result
+  end
+
+  # Bei gleichem Team und gleicher Saison übernahm `_merge_licenses` früher nur den
+  # Statusverlauf. Erst-/Zweitlizenz-Rolle, ihr Verlauf (auch Tauscheinträge),
+  # Gültigkeit und Express-Kennzeichen der Dublette gingen verloren (api#1065).
+  # Über einen Merge ließe sich so der Tauschzähler aus #891 zurücksetzen.
+  def _merge_license_extras!(existing, lic)
+    history = Array(existing['gf_role_history']) + Array(lic['gf_role_history'])
+    if history.any?
+      existing['gf_role_history'] = history.uniq { |h| [h['created_at'].to_s, h['gf_role'].to_s, h['source'].to_s] }
+                                           .sort_by { |h| h['created_at'].to_s }
+    end
+    existing['gf_role'] = lic['gf_role'] if existing['gf_role'].blank? && lic['gf_role'].present?
+    if lic['valid_until'].present? && (existing['valid_until'].blank? || lic['valid_until'].to_s > existing['valid_until'].to_s)
+      existing['valid_until'] = lic['valid_until']
+    end
+    existing['express'] = lic['express'] if existing['express'].blank? && lic['express'].present?
   end
 
   # Referenzen in Spielen (players, starting_players, awards – Hash- und

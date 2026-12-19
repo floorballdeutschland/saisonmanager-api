@@ -1,6 +1,6 @@
 module Admin
   class SettingsController < ApplicationController
-    before_action :require_admin!, only: %i[create_season update_season]
+    before_action :require_admin!, only: %i[create_season update_season season_switch_preview]
     before_action :require_admin_or_rsk!, only: %i[seasons]
 
     def seasons
@@ -44,12 +44,40 @@ module Admin
         return render json: { error: 'Unbekannte Saison-ID' }, status: :unprocessable_entity
       end
 
-      systems = (setting.systems || {}).dup
-      systems['1'] = (systems['1'] || {}).merge('current_season_id' => new_id)
-      setting.systems = systems
-      setting.save!
+      old_id = Setting.current_season_id
+      closed = nil
+      Setting.transaction do
+        systems = (setting.systems || {}).dup
+        systems['1'] = (systems['1'] || {}).merge('current_season_id' => new_id)
+        setting.systems = systems
+        setting.save!
 
-      render json: { current_season_id: new_id }
+        # Freigaben gelten bis zum Saisonwechsel (api#1062): Der Wechsel nach
+        # vorn beendet die der verlassenen Saison.
+        closed = ReleaseSeasonSwitch.call(from_season_id: old_id, to_season_id: new_id,
+                                          user_id: current_user.id)
+        # Kombinationen aus Erst- und Zweitlizenz enden mit ihrer Saison
+        # (api#891), ohne Umwandlung.
+        if ReleaseSeasonSwitch.forward?(old_id, new_id)
+          GfLicensePair.dissolve_season_end!(before_season_id: new_id, by: current_user.id)
+        end
+      end
+
+      render json: { current_season_id: new_id, closed_releases: closed.closed }
+    end
+
+    # Was ein Wechsel auf season_id auslösen würde, für die Rückfrage in der
+    # Oberfläche: ob es ein Wechsel nach vorn ist und wie viele Freigaben er
+    # beendet.
+    def season_switch_preview
+      new_id = params[:season_id].to_i
+      unless Setting.first.seasons.key?(new_id.to_s)
+        return render json: { error: 'Unbekannte Saison-ID' }, status: :unprocessable_entity
+      end
+
+      forward = ReleaseSeasonSwitch.forward?(Setting.current_season_id, new_id)
+      closing = forward ? ReleaseSeasonSwitch.candidates(new_id).sum { |_, entries| entries.size } : 0
+      render json: { forward:, closing_releases: closing }
     end
 
     private

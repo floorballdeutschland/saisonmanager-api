@@ -301,9 +301,11 @@ module Admin
     # -------------------------------------------------------------------------
 
     test 'gespeicherte gf_role wird ausgegeben, ohne Zuordnung nil' do
-      gf_buli = create(:league, game_operation: @go1, season_id: '18', league_class_id: '1fbl', field_size: 'GF')
+      gf_buli = create(:league, game_operation: @go1, season_id: '18', league_class_id: '1fbl', field_size: 'GF',
+                                 league_modus: 'league')
       buli_team = create(:team, league: gf_buli, club: @club1)
-      gf_rl = create(:league, game_operation: @go1, season_id: '18', league_class_id: 'rl', field_size: 'GF')
+      gf_rl = create(:league, game_operation: @go1, season_id: '18', league_class_id: 'rl', field_size: 'GF',
+                               league_modus: 'league')
       rl_team = create(:team, league: gf_rl, club: @club1)
 
       create(:player, with_licenses: [

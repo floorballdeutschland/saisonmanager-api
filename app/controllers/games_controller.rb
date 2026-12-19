@@ -1785,6 +1785,11 @@ class GamesController < ApplicationController
              "(#{player.suspension_for_team(team_id)&.scope_summary})"
     end
 
+    # FD-Pokal, zwei Teams einer Liga, § 6.8 (api#892): Warnung, keine Sperre.
+    playability = GfPlayability.check(player, license, game.league, Team.find_by(id: team_id),
+                                      at: GfPlayability.end_of_game_day(game.game_day&.date))
+    return "#{player.first_name} #{player.last_name}: #{playability.message}" if playability
+
     # String-Vergleich der Ligaklassen-Codes (1fbl/2fbl/rl/vl/ll). Wettbewerbe
     # ohne Ligaklasse (DM, Pokal, Trophy: league_class_id leer) werden nicht
     # geprüft — dort treten Teams mit Lizenzen ihrer Stammliga an.

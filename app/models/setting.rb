@@ -1,4 +1,10 @@
 class Setting < ApplicationRecord
+  include SettingDeadlines
+
+  # Nachvollziehbarkeit der Fristen (api#1062): wer hat wann was geändert. Nur
+  # diese Spalte, die übrigen werden teils per update_column gepflegt.
+  has_paper_trail only: %i[deadlines]
+
   # Die Setting-Konfiguration (Single-Row) wird pro Request vielfach gelesen
   # (Saisons, Strafen, Liga-Kategorien …), aber selten geschrieben. Daher das
   # AR-Objekt cachen und per after_commit invalidieren. Die TTL ist nur ein
@@ -51,6 +57,12 @@ class Setting < ApplicationRecord
   def self.flush_current_cache
     Current.setting = nil
     Rails.cache.delete('settings/current')
+  end
+
+  # Mails des Erst-/Zweitlizenz-Abgleichs (api#891, GfRoleNotifier). Aus, bis der
+  # Bestandsabgleich nach dem Deployment gelaufen ist.
+  def self.gf_role_mails_enabled?
+    current&.gf_role_mails_enabled ? true : false
   end
 
   # Schalter fuer die beiden Wege, auf denen Kursergebnisse ins System kommen:

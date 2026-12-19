@@ -280,7 +280,7 @@ class PlayersLicenseGracePeriodTest < ActionDispatch::IntegrationTest
   test 'genau am Ende der Karenzzeit ist das Zurueckziehen kostenpflichtig' do
     license_id = license_with([
       { 'license_status_id' => License::REQUESTED,
-        'created_at' => License::GRACE_PERIOD.ago.iso8601 }
+        'created_at' => License.grace_period.ago.iso8601 }
     ])
 
     login_as(create(:user, :vm, club_id: @club.id))
