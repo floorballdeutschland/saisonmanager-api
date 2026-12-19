@@ -540,7 +540,8 @@ class TransferRequest < ApplicationRecord
     # Spielgemeinschaft (api#891 Abschnitt 4): Ist der Stammverein an der
     # Mannschaft beteiligt, braucht die Lizenz keine Freigabe und bleibt.
     home_club_id = player.home_club_entry&.dig('club_id')&.to_i
-    sg_team_ids = Team.where(id: team_ids.to_a).select { |t| home_club_id && t.all_club_ids.include?(home_club_id) }
+    sg_team_ids = Team.where(id: team_ids.to_a)
+                      .select { |t| home_club_id && t.all_club_ids.include?(home_club_id) }
                       .map(&:id).to_set
 
     player.licenses.each do |license|

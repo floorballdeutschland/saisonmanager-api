@@ -9,6 +9,10 @@ class Team < ApplicationRecord
   validates :name, presence: true
   validate :syndicate_partners_need_flag
 
+  # Zugehörigkeit zu Liga, Pokal, Verein und Vorrunde ist nachvollziehbar
+  # (api#891): Sie entscheidet über Wettbewerb und Rolle der Lizenzen.
+  has_paper_trail only: %w[name league_id club_id cup_leagues syndicate syndicate_clubs preround_team_id]
+
   # Vier Zeichen wie beim Verein, plus Leerzeichen und römische Nummer für die
   # weiteren Mannschaften ("BW96 III"). Auf Produktion tragen 104 der 502
   # Mannschaften der laufenden Saison bereits ein Leerzeichen im Kürzel.
@@ -159,6 +163,30 @@ class Team < ApplicationRecord
 
   def licenses
     Player.find_by_team_id(id)
+  end
+
+  # Mannschaft der Hauptrunde (api#891): Eine eigene Mannschaft einer
+  # Fortführung führt über ihr Vorrundenteam (gespeichert, sonst Heuristik,
+  # #1065) zurück, rekursiv bei mehrstufigen Fortführungen. Eine Mannschaft,
+  # die selbst weiterspielt (über cup_leagues), ist ihre eigene Hauptrunde.
+  # Ohne Vorrundenteam (neu eingestiegen) ebenso.
+  def main_round_team(seen = Set.new)
+    return self if id.nil? || seen.include?(id)
+
+    seen << id
+    lg = league
+    return self if lg.nil? || lg.preround_league_ids.empty?
+
+    pre = preround_team || lg.preround_team_matches(current_teams: [self])[id]
+    return self if pre.nil? || pre.id == id
+
+    pre.main_round_team(seen)
+  end
+
+  # Hauptliga der Hauptrunde: Liga-Kennung, Ligaklasse und Zuständigkeit
+  # hängen an ihr (api#891 Abschnitt 6 und 8).
+  def main_round_league
+    main_round_team.league
   end
 
   # Die Vereine der Mannschaft: führender Verein und, bei einer

@@ -114,7 +114,9 @@ class PlayersLicenseReactivationTest < ActionDispatch::IntegrationTest
   end
 
   test 'die alte Erst-/Zweitlizenz-Zuordnung faellt weg, der Verband legt sie neu fest' do
-    @player.update!(licenses: [transfer_license(extra: { 'gf_role' => 'erstlizenz' })])
+    # Altbestand vor api#891: Die Rolle stand noch an der transferungültigen
+    # Lizenz (heute entfernt sie der Abgleich schon beim Transfer).
+    @player.update_columns(licenses: [transfer_license(extra: { 'gf_role' => 'erstlizenz' })])
     login_as(@vm)
     request_license
 

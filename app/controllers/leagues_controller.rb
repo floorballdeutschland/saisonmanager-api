@@ -631,7 +631,7 @@ class LeaguesController < ApplicationController
     periods period_length overtime_length order_key before_deadline minimum_age
     female_overage_years direct_comparison required_documents age_group parental_consent_required
     game_duration_minutes referee_feedback_enabled final_standing_tiebreak license_fee_exempt
-    league_group_id group_label continuation_type
+    league_group_id group_label continuation_type division_key
   ].freeze
 
   # POST /admin/leagues/:id/copy
@@ -1329,7 +1329,7 @@ class LeaguesController < ApplicationController
                                    :game_duration_minutes, :final_standing_tiebreak,
                                    :banner_link_url, :parental_consent_required,
                                    :referee_feedback_enabled, :stream_playlist, :license_fee_exempt,
-                                   :league_group_id, :group_label, :continuation_type,
+                                   :league_group_id, :group_label, :continuation_type, :division_key,
                                    required_documents: [], league_ids_preround: [])
   end
 
@@ -1340,6 +1340,8 @@ class LeaguesController < ApplicationController
   # serializable_hash, League.admin_user_leagues).
   def drop_license_fee_exempt_unless_permitted!(league_params)
     league_params.delete(:license_fee_exempt) unless League.license_fee_exempt_editor?(current_user)
+    # Die Liga-Kennung pflegen SBK FD und Admin (api#891 Abschnitt 6).
+    league_params.delete(:division_key) unless League.division_key_editor?(current_user)
   end
 
   # Alle Spiele der Liga als flache Zeilen in der Spaltenfolge von

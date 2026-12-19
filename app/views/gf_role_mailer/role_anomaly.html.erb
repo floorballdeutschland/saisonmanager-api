@@ -1,0 +1,20 @@
+<h2>Erst-/Zweitlizenz prüfen</h2>
+
+<p>
+  Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> bestehen im
+  Großfeld-Erwachsenenbereich <%= @anomaly_text %>. Der Saisonmanager ändert daran nichts
+  automatisch; bitte legen Sie die Zuordnung im Spielerprofil fest.
+</p>
+
+<% if @teams.any? %>
+  <ul>
+    <% @teams.each do |team| %>
+      <li><%= team.name %><%= " (#{team.league&.name})" if team.league %></li>
+    <% end %>
+  </ul>
+<% end %>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

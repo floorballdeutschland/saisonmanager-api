@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_20_110000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_20_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -477,6 +477,43 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_110000) do
     t.index ["referee_ids"], name: "index_games_on_referee_ids", using: :gin
   end
 
+  create_table "gf_license_pair_events", force: :cascade do |t|
+    t.bigint "gf_license_pair_id", null: false
+    t.string "kind", null: false
+    t.string "erst_license_id"
+    t.string "zweit_license_id"
+    t.string "entry_id", null: false
+    t.integer "created_by"
+    t.integer "game_operation_id"
+    t.string "reason"
+    t.jsonb "data", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.index ["entry_id"], name: "index_gf_license_pair_events_on_entry_id", unique: true
+    t.index ["gf_license_pair_id"], name: "index_gf_license_pair_events_on_gf_license_pair_id"
+  end
+
+  create_table "gf_license_pairs", force: :cascade do |t|
+    t.integer "player_id", null: false
+    t.integer "season_id", null: false
+    t.boolean "female", default: false, null: false
+    t.string "erst_license_id", null: false
+    t.integer "erst_team_id"
+    t.integer "erst_club_ids", default: [], null: false, array: true
+    t.string "zweit_license_id", null: false
+    t.integer "zweit_team_id"
+    t.integer "zweit_club_ids", default: [], null: false, array: true
+    t.integer "created_by"
+    t.integer "assigned_by_game_operation_id"
+    t.datetime "dissolved_at"
+    t.string "dissolved_reason"
+    t.integer "dissolved_by"
+    t.boolean "not_counted", default: false, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["player_id", "season_id", "female"], name: "index_gf_license_pairs_active", unique: true, where: "(dissolved_at IS NULL)"
+    t.index ["player_id", "season_id", "female"], name: "index_gf_license_pairs_on_player_id_and_season_id_and_female"
+  end
+
   create_table "league_groups", force: :cascade do |t|
     t.bigint "game_operation_id", null: false
     t.string "name", null: false
@@ -551,9 +588,11 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_110000) do
     t.bigint "league_group_id", comment: "Gruppe in der Navigation (api#1012); nil = ungruppiert"
     t.string "group_label", comment: "Bezeichnung in der Ligagruppe (Navigation); nil = aus dem Namen abgeleitet"
     t.string "continuation_type", comment: "Art der Fortführung (League::CONTINUATION_TYPES); nil = keine Fortführung"
+    t.string "division_key"
     t.index ["game_operation_id"], name: "index_leagues_on_game_operation_id"
     t.index ["league_group_id"], name: "index_leagues_on_league_group_id"
     t.index ["legacy_ref"], name: "index_leagues_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"
+    t.index ["season_id", "division_key"], name: "index_leagues_on_season_id_and_division_key", where: "(division_key IS NOT NULL)"
   end
 
   create_table "license_documents", force: :cascade do |t|
@@ -1233,6 +1272,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_110000) do
     t.jsonb "stream_templates", default: {}
     t.jsonb "referee_course_processes", default: {}, null: false, comment: "Schalter fuer die Kursprozesse: CSV-Import der Kursergebnisse und Kurse im System. Leer heisst Vorgabe (Import an, Kurse aus), siehe Setting.referee_course_processes."
     t.jsonb "deadlines", default: {}, null: false, comment: "Abweichende Fristen (api#1062); fehlender Schlüssel = Vorgabe"
+    t.boolean "gf_role_mails_enabled", default: false, null: false
   end
 
   create_table "state_association_checklist_items", force: :cascade do |t|
@@ -1498,6 +1538,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_110000) do
   add_foreign_key "game_scans", "users", column: "uploaded_by_id"
   add_foreign_key "game_shots", "games", on_delete: :cascade
   add_foreign_key "games", "game_days"
+  add_foreign_key "gf_license_pair_events", "gf_license_pairs"
   add_foreign_key "league_groups", "game_operations"
   add_foreign_key "league_qualifications", "leagues", column: "source_league_id"
   add_foreign_key "league_qualifications", "leagues", column: "target_league_id"

@@ -21,6 +21,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Antragszeitpunkt einer Lizenz zentral als `License.application_time` (#1062). Zurücksetzen und Widerruf einer Ablehnung behalten den ursprünglichen Antrag. „Erneut beantragen“, Reaktivierung und „gelöscht → beantragt“ setzen einen neuen; dafür gibt es die neue Markierung `reapplied`. Eine Kopie aus einer Fortführung übernimmt den Antrag ihrer Quelllizenz.
 - Transferanträge sind nur noch in der Transferperiode möglich (SPO § 2, #1062): vom 16.01. bis 30.04. werden sie abgewiesen, die Suche meldet den Grund. Freigaben sind ausgenommen, der Admin darf übergehen, die Direktzuweisung bleibt unberührt.
 
+- Erst-/Zweitlizenz als festes Paar je Saison und Wettbewerb (#891, Tabellen `gf_license_pairs` und `gf_license_pair_events`).
+  - Eine Rolle gibt es nur an erteilten Lizenzen im Ligenwettbewerb GF-Erwachsene (Herren und Damen im Modus Liga/Playoff und ihre Fortführungen; nicht Pokal, DM, Trophy, Ü- und U-Ligen).
+  - Wird die zweite Ligalizenz erteilt, ist die Rolle Pflicht (422 ohne Rolle); bei der ersten wird eine mitgegebene Rolle abgewiesen. Eine dritte Ligalizenz neben dem Paar geht nur mit Ausnahme.
+  - Zentraler Abgleich bei jedem Speichern der Lizenzen (laufende und kommende Saison): Rolle fällt an nicht erteilten Lizenzen weg, Zweitlizenz ohne Erstlizenz wird Erstlizenz (kein Tausch), Widersprüche werden gemeldet. Endet eine Lizenz des Paars endgültig, wird es mit Grund aufgelöst; Zurücksetzen löst es nicht auf, die erneute Erteilung stellt die Rollen wieder her.
+  - Tausch nur innerhalb des Paars: einmal je Saison (Zähler über alle Paare, nicht rücksetzbar), bis zur Tauschfrist (Vorgabe 28.02.), durch die zuständige SBK (höhere Ligaklasse, bei gleicher Klasse in zwei Spielbetrieben FD). Admin darf alles.
+  - Nach einem nationalen Transfer ist nur dieselbe Kombination wieder möglich, ohne Tausch; eine neue Kombination in der Saison nur durch Admin (§ 6.5 LZO).
+  - Zurücksetzen und Reaktivieren einer Lizenz in einer Kombination nur durch die zuständige SBK, Wiedererteilen aus einem Endstatus nur Admin.
+  - Am Saisonwechsel nach vorn enden die Paare der alten Saison (`season_end`).
+  - Mails (Umwandlung an den Verein, Widerspruch an die SBK, bei FD-Beteiligung an lizenzdokumente@) nur aus Nutzeranfragen und erst, wenn `settings.gf_role_mails_enabled` eingeschaltet ist.
+  - Die API liefert je Lizenz `gf` (Pflicht/Erlaubnis der Rolle, Rolle im Paar, Tauschzähler, Tauschfrist, Zuständigkeit, `gf_may_swap`) im Spielerprofil und für offene Anträge in der Genehmigungskarte.
+- Transfers, die zwischen 01.05. und 31.07. beantragt werden, werden frühestens zum 01.08. vollzogen (§ 7.24.a LZO, #891). Maßgeblich ist der Antragszeitpunkt in deutscher Zeit; das Vollzugsdatum ist das spätere aus Wunschdatum und 01.08. Direktzuweisungen sind ausgenommen. Termine aus den Fristen (#1062).
+- Spielgemeinschaften werden überall gleich gelesen (#891): Partnervereine zählen nur mit gesetztem SG-Kennzeichen (Validierung am Team). Lizenzen für SG-Teams, an denen der neue Stammverein beteiligt ist, bleiben beim Transfer und beim Widerruf einer Freigabe gültig; der Transfer macht nur Lizenzen nicht abgeschlossener Saisons ungültig.
+- Prüfungen nach § 6.2 / § 6.3 / § 4.2 LZO beim Antrag und bei der Erteilung (#891), Admin darf übergehen:
+  - höchstens zwei erteilte GF-Erwachsenenlizenzen (Herren und Damen zusammen, Ligenwettbewerb und reine Pokal-Mannschaften; ohne Kopien, DM, Trophy und Lizenzen mit Ausnahme),
+  - höchstens eine reine Pokal-Mannschaft je Pokal,
+  - Erst- und Zweitlizenz nicht in derselben Liga: neue Liga-Kennung `leagues.division_key` für Staffeln derselben Liga (auch über Spielbetriebe), gepflegt von Admin und SBK FD, wandert beim Kopieren mit; ohne Kennung ist jeder Liga-Datensatz eine eigene Liga,
+  - eine Spielerin hat im Herren-Großfeld keine Zweitlizenz (§ 6.3.c).
+- Ligen mit Modus brauchen Feldgröße und Altersklasse, im Modus Liga die Ligaklasse (#891). Geprüft beim Anlegen und Ändern dieser Felder, Altligen ausgenommen. Fortführungen übernehmen Feldgröße, Altersklasse, Ligaklasse und `female` aus der Vorrunde. `League` und `Team` haben PaperTrail.
+
 ### Verbessert
 
 - Kopier-Knopf „Lizenzen aus Vorrunde übernehmen“ (#1065): kopiert nur noch an Mannschaften mit gespeichertem Vorrundenteam und nennt die übrigen in der Antwort (`unmapped`), statt über Verein und Namen zu raten. Mannschaften, die selbst weiterspielen, werden gezählt (`same_team`). Die Kopie merkt sich ihre Quelllizenz (`copied_from_license_id`), damit Fristen am ursprünglichen Antrag hängen (#1062).

@@ -40,8 +40,10 @@ class PlayerLicenseIdsTest < ActiveSupport::TestCase
   test 'Merge übernimmt Rolle, Rollenverlauf, Gültigkeit und Express der Dublette' do
     eintrag = { 'gf_role' => 'second', 'source' => 'swap', 'created_at' => 1.day.ago.iso8601 }
     master = create(:player, licenses: [lizenz(@team)])
-    dublette = create(:player, licenses: [lizenz(@team, 'gf_role' => 'second', 'gf_role_history' => [eintrag],
-                                                        'valid_until' => '2027-07-31', 'express' => true)])
+    dublette = GfRoleReconciliation.without_reconciliation do
+      create(:player, licenses: [lizenz(@team, 'gf_role' => 'second', 'gf_role_history' => [eintrag],
+                                               'valid_until' => '2027-07-31', 'express' => true)])
+    end
 
     dublette.merge_into!(master, @user.id)
     lic = master.reload.licenses.find { |l| l['team_id'] == @team.id }

@@ -8,6 +8,12 @@ class League < ApplicationRecord
   include LeagueCompetition
   include LeaguePrerounds
   include LeagueContinuation
+  include LeagueGfCompetition
+
+  # Änderungen an Wettbewerbsfeldern sind nachvollziehbar (api#891): Sie
+  # entscheiden, ob Lizenzen eine Erst-/Zweitlizenz-Rolle tragen.
+  has_paper_trail only: %w[name age_group field_size female league_modus league_class_id continuation_type
+                           league_ids_preround league_id_preround game_operation_id season_id]
   include LeagueLicenseSuspensions
   include LeagueFinalStanding
 
@@ -374,6 +380,20 @@ class League < ApplicationRecord
     user.present? && Array(user.permission_hash[:admin]).include?(0)
   end
 
+  # Wer die Liga-Kennung (division_key, api#891) pflegen darf: Admin und die
+  # SBK des FD-Spielbetriebs (`national`) bzw. eine globale SBK.
+  def self.division_key_editor?(user)
+    return false if user.blank?
+
+    ph = user.permission_hash
+    return true if ph[:admin].present?
+
+    sbk = Array(ph[:sbk]).flatten.map(&:to_i)
+    return false if sbk.empty?
+
+    sbk.include?(0) || GameOperation.where(id: sbk, national: true).exists?
+  end
+
   # Mannschaften kostenfreier Ligen der Saison mit dem Namen der Liga, für die
   # Gebührenrechnung. Nur direkt zugeordnete (league_id): Eine
   # Vereinsmannschaft, die über cup_leagues bei einem kostenfreien Turnier
@@ -445,6 +465,8 @@ class League < ApplicationRecord
       preround_transfer_scope:,
       # Art der Fortführung (api#1065); nil = keine Fortführung.
       continuation_type:,
+      # Liga-Kennung (api#891): Staffeln derselben Liga; leer = eigene Liga.
+      division_key:,
       # league_id_preseason: league_id_preseason,
       # preround_scorer_modus: preround_scorer_modus,
       table_modus:,
@@ -1301,6 +1323,13 @@ class League < ApplicationRecord
           }
 
           if with_other_licenses
+            # Für die Genehmigungskarte eines offenen Antrags: Pflicht und
+            # Erlaubnis der Erst-/Zweitlizenz entscheidet die API (api#891).
+            if base_status_id.to_i == License::REQUESTED && team.league&.gf_league_competition?
+              player_item[:team_license][:gf] = GfRoleAssignment.new(player, user: nil, ph: {}).flags(license)
+                                                                .slice(:gf_league_competition, :gf_role_required,
+                                                                       :gf_role_allowed, :gf_pair_role)
+            end
             player_item[:other_licenses] = other_license_items(player, team.id, teams_by_id, License::ACTIVE_STATUSES)
             annotate_license_teams!(player_item, teams_by_id, Array(suspensions[player.id]),
                                     row_team_id: team.id, row_status_id: last_status_id)
@@ -1471,6 +1500,7 @@ class League < ApplicationRecord
         # Kontext für die Erst-/Zweitlizenz-Zuordnung bei der Genehmigung:
         # liegt die andere Lizenz im selben GF-Erwachsenen-Wettbewerb?
         gf_adult: other_league&.gf_adult? || false,
+        gf_league_competition: other_league&.gf_league_competition? || false,
         female: other_league&.female,
         gf_role: l['gf_role']
       }

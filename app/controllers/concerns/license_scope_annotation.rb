@@ -47,4 +47,22 @@ module LicenseScopeAnnotation
       lic[:reset_allowed] &&= im_scope
     end
   end
+
+  # Erst-/Zweitlizenz je Lizenz (api#891): Pflicht und Erlaubnis beim Erteilen,
+  # Rolle aus der Kombination, Tauschzähler, Tauschfrist, Zuständigkeit, ob
+  # dieses Konto tauschen darf. Die API entscheidet, das Frontend zeigt an.
+  def annotate_gf_flags!(hash, player)
+    gf = GfRoleAssignment.new(player, user: current_user, ph: current_user.permission_hash)
+    Array(hash[:licenses]).each do |lic|
+      next unless lic.is_a?(Hash)
+
+      license = player.license_by_id(lic[:id] || lic['id'])
+      next unless license
+
+      lic[:gf] = gf.flags(license)
+      # Für Lizenzen einer Kombination entscheidet die Zuständigkeit (Abschnitt
+      # 8), nicht der Spielbetrieb der einzelnen Lizenz.
+      lic[:gf_role_editable] = lic[:gf][:gf_authority_permitted] unless lic[:gf][:gf_authority_permitted].nil?
+    end
+  end
 end

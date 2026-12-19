@@ -82,6 +82,7 @@ class PlayersController < ApplicationController
       hash = result.full_hash(true, only_current, true)
       resolve_club_actor_names!(hash)
       annotate_license_scopes!(hash)
+      annotate_gf_flags!(hash, result)
       # Ob DIESES Konto DIESES Profil deaktivieren darf. Aus derselben Quelle
       # wie die Prüfung beim Schreiben, denn die Rollenliste im Browser
       # (`player_deactivate`) kann die Frage nicht beantworten: Sie gilt global,
@@ -145,6 +146,12 @@ class PlayersController < ApplicationController
     express_league = nil
     express_league = team.express_license_league if params[:express] == true || params[:express] == 'true'
     express_requested = express_league.present?
+
+    # § 6.2 / § 6.3 / § 4.2 LZO (api#891): höchstens zwei GF-Erwachsenen-
+    # lizenzen, eine reine Pokal-Mannschaft je Pokal; gilt auch für eine
+    # Reaktivierung. Vor der Transaktion: Die Erteilung prüft noch einmal.
+    gf_limit_message = gf_request_limit_message(ph, team)
+    return render json: { message: gf_limit_message }, status: :unprocessable_entity if gf_limit_message
 
     result = :ok
     player = nil
@@ -353,19 +360,15 @@ class PlayersController < ApplicationController
                                               free_of_charge:)
       return render json: { message: blocked }, status: :unprocessable_entity if blocked
 
-      # Optionale Erst-/Zweitlizenz-Zuordnung bei der Genehmigung (nur GF-Erwachsenenbereich).
+      # Erst-/Zweitlizenz bei der Genehmigung (api#891): Pflicht, wenn die zweite
+      # Ligalizenz im Wettbewerb erteilt wird, abgewiesen bei der ersten. Geprüft
+      # in GfRoleAssignment#on_approve nach dem Statuswechsel. Zurücksetzen und
+      # Reaktivieren einer Lizenz in einer Kombination nur durch die zuständige
+      # SBK oder Admin.
       gf_role = params[:gf_role].presence
-      if gf_role
-        unless Player::GF_ROLES.include?(gf_role)
-          return render json: { message: 'Ungültige Erst-/Zweitlizenz-Zuordnung.' }, status: :unprocessable_entity
-        end
-
-        gf_league = license && Team.find_by(id: license['team_id'])&.league
-        unless gf_league&.gf_adult?
-          return render json: { message: 'Eine Erst-/Zweitlizenz-Zuordnung gibt es nur im Großfeld-Erwachsenenbereich.' },
-                        status: :unprocessable_entity
-        end
-      end
+      gf = GfRoleAssignment.new(player, user: current_user, ph:)
+      gf_blocked = gf.transition_blocked_reason(license, params[:license_status_id].to_i)
+      return render json: { message: gf_blocked }, status: :unprocessable_entity if gf_blocked
 
       # Expresszuschlag bei der Genehmigung streichen (#740). `express` entsteht
       # einmalig beim Antrag (request_license) und wurde danach nie wieder
@@ -441,15 +444,6 @@ class PlayersController < ApplicationController
            License.current_status_id(lic) != params[:license_status_id].to_i
           entry = license_request_entry(free_of_charge, License.current_status_id(lic))
           (lic['history'] ||= []) << entry
-          if params[:license_status_id].to_i == License::DELETED && lic['gf_role'].present?
-            # Eine gelöschte Lizenz gehört nicht mehr zum Wettbewerb.
-            # gf_competition_licenses überspringt sie ohnehin (nur ACTIVE_STATUSES),
-            # das Erst-/Zweitlizenz-Abzeichen im Profil hinge aber weiter an ihr und
-            # behauptete eine Zuordnung, die es nicht mehr gibt. gf_role_history
-            # behält den Verlauf. Eine Gegenbuchung auf die Partner-Lizenz gibt es
-            # nicht: Welche jetzt Erstlizenz sein soll, entscheidet der Verband.
-            player.assign_gf_role(lic, nil, current_user.id, 'license_deleted')
-          end
           # Das Gueltigkeitsdatum stammt aus der Genehmigung, die mit dem
           # Zuruecksetzen zurueckgenommen wird. Bliebe es stehen, meldete die
           # Lizenzliste des Spielsekretariats (PublicSecretaryController) fuer
@@ -475,14 +469,24 @@ class PlayersController < ApplicationController
         lic
       end
 
-      # Zuordnung erst nach erfolgtem Statuswechsel setzen – inkl. automatischer
-      # Gegenbuchung der bestehenden GF-Lizenz im selben Wettbewerb.
-      if approved_team_id && gf_role
-        approved_license = player.licenses.find { |l| l['id'] == params[:license_id] }
-        player.apply_gf_role(approved_license, gf_role, gf_league, current_user.id, source: 'assign')
+      saved = false
+      gf_error = nil
+      Player.transaction do
+        if approved_team_id
+          approved = player.licenses[license_index]
+          gf_error = GfLicenseLimits.new(player).approval_blocked_reason(approved) if ph[:admin].blank?
+          gf_error ||= gf.on_approve(approved, gf_role)
+          raise ActiveRecord::Rollback if gf_error
+        elsif gf_role
+          gf_error = 'Eine Erst-/Zweitlizenz lässt sich nur beim Erteilen festlegen.'
+          raise ActiveRecord::Rollback
+        end
+        saved = player.save
+        raise ActiveRecord::Rollback unless saved
       end
+      return render json: { message: gf_error }, status: :unprocessable_entity if gf_error
 
-      if player.save
+      if saved
         if approved_team_id && player.email.present?
           team = Team.find_by(id: approved_team_id)
           PlayerMailer.license_approved(player, team).deliver_later if team
@@ -496,55 +500,35 @@ class PlayersController < ApplicationController
     end
   end
 
-  # Setzt oder tauscht die Erst-/Zweitlizenz-Zuordnung einer Lizenz im
-  # GF-Erwachsenenbereich (gf_role: 'erstlizenz' | 'zweitlizenz' | leer =
-  # Zuordnung entfernen). Ein Tausch einer bestehenden Zuordnung ist pro Saison
-  # und Wettbewerb nur einmal erlaubt – Admins dürfen das Limit überstimmen.
+  # Erstzuordnung oder Tausch der Erst-/Zweitlizenz (api#891 Abschnitt 3). Nur an
+  # erteilten Lizenzen im Ligenwettbewerb GF-Erwachsene, nur mit zwei erteilten
+  # Ligalizenzen. Ein Tausch vertauscht die Rollen im festen Paar: einmal je
+  # Saison, bis zur Tauschfrist, durch die zuständige SBK; Admin darf alles.
   def set_gf_license_role
     player = Player.find(params[:id])
     ph = current_user.permission_hash
 
-    license = (player.licenses || []).find { |l| l['id'] == params[:license_id] }
+    license = player.license_by_id(params[:license_id])
     return render json: { message: 'Lizenz nicht gefunden.' }, status: :not_found unless license
 
     unless ph[:admin].present? || sbk_can_access_license?(ph, license)
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
-    role = params[:gf_role].presence
-    if role && !Player::GF_ROLES.include?(role)
-      return render json: { message: 'Ungültige Erst-/Zweitlizenz-Zuordnung.' }, status: :unprocessable_entity
+    error = nil
+    saved = false
+    Player.transaction do
+      player.lock!
+      license = player.license_by_id(params[:license_id])
+      error = GfRoleAssignment.new(player, user: current_user, ph:).change_role(license, params[:gf_role])
+      raise ActiveRecord::Rollback if error
+
+      saved = player.save
+      raise ActiveRecord::Rollback unless saved
     end
+    return render json: { message: error }, status: :unprocessable_entity if error
 
-    league = Team.find_by(id: license['team_id'])&.league
-    unless league&.gf_adult?
-      return render json: { message: 'Eine Erst-/Zweitlizenz-Zuordnung gibt es nur im Großfeld-Erwachsenenbereich.' },
-                    status: :unprocessable_entity
-    end
-
-    # Aktueller Status wie in Player#gf_competition_licenses, damit Endpunkt und
-    # Partner-Gegenbuchung dieselbe Lizenz fuer aktiv halten.
-    last_status = LicenseEffectiveStatus.current_status_id(license)
-    unless License::ACTIVE_STATUSES.include?(last_status)
-      return render json: { message: 'Nur aktive Lizenzen (erteilt oder beantragt) können zugeordnet werden.' },
-                    status: :unprocessable_entity
-    end
-
-    if license['gf_role'].to_s == role.to_s
-      return render json: { message: 'Die Zuordnung ist unverändert.' }, status: :unprocessable_entity
-    end
-
-    # Wechsel einer bestehenden Zuordnung = Tausch → Saisonlimit prüfen.
-    is_swap = role.present? && license['gf_role'].present?
-    if is_swap && ph[:admin].blank? && player.gf_role_swap_count(license, league) >= Player::GF_ROLE_SWAP_LIMIT
-      return render json: { message: 'Die Erst-/Zweitlizenz-Zuordnung wurde in dieser Saison bereits getauscht. ' \
-                                     'Ein weiterer Tausch ist nur durch die FD-Administration möglich.' },
-                    status: :unprocessable_entity
-    end
-
-    player.apply_gf_role(license, role, league, current_user.id, source: is_swap ? 'swap' : 'assign')
-
-    if player.save
+    if saved
       render json: { success: true }
     else
       render json: { message: player.errors }, status: :unprocessable_entity
@@ -1532,6 +1516,14 @@ class PlayersController < ApplicationController
   # REAPPLIED_KEY (api#1062): „gelöscht → beantragt" ist ein neuer Antrag und
   # setzt einen neuen Antragszeitpunkt. Alle anderen Wege nach `beantragt` sind
   # Korrekturen und behalten den ursprünglichen (License.application_time).
+  # Absage nach § 6.2 / § 6.3 / § 4.2 LZO für einen neuen Antrag, nil wenn
+  # zulässig. Admin darf übergehen.
+  def gf_request_limit_message(ph, team)
+    return nil if ph[:admin].present?
+
+    GfLicenseLimits.new(Player.find(params[:id])).request_blocked_reason(team)
+  end
+
   def license_request_entry(free_of_charge, previous_status_id = nil)
     status = params[:license_status_id].to_i
     entry = { license_status_id: status, reason: params[:reason] || '',

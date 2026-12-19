@@ -263,11 +263,15 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
   # --- Erst-/Zweitlizenz-Zuordnung im GF-Erwachsenenbereich ------------------
 
-  # Zwei GF-Erwachsenen-Ligen im selben Wettbewerb (male) + je ein Team.
+  # Zwei Ligen im Ligenwettbewerb GF-Erwachsene (male) + je ein Team.
+  # Tausch-Tests laufen in der Saison 18 (2025/26) vor der Tauschfrist am
+  # 28.02.2026: `travel_to(GF_SWAP_TIME)`.
+  GF_SWAP_TIME = Time.utc(2025, 12, 20, 12)
+
   def create_gf_teams
-    gf_league_a = create(:league, :current_season, game_operation: @game_operation,
+    gf_league_a = create(:league, :current_season, game_operation: @game_operation, league_modus: 'league',
                                                    field_size: 'GF', league_class_id: '1fbl')
-    gf_league_b = create(:league, :current_season, game_operation: @game_operation,
+    gf_league_b = create(:league, :current_season, game_operation: @game_operation, league_modus: 'league',
                                                    field_size: 'GF', league_class_id: 'rl')
     [create(:team, league: gf_league_a, club: @club), create(:team, league: gf_league_b, club: @club)]
   end
@@ -336,6 +340,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test 'set_gf_license_role: Tausch nur einmal pro Saison für SBK, Admin darf überstimmen' do
+    travel_to(GF_SWAP_TIME)
     team_a, team_b = create_gf_teams
     player = create(:player, with_licenses: [
       { team: team_a, status: License::APPROVED, gf_role: 'erstlizenz' },
@@ -368,7 +373,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'zweitlizenz', license_for(player, team_b)['gf_role']
   end
 
-  test 'set_gf_license_role: leere gf_role entfernt die Zuordnung ohne Gegenbuchung' do
+  test 'set_gf_license_role: Zuordnung lösen nur Admin (api#891)' do
     team_a, team_b = create_gf_teams
     player = create(:player, with_licenses: [
       { team: team_a, status: License::APPROVED, gf_role: 'erstlizenz' },
@@ -376,21 +381,33 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     ])
     lic_b_id = license_for(player, team_b)['id']
 
+    login_as(create(:user, :sbk_global))
+    post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
+         params: { license_id: lic_b_id, gf_role: '' }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal 'zweitlizenz', license_for(player, team_b)['gf_role']
+    assert_equal 'erstlizenz', license_for(player, team_a)['gf_role']
+
     login_as(create(:user, :admin))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
          params: { license_id: lic_b_id, gf_role: '' }, as: :json
 
     assert_response :ok
     assert_nil license_for(player, team_b)['gf_role']
-    assert_equal 'erstlizenz', license_for(player, team_a)['gf_role'], 'Partner-Lizenz bleibt unverändert'
+    assert_nil license_for(player, team_a)['gf_role']
+    assert_equal 'admin_release', GfLicensePair.last.dissolved_reason
   end
 
   test 'Wettbewerbe männlich/weiblich sind getrennt: keine Gegenbuchung, eigenes Tausch-Budget' do
+    travel_to(GF_SWAP_TIME)
     team_m_a, team_m_b = create_gf_teams
-    gf_w_a = create(:league, :current_season, game_operation: @game_operation,
-                                              field_size: 'GF', female: true, league_class_id: '1fbl')
-    gf_w_b = create(:league, :current_season, game_operation: @game_operation,
-                                              field_size: 'GF', female: true, league_class_id: 'rl')
+    gf_w_a = create(:league, :current_season, game_operation: @game_operation, league_modus: 'league',
+                                              age_group: 'Damen', field_size: 'GF', female: true,
+                                              league_class_id: '1fbl')
+    gf_w_b = create(:league, :current_season, game_operation: @game_operation, league_modus: 'league',
+                                              age_group: 'Damen', field_size: 'GF', female: true,
+                                              league_class_id: 'rl')
     team_w_a = create(:team, league: gf_w_a, club: @club)
     team_w_b = create(:team, league: gf_w_b, club: @club)
 
@@ -422,7 +439,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
   test 'GF-Jugendliga: keine Zuordnung möglich und keine Gegenbuchung als Partner' do
     team_a, = create_gf_teams
-    youth_league = create(:league, :current_season, game_operation: @game_operation,
+    youth_league = create(:league, :current_season, game_operation: @game_operation, league_modus: 'league',
                                                     field_size: 'GF', age_group: 'U17 Junioren')
     youth_team = create(:team, league: youth_league, club: @club)
     player = create(:player, with_licenses: [
@@ -438,19 +455,20 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_nil license_for(player, youth_team)['gf_role']
 
-    # Zuordnung auf der Erwachsenen-Lizenz: Jugend-Lizenz ist kein Partner → keine Gegenbuchung
+    # Die Jugend-Lizenz ist kein Partner: Die Erwachsenen-Lizenz ist die einzige
+    # Ligalizenz und trägt keine Rolle (api#891).
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
          params: { license_id: license_for(player, team_a)['id'], gf_role: 'erstlizenz' }, as: :json
-    assert_response :ok
-    assert_equal 'erstlizenz', license_for(player, team_a)['gf_role']
-    assert_nil license_for(player, youth_team)['gf_role'],
-               'GF-Jugend-Lizenz darf nicht gegengebucht werden'
+    assert_response :unprocessable_entity
+    assert_match(/einzige Ligalizenz/, JSON.parse(response.body)['message'])
+    assert_nil license_for(player, team_a)['gf_role']
     assert_nil license_for(player, youth_team)['gf_role_history']
   end
 
   test 'Saisons sind getrennt: Vorsaison wird nicht gegengebucht, ihr Tausch zählt nicht' do
+    travel_to(GF_SWAP_TIME)
     team_a, team_b = create_gf_teams
-    prev_league = create(:league, :previous_season, game_operation: @game_operation,
+    prev_league = create(:league, :previous_season, game_operation: @game_operation, league_modus: 'league',
                                                     field_size: 'GF', league_class_id: '1fbl')
     prev_team = create(:team, league: prev_league, club: @club)
 
@@ -487,9 +505,13 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
                                 state_association: sa1)
     go2 = GameOperation.create!(name: "GO2 #{SecureRandom.hex(4)}", short_name: "G2#{SecureRandom.hex(2)}",
                                 state_association: sa2)
-    gf_league = create(:league, :current_season, game_operation: go1, field_size: 'GF')
+    gf_league = create(:league, :current_season, game_operation: go1, league_modus: 'league', field_size: 'GF')
     gf_team = create(:team, league: gf_league, club: @club)
-    player = create(:player, with_licenses: [{ team: gf_team, status: License::APPROVED }])
+    gf_league2 = create(:league, :current_season, game_operation: go1, league_modus: 'league',
+                                                  league_class_id: 'rl')
+    gf_team2 = create(:team, league: gf_league2, club: @club)
+    player = create(:player, with_licenses: [{ team: gf_team, status: License::APPROVED },
+                                             { team: gf_team2, status: License::APPROVED }])
     lic_id = license_for(player, gf_team)['id']
 
     # SBK eines anderen Spielbetriebs → 403
@@ -506,6 +528,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test 'Zuordnung bei der Genehmigung (assign/auto) verbraucht das Tausch-Budget nicht' do
+    travel_to(GF_SWAP_TIME)
     team_a, team_b = create_gf_teams
     requested_id = Digest::UUID.uuid_v4
     player = create(:player, with_licenses: [

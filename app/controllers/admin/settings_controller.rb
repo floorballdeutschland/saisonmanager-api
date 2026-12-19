@@ -56,6 +56,11 @@ module Admin
         # vorn beendet die der verlassenen Saison.
         closed = ReleaseSeasonSwitch.call(from_season_id: old_id, to_season_id: new_id,
                                           user_id: current_user.id)
+        # Kombinationen aus Erst- und Zweitlizenz enden mit ihrer Saison
+        # (api#891), ohne Umwandlung.
+        if ReleaseSeasonSwitch.forward?(old_id, new_id)
+          GfLicensePair.dissolve_season_end!(before_season_id: new_id, by: current_user.id)
+        end
       end
 
       render json: { current_season_id: new_id, closed_releases: closed.closed }

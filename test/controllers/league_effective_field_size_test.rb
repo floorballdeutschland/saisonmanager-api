@@ -10,6 +10,9 @@ class LeagueEffectiveFieldSizeTest < ActionDispatch::IntegrationTest
                                  table_modus: 'classic', field_size: 'KF')
     @endrunde = League.create!(game_operation: @go, name: 'Endrunde', season_id: '1',
                                table_modus: 'classic', league_id_preround: @hauptrunde.id)
+    # Altbestand ohne eigene Feldgröße: Neue Fortführungen übernehmen sie seit
+    # api#891 beim Speichern aus der Vorrunde.
+    @endrunde.update_columns(field_size: nil)
     Rails.cache.clear
   end
 
