@@ -48,6 +48,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - `rake gf:bestandsabgleich SEASON=… USER_ID=… [APPLY=1]` gleicht den Bestand nach dem Deployment ab, ohne Mails. Es bildet Paare aus Erst- und Zweitlizenz und übernimmt dabei die Tausche, korrigiert Schein-Tausche, entfernt Rollen außerhalb des Ligenwettbewerbs und wandelt um, auch für die Fälle im FD-Pokal Damen. Danach meldet es Auffälliges. Der Probelauf wird zurückgerollt.
   - `rake leagues:suggest_division_keys` schlägt Liga-Kennungen für Staffeln vor.
   - `scripts/gf_vorab_pruefung.rb` ist der Prüflauf vor dem Deployment.
+- Neues Recht `league_division_key` (Admin und SBK FD) blendet in der Ligamaske die Liga-Kennung ein (#891).
 - Die Erteilung sperrt den Spieler (`lock!`), damit sich zwei gleichzeitige Entscheidungen nicht überschreiben (#891).
 - Ändern sich Altersklasse, Feldgröße, Modus oder Fortführung einer Liga bzw. Hauptliga oder Pokalligen einer Mannschaft, werden die Rollen der betroffenen Lizenzen ohne Mails neu abgeglichen (#891).
 - Kopien in Fortführungen (#891 Abschnitt 7):
