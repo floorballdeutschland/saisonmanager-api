@@ -13,7 +13,7 @@ class League < ApplicationRecord
   # Änderungen an Wettbewerbsfeldern sind nachvollziehbar (api#891): Sie
   # entscheiden, ob Lizenzen eine Erst-/Zweitlizenz-Rolle tragen.
   has_paper_trail only: %w[name age_group field_size female league_modus league_class_id continuation_type
-                           league_ids_preround league_id_preround game_operation_id season_id]
+                           league_ids_preround league_id_preround game_operation_id season_id gf_6_8_league_ids]
   include LeagueLicenseSuspensions
   include LeagueFinalStanding
 
@@ -467,6 +467,9 @@ class League < ApplicationRecord
       continuation_type:,
       # Liga-Kennung (api#891): Staffeln derselben Liga; leer = eigene Liga.
       division_key:,
+      # Relegation / Meisterschaft nach § 6.8 (api#891 Abschnitt 9): die
+      # betroffenen Ligen; leer = keine Einschränkung.
+      gf_6_8_league_ids: Array(gf_6_8_league_ids),
       # league_id_preseason: league_id_preseason,
       # preround_scorer_modus: preround_scorer_modus,
       table_modus:,
@@ -1321,6 +1324,12 @@ class League < ApplicationRecord
             # einer Pokalliste ohne Regel keine Ausnahme braucht.
             female_overage: female_overage?(player.birthdate, player.gender)
           }
+          # Spielberechtigung je Liste (api#892, § 6.8): Der Status bleibt, die
+          # Zeile trägt den Hinweis. `context[:at]`: Ende des Spieltags.
+          if base_active
+            playability = GfPlayability.check(player, license, self, team, at: context[:at], teams_by_id:)
+            player_item[:team_license][:playability] = playability.as_json if playability
+          end
 
           if with_other_licenses
             # Für die Genehmigungskarte eines offenen Antrags: Pflicht und

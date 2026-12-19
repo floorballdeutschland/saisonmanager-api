@@ -203,6 +203,14 @@ class PublicSecretaryController < ApplicationController
         approved_entry = license['history']&.select { |h| h['license_status_id'].to_i == License::APPROVED }
                                            &.max_by { |h| LicenseEffectiveStatus.sort_key(h) }
 
+        # Spielberechtigung je Liga am Spieltag (api#892, § 6.8): wie die Sperre
+        # je Überschrift; der Status selbst bleibt.
+        at = GfPlayability.end_of_game_day(date)
+        playability = leagues.filter_map do |l|
+          result = GfPlayability.check(player, license, l, team, at:)
+          result&.as_json&.merge(league_id: l.id)
+        end
+
         {
           name: "#{player.first_name} #{player.last_name}",
           birthdate: player.birthdate,
@@ -225,6 +233,7 @@ class PublicSecretaryController < ApplicationController
           # Kaderdialog. Warum jemand gesperrt ist, bleibt der Verbandsansicht
           # vorbehalten.
           suspension_scope: suspension&.scope_summary,
+          playability:,
           approved_at: approved_entry&.dig('created_at'),
           valid_until: license['valid_until'],
           # Bis zum Saisonwechsel gültig (api#1062), nicht bloß bis zum Datum.

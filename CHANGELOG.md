@@ -38,6 +38,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - höchstens eine reine Pokal-Mannschaft je Pokal,
   - Erst- und Zweitlizenz nicht in derselben Liga: neue Liga-Kennung `leagues.division_key` für Staffeln derselben Liga (auch über Spielbetriebe), gepflegt von Admin und SBK FD, wandert beim Kopieren mit; ohne Kennung ist jeder Liga-Datensatz eine eigene Liga,
   - eine Spielerin hat im Herren-Großfeld keine Zweitlizenz (§ 6.3.c).
+- Spielberechtigung je Liga (#892, #891 Abschnitt 9). Der gespeicherte Status bleibt, die Zeile trägt `playability` mit Kennung und Hinweis. Das gilt in Lizenzlisten der Ligen, im öffentlichen Lizenzlink, im Spielsekretariat, im Kader mit `game_id` und als Warnung bei der Aufstellung:
+  - FD-Pokal: genau ein Team, die reine Pokal-Mannschaft vor der Erstlizenz bzw. der einzigen Ligalizenz, nie mit Zweitlizenz.
+  - Zwei Teams derselben Liga: nur das Team der Erstlizenz (§ 4.2).
+  - Relegation / Meisterschaft: neues Ligafeld `gf_6_8_league_ids` mit den betroffenen Ligen (Staffeln über die Liga-Kennung). Mit Zweitlizenz nicht spielberechtigt, wenn das Erstlizenz-Team dort spielt (§ 6.8).
+  - Listen zu einem Spiel lesen Rolle und Status am Spieltag.
+- Die Erteilung sperrt den Spieler (`lock!`), damit sich zwei gleichzeitige Entscheidungen nicht überschreiben (#891).
+- Ändern sich Altersklasse, Feldgröße, Modus oder Fortführung einer Liga bzw. Hauptliga oder Pokalligen einer Mannschaft, werden die Rollen der betroffenen Lizenzen ohne Mails neu abgeglichen (#891).
 - Kopien in Fortführungen (#891 Abschnitt 7):
   - `copied_from_license_id` zeigt immer auf die ursprüngliche Lizenz der Hauptrunde, auch mehrstufig. Der Kopier-Knopf kopiert nach dem Basis-Status, also auch gesperrte erteilte Lizenzen.
   - Kopien werden nicht abgerechnet und nicht als Haupt- oder Zusatzlizenz gezählt (`license_type` = `copy`); sie tragen die Rolle der Quelle.

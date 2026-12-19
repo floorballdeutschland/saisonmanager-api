@@ -643,10 +643,29 @@ class ClubsController < ApplicationController
         # bleibt der Verbandsansicht vorbehalten, wie beim Verlaufseintrag
         # darueber.
         suspension: gesperrt && { scope: gesperrt.scope_summary }
-      }
+      }.merge({ playability: roster_playability(player, license, team) }.compact)
     end
 
     { team: team.full_hash, current_requests: current_requests }
+  end
+
+  # Spielberechtigung im Spiel des Aufstellungsdialogs (api#892, § 6.8): Mit
+  # `game_id` antwortet der Kader je Person, ob sie in DIESEM Spiel für diese
+  # Mannschaft spielberechtigt ist. Ein Hinweis, keine Sperre: Der Dialog zeigt
+  # ihn an, statt die Person auszublenden.
+  def roster_playability(player, license, team)
+    game = roster_game(team)
+    return nil unless game
+
+    GfPlayability.check(player, license, game.league, team,
+                        at: GfPlayability.end_of_game_day(game.game_day&.date))&.as_json
+  end
+
+  def roster_game(team)
+    return @roster_game if defined?(@roster_game)
+
+    game = params[:game_id].present? && Game.includes(game_day: :league).find_by(id: params[:game_id])
+    @roster_game = game && [game.home_team_id, game.guest_team_id].include?(team.id) ? game : nil
   end
 
   # Nur Kennung und Anzeigename des Status, nicht der Verlaufseintrag selbst.
@@ -770,6 +789,7 @@ class ClubsController < ApplicationController
                                             valid_until: suspension.valid_until,
                                             games_total: suspension.games_total,
                                             remaining_games: suspension.remaining_games }
+        item[:playability] = roster_playability(p, l, team)
         item[:can_withdraw] = (cs['license_status_id'] == License::REQUESTED)
         # Der Rueckzug einer Reaktivierung kostet nichts und laesst sich
         # wiederholen (PlayersController#withdraw_license_request), der Dialog

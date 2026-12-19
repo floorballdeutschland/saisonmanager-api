@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_20_130000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_20_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -589,6 +589,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_130000) do
     t.string "group_label", comment: "Bezeichnung in der Ligagruppe (Navigation); nil = aus dem Namen abgeleitet"
     t.string "continuation_type", comment: "Art der Fortführung (League::CONTINUATION_TYPES); nil = keine Fortführung"
     t.string "division_key"
+    t.integer "gf_6_8_league_ids", default: [], null: false, array: true
     t.index ["game_operation_id"], name: "index_leagues_on_game_operation_id"
     t.index ["league_group_id"], name: "index_leagues_on_league_group_id"
     t.index ["legacy_ref"], name: "index_leagues_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"

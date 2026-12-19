@@ -1321,7 +1321,7 @@ class LeaguesController < ApplicationController
                                    :banner_link_url, :parental_consent_required,
                                    :referee_feedback_enabled, :stream_playlist, :license_fee_exempt,
                                    :league_group_id, :group_label, :continuation_type, :division_key,
-                                   required_documents: [], league_ids_preround: [])
+                                   required_documents: [], league_ids_preround: [], gf_6_8_league_ids: [])
   end
 
   # „Lizenzen kostenfrei“ (#1005) setzen nur bundesweite Admins. Von allen

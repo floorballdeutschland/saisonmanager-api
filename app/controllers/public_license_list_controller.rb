@@ -71,6 +71,8 @@ class PublicLicenseListController < ApplicationController
       next unless [License::APPROVED, License::REQUESTED].include?(base_status_id)
 
       suspension = Array(suspensions[player.id]).find { |s| s.covers_license_in?(league, team) }
+      # Spielberechtigung in der Liga des Spiels am Spieltag (api#892, § 6.8).
+      playability = GfPlayability.check(player, license, league, team, at: GfPlayability.end_of_game_day(date))
 
       # `to_i` und die Konstante statt der nackten 1: Liegt der Status als String
       # „1" im JSONB — im Altbestand beides anzutreffen —, bliebe `approved_at`
@@ -88,6 +90,7 @@ class PublicLicenseListController < ApplicationController
         # des Spielsekretariats. Warum jemand gesperrt ist, bleibt der
         # Verbandsansicht vorbehalten.
         suspension_scope: suspension&.scope_summary,
+        playability: playability&.as_json,
         approved_at: approved_entry&.dig('created_at'),
         valid_until: license['valid_until'],
         # Bis zum Saisonwechsel gültig (api#1062), nicht bloß bis zum Datum.
