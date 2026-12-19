@@ -55,6 +55,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Kopien werden nicht abgerechnet und nicht als Haupt- oder Zusatzlizenz gezählt (`license_type` = `copy`); sie tragen die Rolle der Quelle.
   - Ein Antrag für eine Mannschaft einer Fortführung mit gespeichertem Vorrundenteam entsteht am Vorrundenteam und wird nach der Erteilung kopiert. Mit erteilter Lizenz am Vorrundenteam wird nur kopiert, mit offenem Antrag die Kopie vorgemerkt.
   - Kopien folgen dem Status der Quelle (ungültig und wieder gültig).
+  - Die Lizenzübersicht des Vereins zählt Kopien getrennt (`copies`), nicht in `total`.
   - Sperren für die Vorrundenmannschaft oder ihre Liga gelten auch für die Kopie in der Fortführung.
 - Ligen mit Modus brauchen Feldgröße und Altersklasse, im Modus Liga die Ligaklasse (#891). Geprüft beim Anlegen und Ändern dieser Felder, Altligen ausgenommen. Fortführungen übernehmen Feldgröße, Altersklasse, Ligaklasse und `female` aus der Vorrunde. `League` und `Team` haben PaperTrail.
 

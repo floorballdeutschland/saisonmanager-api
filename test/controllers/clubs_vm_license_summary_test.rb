@@ -45,11 +45,14 @@ class ClubsVmLicenseSummaryTest < ActionDispatch::IntegrationTest
     # Erteilt und spaeter durch einen Transfer ungueltig: bleibt erteilt.
     create(:player, licenses: [license(@team, License::REQUESTED, License::APPROVED, License::TRANSFER)])
     create(:player, licenses: [license(@team, License::REQUESTED, License::DELETED)])
+    # Kopie in einer Fortführung (api#891): getrennt, nicht in `total`.
+    copy = license(@team, License::APPROVED).merge(License::COPIED_FROM_KEY => SecureRandom.uuid)
+    create(:player, licenses: [copy])
 
     row = summary['teams'].find { |t| t['id'] == @team.id }
 
-    assert_equal({ 'approved' => 2, 'requested' => 1, 'denied' => 1, 'withdrawn' => 1, 'other' => 1, 'total' => 6 },
-                 row['counts'])
+    assert_equal({ 'approved' => 2, 'requested' => 1, 'denied' => 1, 'withdrawn' => 1, 'other' => 1, 'total' => 6,
+                   'copies' => 1 }, row['counts'])
   end
 
   test 'zeigt nur die Mannschaften der gewaehlten Saison und summiert sie' do

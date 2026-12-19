@@ -519,16 +519,23 @@ class ClubsController < ApplicationController
 
   private
 
-  LICENSE_COUNT_KEYS = %i[approved requested denied withdrawn other total].freeze
+  LICENSE_COUNT_KEYS = %i[approved requested denied withdrawn other total copies].freeze
 
   def may_read_license_summary?(ph, club)
     ph[:admin].present? || ph[:vm].to_a.include?(club.id)
   end
 
-  # Jede Lizenz in genau einer Zahl, `total` ist ihre Summe.
+  # Jede Lizenz in genau einer Zahl, `total` ist ihre Summe. Kopien in
+  # Fortführungen (api#891 Abschnitt 7) stehen getrennt unter `copies`: Sie
+  # sind keine eigene Lizenz und lösen keine Gebühr aus.
   def license_counts(licenses)
     counts = LICENSE_COUNT_KEYS.index_with { 0 }
     licenses.each do |lic|
+      if lic[License::COPIED_FROM_KEY].present?
+        counts[:copies] += 1
+        next
+      end
+
       key = if LicenseEffectiveStatus.ever_approved?(lic)
               :approved
             else
