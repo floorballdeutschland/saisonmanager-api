@@ -9,6 +9,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- Fristen aus SPO und LZO sind in den Einstellungen pflegbar (#1062, Teil A). Die Admin-Maske „Fristen“ zeigt jeden Wert mit Quelle und Vorgabe. Ohne gespeicherten Wert gilt die Vorgabe, am laufenden Betrieb ändert das Einspielen nichts außer den Punkten unten. Änderungen werden versioniert (wer, wann, was).
+  - Termine: Transferperiode (01.05.–15.01.), Transfer zum Saisonbeginn (Anträge 01.05.–31.07., Vollzug ab 01.08.), Tausch Erst-/Zweitlizenz (28.02., wird erst mit #891 erzwungen), Gültigkeit Spielerlizenz und Zweitverein/Freigabe (31.07.).
+  - Dauern: Karenzzeit Lizenzantrag (1 Stunde), Expressfenster (3 Tage), Korrekturfrist Erst-/Zweitlizenz (14 Tage, für #1061), Verfall Zweitlizenz-Antrag (14 Tage, für #1063), Transfersperrfrist (4 Wochen), Wunschdatum Transfer (mindestens 7 Tage), Verfall offener Transferanträge (14 Tage).
+  - Alle Termine werden in deutscher Zeit ausgewertet, das Jahr kommt aus der Saison der Lizenz.
+- Antragszeitpunkt einer Lizenz zentral als `License.application_time` (#1062). Zurücksetzen und Widerruf einer Ablehnung behalten den ursprünglichen Antrag. „Erneut beantragen“, Reaktivierung und „gelöscht → beantragt“ setzen einen neuen; dafür gibt es die neue Markierung `reapplied`. Eine Kopie aus einer Fortführung übernimmt den Antrag ihrer Quelllizenz.
+- Transferanträge sind nur noch in der Transferperiode möglich (SPO § 2, #1062): vom 16.01. bis 30.04. werden sie abgewiesen, die Suche meldet den Grund. Freigaben sind ausgenommen, der Admin darf übergehen, die Direktzuweisung bleibt unberührt.
+
+### Verbessert
+
+- Freigaben und Zweitvereine gelten bis zum 31.07. am Ende der laufenden Saison statt bis zum 15.07. (#1062). `transfers:backfill_profile_releases` erkennt beide Enden als regulär.
+- Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
+
 ## [2.15.0] - 2026-12-14
 
 ### Neu

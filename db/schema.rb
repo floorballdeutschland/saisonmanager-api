@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_09_160000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_20_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -1231,6 +1231,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_160000) do
     t.datetime "updated_at", null: false
     t.jsonb "stream_templates", default: {}
     t.jsonb "referee_course_processes", default: {}, null: false, comment: "Schalter fuer die Kursprozesse: CSV-Import der Kursergebnisse und Kurse im System. Leer heisst Vorgabe (Import an, Kurse aus), siehe Setting.referee_course_processes."
+    t.jsonb "deadlines", default: {}, null: false, comment: "Abweichende Fristen (api#1062); fehlender Schlüssel = Vorgabe"
   end
 
   create_table "state_association_checklist_items", force: :cascade do |t|

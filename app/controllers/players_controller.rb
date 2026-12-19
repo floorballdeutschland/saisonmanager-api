@@ -439,7 +439,7 @@ class PlayersController < ApplicationController
         # zweiten Eintrag und ist kein Fehler.
         if idx == license_index &&
            License.current_status_id(lic) != params[:license_status_id].to_i
-          entry = license_request_entry(free_of_charge)
+          entry = license_request_entry(free_of_charge, License.current_status_id(lic))
           (lic['history'] ||= []) << entry
           if params[:license_status_id].to_i == License::DELETED && lic['gf_role'].present?
             # Eine gelöschte Lizenz gehört nicht mehr zum Wettbewerb.
@@ -655,7 +655,7 @@ class PlayersController < ApplicationController
 
     last_requested = License.grace_period_anchor(found_license['history'])
 
-    if last_requested && (Time.now - last_requested['created_at'].to_time) < License::GRACE_PERIOD
+    if last_requested && (Time.now - last_requested['created_at'].to_time) < License.grace_period
       player.licenses.reject! { |l| l['id'] == params[:license_id] }
       if player.save
         render json: { success: true, grace_period_deletion: true }
@@ -724,7 +724,11 @@ class PlayersController < ApplicationController
         # Die erste Beantragung läuft nicht hier durch, sondern über
         # request_license, und bleibt unmarkiert. Siehe
         # License.grace_period_anchor.
-        entry[License::REVOKED_REJECTION_KEY] = true if status == License::REQUESTED
+        if status == License::REQUESTED
+          entry[License::REVOKED_REJECTION_KEY] = true
+          # Erneut beantragt: neuer Antragszeitpunkt für die Fristen (api#1062).
+          entry[License::REAPPLIED_KEY] = true
+        end
         if express_league
           license['express'] = true
           entry[License::EXPRESS_REQUESTED_KEY] = true
@@ -923,9 +927,8 @@ class PlayersController < ApplicationController
             end.map do |c|
              c['club_id']
            end.include?(club.id)
-          # valid until next 15.07.20XX
-          valid_until = Date.new(Date.today.year, 7, 15).to_time
-          valid_until += 1.year if valid_until < Time.now
+          # Bis zum Saisonende (31.07., SPO § 2, api#1062), wie im Antragsweg.
+          valid_until = TransferRequest.secondary_club_valid_until
 
           club_entry = {
             club_id: club.id,
@@ -1525,11 +1528,16 @@ class PlayersController < ApplicationController
   # geladen und nicht nachgeführt, ein Widerruf-Klick auf einer veralteten
   # Zeile schickt also `beantragt` auf eine inzwischen erteilte Lizenz. Siehe
   # License.grace_period_anchor.
-  def license_request_entry(free_of_charge)
+  #
+  # REAPPLIED_KEY (api#1062): „gelöscht → beantragt" ist ein neuer Antrag und
+  # setzt einen neuen Antragszeitpunkt. Alle anderen Wege nach `beantragt` sind
+  # Korrekturen und behalten den ursprünglichen (License.application_time).
+  def license_request_entry(free_of_charge, previous_status_id = nil)
     status = params[:license_status_id].to_i
     entry = { license_status_id: status, reason: params[:reason] || '',
               created_by: current_user.id, created_at: Time.now }
     entry[License::REVOKED_REJECTION_KEY] = true if status == License::REQUESTED
+    entry[License::REAPPLIED_KEY] = true if status == License::REQUESTED && previous_status_id == License::DELETED
     entry[License::FREE_REJECTION_KEY] = true if free_of_charge
     entry
   end
@@ -2181,13 +2189,13 @@ class PlayersController < ApplicationController
   # darf die Lizenzerteilung nicht blockieren, das wäre ein Betriebsausfall als
   # Antwort auf einen Tippfehler.
   def default_license_valid_until(season_id)
-    start_year = Setting.season_start_year(season_id)
-    return Date.new(start_year + 1, 7, 31) if start_year
+    date = Setting.deadline_in_season('license_valid_until', season_id)
+    return date if date
 
     if defined?(Sentry)
       Sentry.capture_message("Lizenz-Gueltigkeit ohne Saisonjahr (season_id=#{season_id}), " \
                              'faellt auf das Kalenderjahr zurueck')
     end
-    Date.new(Date.current.year, 7, 31)
+    Setting.deadline_date('license_valid_until', Date.current.year)
   end
 end

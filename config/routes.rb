@@ -499,6 +499,8 @@ Rails.application.routes.draw do
           member { post :merge }
         end
         get  'settings/seasons',        to: 'settings#seasons'
+        get  'settings/deadlines',      to: 'deadlines#index'
+        put  'settings/deadlines',      to: 'deadlines#update'
         post 'settings/seasons',        to: 'settings#create_season'
         patch 'settings/current_season', to: 'settings#update_season'
       end
