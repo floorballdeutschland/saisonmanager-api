@@ -54,4 +54,11 @@ module LicenseRequestContinuation
   def copy_target_attributes(copy_target)
     copy_target ? { PlayerLicenseCopies::COPY_TO_KEY => [copy_target.id] } : {}
   end
+
+  # Kontingent § 6.6 als Warnung (api#891 Abschnitt 10): nach einer Erteilung
+  # oder Zuordnung, wenn die Lizenz in einer Kombination steht.
+  def gf_quota_warnings(player, license_id)
+    pair = GfLicensePair.active.where(player_id: player.id).find { |p| p.includes_license?(license_id) }
+    GfQuotaWarning.new(pair).messages
+  end
 end

@@ -504,7 +504,7 @@ class PlayersController < ApplicationController
           team = Team.find_by(id: approved_team_id)
           PlayerMailer.license_approved(player, team).deliver_later if team
         end
-        render json: { success: true }
+        render json: { success: true, warnings: approved_team_id ? gf_quota_warnings(player, params[:license_id]) : [] }
       else
         render json: { message: player.errors }, status: :unprocessable_entity
       end
@@ -542,7 +542,7 @@ class PlayersController < ApplicationController
     return render json: { message: error }, status: :unprocessable_entity if error
 
     if saved
-      render json: { success: true }
+      render json: { success: true, warnings: gf_quota_warnings(player, params[:license_id]) }
     else
       render json: { message: player.errors }, status: :unprocessable_entity
     end

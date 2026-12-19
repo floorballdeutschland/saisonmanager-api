@@ -43,6 +43,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Zwei Teams derselben Liga: nur das Team der Erstlizenz (§ 4.2).
   - Relegation / Meisterschaft: neues Ligafeld `gf_6_8_league_ids` mit den betroffenen Ligen (Staffeln über die Liga-Kennung). Mit Zweitlizenz nicht spielberechtigt, wenn das Erstlizenz-Team dort spielt (§ 6.8).
   - Listen zu einem Spiel lesen Rolle und Status am Spieltag.
+- Kontingent § 6.6 LZO als Warnung (#891 Abschnitt 10). Erteilung und Zuordnung liefern `warnings`, wenn ein Team in einer FD-Liga mehr als sechs Personen mit zwei GF-Ligalizenzen hat (ohne U19-Spielberechtigte, häufigster U19-Stichtag der Saison) oder mehr als zwei mit 1. und 2. FBL. Gezählt wird nach aktiver Kombination am Team der Hauptrunde.
 - Die Erteilung sperrt den Spieler (`lock!`), damit sich zwei gleichzeitige Entscheidungen nicht überschreiben (#891).
 - Ändern sich Altersklasse, Feldgröße, Modus oder Fortführung einer Liga bzw. Hauptliga oder Pokalligen einer Mannschaft, werden die Rollen der betroffenen Lizenzen ohne Mails neu abgeglichen (#891).
 - Kopien in Fortführungen (#891 Abschnitt 7):
