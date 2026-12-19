@@ -38,6 +38,10 @@ FactoryBot.define do
     league_categories { {} }
     league_systems { {} }
     user_groups { {} }
+    # Transferperiode ganzjährig offen (api#1062): Sonst schlügen alle Tests mit
+    # Transferanträgen zwischen 16.01. und 30.04. fehl. Tests der Periode setzen
+    # die Termine ausdrücklich.
+    deadlines { { 'transfer_period_start' => '01-01', 'transfer_period_end' => '12-31' } }
     penalties { {} }
     penalty_codes { {} }
     point_corrections { {} }

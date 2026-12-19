@@ -14,12 +14,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Art der Fortführung an der Liga (#1065): Playoff/Playdown, Platzierungs-, Meister- oder Zwischenrunde, Relegation, Meisterschaft im Ligenwettbewerb, Deutsche Meisterschaft, Trophy (`continuation_type`). Playoff, Platzierungsrunde, Relegation und Meisterschaft im Ligenwettbewerb brauchen mindestens eine Vorrunden-Liga (Quellliga), sonst lehnt das Speichern ab. Die Art wird bei der Liga-Kopie übernommen, die Quellligen nicht. `rake leagues:set_continuation_types` setzt die Art der vorhandenen Fortführungen einer Saison (Probelauf, `APPLY=1` schreibt).
 - Zuordnung der Mannschaften einer Fortführung zu ihren Vorrundenteams (#1065): `GET/PUT admin/leagues/:id/continuation_teams`, gespeichert in `teams.preround_team_id`. In der Regel spielt dieselbe Mannschaft weiter (über „bestehende Mannschaften aufnehmen“); nur eigene Mannschaften der Fortführung brauchen eine Zuordnung. Die gespeicherte Zuordnung schlägt die Heuristik über Verein, Name und Kürzel, auch für die Tabellenübernahme.
 - `rake licenses:normalize_ids` (#1065): stellt Lizenzen mit dem Altschlüssel `_id` auf `id` um (Wert bleibt), vergibt doppelte und fehlende IDs je Profil neu. Probelauf, `APPLY=1` schreibt. `data_health:duplicate_license_ids` meldet doppelte IDs im selben Profil.
+- Fristen aus SPO und LZO sind in den Einstellungen pflegbar (#1062, Teil A). Die Admin-Maske „Fristen“ zeigt jeden Wert mit Quelle und Vorgabe. Ohne gespeicherten Wert gilt die Vorgabe, am laufenden Betrieb ändert das Einspielen nichts außer den Punkten unten. Änderungen werden versioniert (wer, wann, was).
+  - Termine: Transferperiode (01.05.–15.01.), Transfer zum Saisonbeginn (Anträge 01.05.–31.07., Vollzug ab 01.08.), Tausch Erst-/Zweitlizenz (28.02., wird erst mit #891 erzwungen), Gültigkeit Spielerlizenz und Zweitverein/Freigabe (31.07.).
+  - Dauern: Karenzzeit Lizenzantrag (1 Stunde), Expressfenster (3 Tage), Korrekturfrist Erst-/Zweitlizenz (14 Tage, für #1061), Verfall Zweitlizenz-Antrag (14 Tage, für #1063), Transfersperrfrist (4 Wochen), Wunschdatum Transfer (mindestens 7 Tage), Verfall offener Transferanträge (14 Tage).
+  - Alle Termine werden in deutscher Zeit ausgewertet, das Jahr kommt aus der Saison der Lizenz.
+- Antragszeitpunkt einer Lizenz zentral als `License.application_time` (#1062). Zurücksetzen und Widerruf einer Ablehnung behalten den ursprünglichen Antrag. „Erneut beantragen“, Reaktivierung und „gelöscht → beantragt“ setzen einen neuen; dafür gibt es die neue Markierung `reapplied`. Eine Kopie aus einer Fortführung übernimmt den Antrag ihrer Quelllizenz.
+- Transferanträge sind nur noch in der Transferperiode möglich (SPO § 2, #1062): vom 16.01. bis 30.04. werden sie abgewiesen, die Suche meldet den Grund. Freigaben sind ausgenommen, der Admin darf übergehen, die Direktzuweisung bleibt unberührt.
 
 ### Verbessert
 
 - Kopier-Knopf „Lizenzen aus Vorrunde übernehmen“ (#1065): kopiert nur noch an Mannschaften mit gespeichertem Vorrundenteam und nennt die übrigen in der Antwort (`unmapped`), statt über Verein und Namen zu raten. Mannschaften, die selbst weiterspielen, werden gezählt (`same_team`). Die Kopie merkt sich ihre Quelllizenz (`copied_from_license_id`), damit Fristen am ursprünglichen Antrag hängen (#1062).
 - Zusammenführen und Trennen von Profilen (#1065): beide Profile werden gesperrt, und der Lauf hat einen eigenen Modus (`LicenseMergeMode`), den der Abgleich der Erst-/Zweitlizenz (#891) auslässt. Bei gleichem Team und gleicher Saison gehen Rolle, Rollenverlauf, Gültigkeit und Express-Kennzeichen der Dublette nicht mehr verloren. Stehen dieselbe Lizenz-ID an beiden Profilen in verschiedenen Teams, verweigert der Merge.
 - Lizenz-IDs je Profil eindeutig (#1065): Eine neue doppelte ID im selben Profil lässt die Validierung nicht mehr zu. Profile aus dem Altbestand bleiben bearbeitbar.
+- Freigaben und Zweitvereine gelten bis zum Saisonwechsel, formal bis 31.07. statt 15.07. (#1062). Eine Freigabe trägt dafür ihre Saison und das formale Ende (`release_season_id`, `formal_valid_until`), gespeichert und angezeigt bleibt der 31.07.
+  - Wechsel nach dem 31.07.: Die Freigabe gilt bis zum Wechsel weiter, für alle Prüfungen über `Player.effective_valid_until`. Ein vorzeitiges Ende (Widerruf, Transfer, Deaktivierung) beendet sie wie bisher.
+  - Der Saisonwechsel nach vorn beendet die laufenden Freigaben der alten Saison mit dem Zeitpunkt des Wechsels, auch vor dem 31.07. Ein Rückwärtswechsel beendet nichts und stellt nichts wieder her. Die neue Vorschau `GET admin/settings/season_switch_preview` nennt vorher die Zahl.
+  - Zwischen 01.08. und Wechsel erteilte Freigaben gehören schon zur kommenden Saison.
+  - Bestehende Freigaben (Ende 15.07.) stellt `transfers:attach_release_seasons` um, Probelauf ist Standard.
+  - `transfers:backfill_profile_releases` erkennt beide Enden als regulär.
+- Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
+- Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
 
 ## [2.15.0] - 2026-12-14
 

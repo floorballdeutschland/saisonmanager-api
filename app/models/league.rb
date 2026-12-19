@@ -568,7 +568,8 @@ class League < ApplicationRecord
     end.min
   end
 
-  def express_license_window_open?(today: Date.current, days: 3)
+  # Vorgabe 3 Tage, gepflegt in den Fristen (api#1062).
+  def express_license_window_open?(today: Date.current, days: Setting.deadline('express_window_days'))
     d = first_game_day_date
     return false unless d
 

@@ -120,7 +120,7 @@ module LicenseAccessScope
       end
       next false unless club_ids.include?(entry['club_id'].to_i)
 
-      membership_current?(player, entry['valid_until'])
+      membership_current?(player, Player.effective_valid_until(entry))
     end
   end
 

@@ -10,3 +10,5 @@ one:
   penalty_codes: '{}'
   point_corrections: '{}'
   liveticker: '{}'
+  # Transferperiode ganzjährig offen (api#1062), siehe test/factories/settings.rb.
+  deadlines: '{"transfer_period_start":"01-01","transfer_period_end":"12-31"}'
