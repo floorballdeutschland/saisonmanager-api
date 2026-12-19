@@ -548,6 +548,10 @@ class LeaguesController < ApplicationController
             'team_id' => current_team.id,
             'season_id' => league.season_id,
             'league_class_id' => league.league_class_id,
+            # Verweis auf die Quelllizenz im selben Profil: Die Kopie übernimmt
+            # deren Antragszeitpunkt für die Fristen (License.application_time,
+            # api#1062).
+            'copied_from_license_id' => preround_license['id'],
             'history' => [{
               'license_status_id' => License::APPROVED,
               'created_by' => current_user.id,
