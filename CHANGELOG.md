@@ -9,6 +9,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- Art der Fortführung an der Liga (#1065): Playoff/Playdown, Platzierungs-, Meister- oder Zwischenrunde, Relegation, Meisterschaft im Ligenwettbewerb, Deutsche Meisterschaft, Trophy (`continuation_type`). Playoff, Platzierungsrunde, Relegation und Meisterschaft im Ligenwettbewerb brauchen mindestens eine Vorrunden-Liga (Quellliga), sonst lehnt das Speichern ab. Die Art wird bei der Liga-Kopie übernommen, die Quellligen nicht. `rake leagues:set_continuation_types` setzt die Art der vorhandenen Fortführungen einer Saison (Probelauf, `APPLY=1` schreibt).
+- Zuordnung der Mannschaften einer Fortführung zu ihren Vorrundenteams (#1065): `GET/PUT admin/leagues/:id/continuation_teams`, gespeichert in `teams.preround_team_id`. In der Regel spielt dieselbe Mannschaft weiter (über „bestehende Mannschaften aufnehmen“); nur eigene Mannschaften der Fortführung brauchen eine Zuordnung. Die gespeicherte Zuordnung schlägt die Heuristik über Verein, Name und Kürzel, auch für die Tabellenübernahme.
+- `rake licenses:normalize_ids` (#1065): stellt Lizenzen mit dem Altschlüssel `_id` auf `id` um (Wert bleibt), vergibt doppelte und fehlende IDs je Profil neu. Probelauf, `APPLY=1` schreibt. `data_health:duplicate_license_ids` meldet doppelte IDs im selben Profil.
+
+### Verbessert
+
+- Kopier-Knopf „Lizenzen aus Vorrunde übernehmen“ (#1065): kopiert nur noch an Mannschaften mit gespeichertem Vorrundenteam und nennt die übrigen in der Antwort (`unmapped`), statt über Verein und Namen zu raten. Mannschaften, die selbst weiterspielen, werden gezählt (`same_team`).
+- Zusammenführen und Trennen von Profilen (#1065): beide Profile werden gesperrt, und der Lauf hat einen eigenen Modus (`LicenseMergeMode`), den der Abgleich der Erst-/Zweitlizenz (#891) auslässt. Bei gleichem Team und gleicher Saison gehen Rolle, Rollenverlauf, Gültigkeit und Express-Kennzeichen der Dublette nicht mehr verloren. Stehen dieselbe Lizenz-ID an beiden Profilen in verschiedenen Teams, verweigert der Merge.
+- Lizenz-IDs je Profil eindeutig (#1065): Eine neue doppelte ID im selben Profil lässt die Validierung nicht mehr zu. Profile aus dem Altbestand bleiben bearbeitbar.
+
 ## [2.15.0] - 2026-12-14
 
 ### Neu

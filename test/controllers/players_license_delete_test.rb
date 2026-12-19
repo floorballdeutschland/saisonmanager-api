@@ -63,7 +63,9 @@ class PlayersLicenseDeleteTest < ActionDispatch::IntegrationTest
       [{ 'license_status_id' => License::APPROVED,
          'created_at' => zeitpunkt, 'created_by' => nil }]
     end
-    @player.update!(licenses: [
+    # Altbestand (vor api#1065): direkt geschrieben, die Validierung ließe
+    # eine neue Dublette nicht mehr zu.
+    @player.update_columns(licenses: [
       { 'id' => doppel_id, 'team_id' => @team.id,
         'season_id' => @league.season_id,
         'history' => verlauf.call(2.days.ago.iso8601) },

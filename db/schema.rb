@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_09_160000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_20_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -550,6 +550,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_160000) do
     t.boolean "license_fee_exempt", default: false, null: false, comment: "Lizenzen dieser Liga kostenfrei (#1005), nur bundesweite Admins"
     t.bigint "league_group_id", comment: "Gruppe in der Navigation (api#1012); nil = ungruppiert"
     t.string "group_label", comment: "Bezeichnung in der Ligagruppe (Navigation); nil = aus dem Namen abgeleitet"
+    t.string "continuation_type", comment: "Art der Fortführung (League::CONTINUATION_TYPES); nil = keine Fortführung"
     t.index ["game_operation_id"], name: "index_leagues_on_game_operation_id"
     t.index ["league_group_id"], name: "index_leagues_on_league_group_id"
     t.index ["legacy_ref"], name: "index_leagues_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"
@@ -1364,8 +1365,10 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_160000) do
     t.datetime "feedback_contact_updated_at"
     t.bigint "feedback_contact_updated_by"
     t.string "stream_key"
+    t.bigint "preround_team_id", comment: "Vorrundenteam dieser Mannschaft (eigene Fortführungs-Mannschaft); nil = keine Zuordnung"
     t.index ["club_id"], name: "index_teams_on_club_id"
     t.index ["legacy_ref"], name: "index_teams_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"
+    t.index ["preround_team_id"], name: "index_teams_on_preround_team_id", where: "(preround_team_id IS NOT NULL)"
     t.index ["stream_key"], name: "index_teams_on_stream_key", where: "(stream_key IS NOT NULL)"
   end
 

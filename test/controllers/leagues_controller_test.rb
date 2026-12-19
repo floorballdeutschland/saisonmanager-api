@@ -106,7 +106,8 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     )
 
     preround_team = Team.create!(league: preround_league, club: club, name: 'VR Team')
-    Team.create!(league: final_league, club: club, name: 'Finale Team')
+    # Kopiert wird nur an Mannschaften mit gespeicherter Zuordnung (api#1065).
+    Team.create!(league: final_league, club: club, name: 'Finale Team', preround_team: preround_team)
 
     player = create(:player, with_licenses: [{ team: preround_team, status: License::APPROVED }])
 

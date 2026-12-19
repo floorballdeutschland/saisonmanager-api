@@ -84,10 +84,14 @@ module LeaguePrerounds
 
     current_teams.each_with_object({}) do |team, matches|
       candidates = candidates_by_club[team.club_id] || []
-      next if candidates.empty?
+      next if candidates.empty? && team.preround_team_id.blank?
 
       match = if (same = candidates.find { |c| c.id == team.id })
                 same
+              elsif team.preround_team_id && (stored = preround_teams.find { |c| c.id == team.preround_team_id })
+                # Gespeicherte Zuordnung (api#1065) schlägt die Heuristik, auch über
+                # Vereinsgrenzen hinweg (Spielgemeinschaft, Umbenennung).
+                stored
               elsif candidates.size == 1 && current_count_by_club[team.club_id] == 1
                 candidates.first
               else

@@ -86,7 +86,8 @@ class ClubsVmLicenseSummaryTest < ActionDispatch::IntegrationTest
 
   test 'zaehlt eine durch Spieler-Merge doppelte Lizenz einmal' do
     lic = license(@team, License::APPROVED)
-    create(:player, licenses: [lic, lic.merge('season_id' => '18')])
+    # Altbestand (vor api#1065): ohne Validierung, die neue Dubletten ablehnt.
+    create(:player).update_columns(licenses: [lic, lic.merge('season_id' => '18')])
 
     assert_equal 1, summary['totals']['approved']
   end
