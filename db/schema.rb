@@ -1309,6 +1309,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_100000) do
     t.string "calibrated_via", comment: "link / user"
     t.datetime "highlight_fallback_at", comment: "Ersatzweg Highlight-Link an das Tablet-Konto geprüft; NULL = noch nicht"
     t.datetime "overdue_reported_at", comment: "Offene Zusage einmal gemeldet (StreamWatchdog#melde_offene_zusagen)"
+    t.datetime "highlight_escalated_at", comment: "Highlight-Link an den Bundesligarat eskaliert; NULL = noch nicht"
     t.index ["broadcast_id"], name: "index_stream_broadcasts_on_broadcast_id", unique: true
     t.index ["ended_at"], name: "index_stream_broadcasts_on_ended_at"
     t.index ["game_id"], name: "index_stream_broadcasts_on_game_id"
@@ -1341,6 +1342,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_100000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.boolean "fallback", default: false, null: false, comment: "Ersatzweg: nicht angefordert, ging an das Konto, das am Tablet erfasst hat"
+    t.boolean "escalation", default: false, null: false, comment: "Eskalation: nach 24 h nicht kalibriert, ging an den Bundesligarat"
     t.index ["game_id"], name: "index_tablet_highlight_requests_on_game_id"
     t.index ["sent_at"], name: "index_tablet_highlight_requests_on_sent_at"
     t.index ["token_digest"], name: "index_tablet_highlight_requests_on_token_digest", unique: true
