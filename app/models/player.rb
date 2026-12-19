@@ -1,5 +1,6 @@
 class Player < ApplicationRecord
   include PlayerUnmerging
+  include PlayerLicenseIds
 
   has_paper_trail
 
@@ -525,51 +526,62 @@ class Player < ApplicationRecord
     raise ArgumentError, 'Beide Spieler kommen im selben Spiel vor' if _shares_game_with?(master)
 
     skipped_associations = []
-    ActiveRecord::Base.transaction do
-      %w[first_name last_name birthdate gender nation_id email].each do |field|
-        master[field] = self[field] if master[field].blank? && self[field].present?
+    LicenseMergeMode.run do
+      ActiveRecord::Base.transaction do
+        # Beide Profile sperren (api#1065): Beide Lizenz-Arrays werden als Ganzes
+        # geschrieben, eine gleichzeitige Erteilung ginge sonst still verloren.
+        # Reihenfolge nach ID, damit zwei gegenläufige Merges sich nicht verklemmen.
+        [self, master].sort_by(&:id).each(&:lock!)
+        _merge_into_locked!(master, user_id, skipped_associations)
       end
-      # Eine echte security_id des Secondary schlägt einen Platzhalter des Masters,
-      # auch wenn der Master (kleinste ID) bestehen bleibt.
-      if _blank_security_id?(master.security_id) && !_blank_security_id?(security_id)
-        master.security_id = security_id
-      end
-
-      # deep_dup: die zusammengeführten Einträge landen auf dem Master; das
-      # anschließende deactivate! mutiert die Clubs/Lizenzen der Secondary und
-      # darf die Master-Kopien nicht mit anfassen.
-      #
-      # Lizenzen zuerst: Stehen nach dem Zusammenfuehren zwei Heimatvereine offen,
-      # entscheidet die zuletzt erteilte Lizenz, welcher davon bleibt (siehe
-      # `_close_surplus_home_clubs`). Dafuer muss der gemeinsame Lizenzbestand beider
-      # Profile schon stehen -- die entscheidende Lizenz kann von jedem der beiden
-      # kommen.
-      master.licenses = _merge_licenses(licenses, master.licenses)
-      master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
-                                     release_club_ids: -> { _approved_release_club_ids(master) })
-      master.save!(validate: false)
-
-      _rewrite_player_game_references(master.id)
-      skipped_associations = _repoint_player_associations(master.id)
-
-      self.merged_into_id = master.id
-      # Beim Merge sind die Nebenwirkungen richtig: Zugehoerigkeiten und Lizenzen
-      # liegen jetzt am Master (siehe _merge_clubs/_merge_licenses), und die Dublette
-      # darf nirgends mehr als aktives Mitglied oder Lizenznehmer auftauchen. Die
-      # regulaere Deaktivierung ruehrt beides bewusst nicht mehr an, deshalb steht das
-      # hier explizit.
-      _void_memberships_and_licenses!(user_id, reason: MERGE_REASON)
-      deactivate!(user_id, reason: MERGE_REASON)
-
-      MergeLog.record!(
-        object_type: 'player',
-        master_id: master.id, master_label: "#{master.last_name}, #{master.first_name}",
-        merged_id: id, merged_label: "#{last_name}, #{first_name}",
-        user_id: user_id
-      )
     end
     skipped_associations
   end
+
+  def _merge_into_locked!(master, user_id, skipped_associations)
+    %w[first_name last_name birthdate gender nation_id email].each do |field|
+      master[field] = self[field] if master[field].blank? && self[field].present?
+    end
+    # Eine echte security_id des Secondary schlägt einen Platzhalter des Masters,
+    # auch wenn der Master (kleinste ID) bestehen bleibt.
+    if _blank_security_id?(master.security_id) && !_blank_security_id?(security_id)
+      master.security_id = security_id
+    end
+
+    # deep_dup: die zusammengeführten Einträge landen auf dem Master; das
+    # anschließende deactivate! mutiert die Clubs/Lizenzen der Secondary und
+    # darf die Master-Kopien nicht mit anfassen.
+    #
+    # Lizenzen zuerst: Stehen nach dem Zusammenfuehren zwei Heimatvereine offen,
+    # entscheidet die zuletzt erteilte Lizenz, welcher davon bleibt (siehe
+    # `_close_surplus_home_clubs`). Dafuer muss der gemeinsame Lizenzbestand beider
+    # Profile schon stehen -- die entscheidende Lizenz kann von jedem der beiden
+    # kommen.
+    master.licenses = _merge_licenses(licenses, master.licenses)
+    master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
+                                   release_club_ids: -> { _approved_release_club_ids(master) })
+    master.save!(validate: false)
+
+    _rewrite_player_game_references(master.id)
+    skipped_associations.concat(_repoint_player_associations(master.id))
+
+    self.merged_into_id = master.id
+    # Beim Merge sind die Nebenwirkungen richtig: Zugehoerigkeiten und Lizenzen
+    # liegen jetzt am Master (siehe _merge_clubs/_merge_licenses), und die Dublette
+    # darf nirgends mehr als aktives Mitglied oder Lizenznehmer auftauchen. Die
+    # regulaere Deaktivierung ruehrt beides bewusst nicht mehr an, deshalb steht das
+    # hier explizit.
+    _void_memberships_and_licenses!(user_id, reason: MERGE_REASON)
+    deactivate!(user_id, reason: MERGE_REASON)
+
+    MergeLog.record!(
+      object_type: 'player',
+      master_id: master.id, master_label: "#{master.last_name}, #{master.first_name}",
+      merged_id: id, merged_label: "#{last_name}, #{first_name}",
+      user_id: user_id
+    )
+  end
+  private :_merge_into_locked!
 
   # Öffentliche Vorab-Prüfung für Merge-Anträge: kommen beide Spieler gemeinsam
   # in einer Aufstellung vor, sind es sicher zwei verschiedene Personen.
@@ -2018,12 +2030,37 @@ class Player < ApplicationRecord
         existing['history'] = ((existing['history'] || []) + (lic['history'] || []))
                               .uniq { |h| [h['created_at'].to_s, h['license_status_id'].to_s] }
                               .sort_by { |h| LicenseEffectiveStatus.sort_key(h) }
+        _merge_license_extras!(existing, lic)
       else
+        if result.any? { |l| self.class.license_entry_id(l) && self.class.license_entry_id(l) == self.class.license_entry_id(lic) }
+          # Gleiche ID, anderes Team (api#1065): Der Master hätte danach zwei Lizenzen
+          # mit derselben ID, und Kopien, Paare und die Rückabwicklung des Merges
+          # zeigten auf die falsche. Kommt im Bestand nicht vor; lieber verweigern.
+          raise ArgumentError, "Lizenz-ID #{self.class.license_entry_id(lic).to_s[0, 8]} steht an beiden Profilen " \
+                               'in verschiedenen Teams; bitte vor dem Zusammenführen prüfen'
+        end
         result << lic
       end
     end
 
     result
+  end
+
+  # Bei gleichem Team und gleicher Saison übernahm `_merge_licenses` früher nur den
+  # Statusverlauf. Erst-/Zweitlizenz-Rolle, ihr Verlauf (auch Tauscheinträge),
+  # Gültigkeit und Express-Kennzeichen der Dublette gingen verloren (api#1065).
+  # Über einen Merge ließe sich so der Tauschzähler aus #891 zurücksetzen.
+  def _merge_license_extras!(existing, lic)
+    history = Array(existing['gf_role_history']) + Array(lic['gf_role_history'])
+    if history.any?
+      existing['gf_role_history'] = history.uniq { |h| [h['created_at'].to_s, h['gf_role'].to_s, h['source'].to_s] }
+                                           .sort_by { |h| h['created_at'].to_s }
+    end
+    existing['gf_role'] = lic['gf_role'] if existing['gf_role'].blank? && lic['gf_role'].present?
+    if lic['valid_until'].present? && (existing['valid_until'].blank? || lic['valid_until'].to_s > existing['valid_until'].to_s)
+      existing['valid_until'] = lic['valid_until']
+    end
+    existing['express'] = lic['express'] if existing['express'].blank? && lic['express'].present?
   end
 
   # Referenzen in Spielen (players, starting_players, awards – Hash- und

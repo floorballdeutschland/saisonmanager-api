@@ -78,82 +78,84 @@ module PlayerUnmerging
                clubs_manual: [], reopened: 0, reopened_manual: [], reopened_self: 0,
                documents: 0, documents_manual: [], fields: [], manual: {} }
 
-    ActiveRecord::Base.transaction do
-      # Sperren, bevor gelesen wird: beide JSONB-Arrays werden als Ganzes zurueckgeschrieben.
-      # Eine gleichzeitige Lizenzerteilung am Master waere sonst still ueberschrieben, ohne
-      # Konflikt und ohne Log. `suspend!` sperrt aus demselben Grund.
-      lock!
-      master.lock!
+    LicenseMergeMode.run do
+      ActiveRecord::Base.transaction do
+        # Sperren, bevor gelesen wird: beide JSONB-Arrays werden als Ganzes zurueckgeschrieben.
+        # Eine gleichzeitige Lizenzerteilung am Master waere sonst still ueberschrieben, ohne
+        # Konflikt und ohne Log. `suspend!` sperrt aus demselben Grund.
+        lock!
+        master.lock!
 
-      own_license_ids = Array(licenses).filter_map { |l| l['id'] if l.is_a?(Hash) }
-      if own_license_ids.size != Array(licenses).size
-        refuse_unmerge 'Dublette hat Lizenzen ohne id; die Kopien am Master sind nicht zuordenbar'
-      end
+        own_license_ids = Array(licenses).filter_map { |l| l['id'] if l.is_a?(Hash) }
+        if own_license_ids.size != Array(licenses).size
+          refuse_unmerge 'Dublette hat Lizenzen ohne id; die Kopien am Master sind nicht zuordenbar'
+        end
 
-      master_own     = Array(master.licenses).reject { |l| l.is_a?(Hash) && own_license_ids.include?(l['id']) }
-      eigene_teams   = _license_team_ids(licenses)
-      master_teams   = _license_team_ids(master_own)
-      geteilte_teams = eigene_teams & master_teams
-      if geteilte_teams.any?
-        refuse_unmerge "Beide Profile haben Lizenzen in denselben Teams " \
-                       "(#{geteilte_teams.to_a.sort.join(', ')}); die Spielaufstellungen sind " \
-                       'dann nicht eindeutig zuordenbar'
-      end
-      # Ohne lizenziertes Team ist die Pruefung oben leer und damit wertlos, und die
-      # Rueckschreibung faende nichts. Beides zusammen sieht wie ein Erfolg aus.
-      if eigene_teams.empty? && Game.referencing_player(master.id).exists?
-        refuse_unmerge 'Dublette hat keine Lizenz mit team_id, der Master hat aber ' \
-                       'Spielreferenzen; die Aufstellungen sind nicht zuordenbar'
-      end
+        master_own     = Array(master.licenses).reject { |l| l.is_a?(Hash) && own_license_ids.include?(l['id']) }
+        eigene_teams   = _license_team_ids(licenses)
+        master_teams   = _license_team_ids(master_own)
+        geteilte_teams = eigene_teams & master_teams
+        if geteilte_teams.any?
+          refuse_unmerge "Beide Profile haben Lizenzen in denselben Teams " \
+                         "(#{geteilte_teams.to_a.sort.join(', ')}); die Spielaufstellungen sind " \
+                         'dann nicht eindeutig zuordenbar'
+        end
+        # Ohne lizenziertes Team ist die Pruefung oben leer und damit wertlos, und die
+        # Rueckschreibung faende nichts. Beides zusammen sieht wie ein Erfolg aus.
+        if eigene_teams.empty? && Game.referencing_player(master.id).exists?
+          refuse_unmerge 'Dublette hat keine Lizenz mit team_id, der Master hat aber ' \
+                         'Spielreferenzen; die Aufstellungen sind nicht zuordenbar'
+        end
 
-      stamp_at = deactivated_at
-      stamp_by = deactivated_by
-      offen_vorher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
+        stamp_at = deactivated_at
+        stamp_by = deactivated_by
+        offen_vorher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
 
-      bilanz[:games], bilanz[:games_manual] =
-        _restore_player_game_references(master.id, eigene_teams, master_teams)
+        bilanz[:games], bilanz[:games_manual] =
+          _restore_player_game_references(master.id, eigene_teams, master_teams)
 
-      bilanz[:licenses] = Array(master.licenses).size - master_own.size
-      master.licenses   = master_own
-      bilanz[:clubs], bilanz[:clubs_manual] = _remove_merged_clubs_from(master)
-      bilanz[:reopened], bilanz[:reopened_manual] = _reopen_master_memberships_closed_by_merge(master)
-      master.updated_by = user_id
-      master.save!(validate: false)
+        bilanz[:licenses] = Array(master.licenses).size - master_own.size
+        master.licenses   = master_own
+        bilanz[:clubs], bilanz[:clubs_manual] = _remove_merged_clubs_from(master)
+        bilanz[:reopened], bilanz[:reopened_manual] = _reopen_master_memberships_closed_by_merge(master)
+        master.updated_by = user_id
+        master.save!(validate: false)
 
-      bilanz[:documents], bilanz[:documents_manual] = _restore_license_documents(master, own_license_ids)
-      bilanz[:manual] = _associations_needing_review(master)
-      bilanz[:fields] = _fields_possibly_copied_to(master)
+        bilanz[:documents], bilanz[:documents_manual] = _restore_license_documents(master, own_license_ids)
+        bilanz[:manual] = _associations_needing_review(master)
+        bilanz[:fields] = _fields_possibly_copied_to(master)
 
-      bilanz[:licenses_self] = _pop_merge_license_entries!
-      self.merged_into_id = nil
-      # reactivate! raeumt nur deactivated_at/_by ab, den Grund laesst es stehen (bei einer
-      # regulaeren Reaktivierung gehoert er zur Historie). Hier muss er weg: der Merge, auf
-      # den er sich beruft, gilt nicht mehr.
-      self.deactivation_reason = nil
-      self.updated_by = user_id
-      # reactivate! oeffnet die vom Merge geschlossene Zugehoerigkeit der Dublette. Die
-      # Lizenzeintraege des Merges popt es nicht, das ist eine Zeile darueber passiert.
-      reactivate!
+        bilanz[:licenses_self] = _pop_merge_license_entries!
+        self.merged_into_id = nil
+        # reactivate! raeumt nur deactivated_at/_by ab, den Grund laesst es stehen (bei einer
+        # regulaeren Reaktivierung gehoert er zur Historie). Hier muss er weg: der Merge, auf
+        # den er sich beruft, gilt nicht mehr.
+        self.deactivation_reason = nil
+        self.updated_by = user_id
+        # reactivate! oeffnet die vom Merge geschlossene Zugehoerigkeit der Dublette. Die
+        # Lizenzeintraege des Merges popt es nicht, das ist eine Zeile darueber passiert.
+        reactivate!
 
-      offen_nachher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
-      bilanz[:reopened_self] = offen_vorher.size - offen_nachher.size
-      if offen_nachher.any?
-        # Genau der Fall, der sonst als Erfolg durchgeht: das Profil steht wieder da, ist
-        # aber in keiner Vereinsliste, nicht lizenzierbar und nicht transferierbar.
-        refuse_unmerge "Dublette ##{id}: vom Merge geschlossene Zugehoerigkeit(en) bei Verein " \
-                       "#{offen_nachher.uniq.join(', ')} sind nicht wieder aufgegangen " \
-                       "(Erkennungsfenster von reactivate! verpasst)"
-      end
-      # Auch hier die strenge Definition: ein heute geschlossener Eintrag gilt
-      # `open_home_club_entries` bis Mitternacht als laufend, und eine Nachbedingung, die
-      # verweigert, darf daran nicht falsch anschlagen.
-      unbefristet_offen = Array(master.clubs).count do |c|
-        c.is_a?(Hash) && ActiveModel::Type::Boolean.new.cast(c['home_club']) &&
-          c['valid_until'].blank?
-      end
-      if unbefristet_offen > 1
-        refuse_unmerge "Master ##{master.id} haette nach der Trennung #{unbefristet_offen} " \
-                       'offene Heimatvereine; die Leser widersprechen sich dann'
+        offen_nachher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
+        bilanz[:reopened_self] = offen_vorher.size - offen_nachher.size
+        if offen_nachher.any?
+          # Genau der Fall, der sonst als Erfolg durchgeht: das Profil steht wieder da, ist
+          # aber in keiner Vereinsliste, nicht lizenzierbar und nicht transferierbar.
+          refuse_unmerge "Dublette ##{id}: vom Merge geschlossene Zugehoerigkeit(en) bei Verein " \
+                         "#{offen_nachher.uniq.join(', ')} sind nicht wieder aufgegangen " \
+                         "(Erkennungsfenster von reactivate! verpasst)"
+        end
+        # Auch hier die strenge Definition: ein heute geschlossener Eintrag gilt
+        # `open_home_club_entries` bis Mitternacht als laufend, und eine Nachbedingung, die
+        # verweigert, darf daran nicht falsch anschlagen.
+        unbefristet_offen = Array(master.clubs).count do |c|
+          c.is_a?(Hash) && ActiveModel::Type::Boolean.new.cast(c['home_club']) &&
+            c['valid_until'].blank?
+        end
+        if unbefristet_offen > 1
+          refuse_unmerge "Master ##{master.id} haette nach der Trennung #{unbefristet_offen} " \
+                         'offene Heimatvereine; die Leser widersprechen sich dann'
+        end
       end
     end
 
@@ -217,56 +219,58 @@ module PlayerUnmerging
     bilanz = { games: 0, licenses_self: 0, clubs: 0, clubs_manual: [], reopened_self: 0,
                repointed: 0, skipped: [] }
 
-    ActiveRecord::Base.transaction do
-      # Sperren, bevor gelesen wird: beide JSONB-Arrays werden als Ganzes zurueckgeschrieben.
-      # Eine gleichzeitige Lizenzerteilung waere sonst still ueberschrieben.
-      lock!
-      alt.lock!
+    LicenseMergeMode.run do
+      ActiveRecord::Base.transaction do
+        # Sperren, bevor gelesen wird: beide JSONB-Arrays werden als Ganzes zurueckgeschrieben.
+        # Eine gleichzeitige Lizenzerteilung waere sonst still ueberschrieben.
+        lock!
+        alt.lock!
 
-      teams_vorher   = _license_team_ids(licenses) | _license_team_ids(alt.licenses)
-      vereine_vorher = _membership_club_ids(clubs) | _membership_club_ids(alt.clubs)
-      bilanz[:games] = Game.referencing_player(alt.id).count
+        teams_vorher   = _license_team_ids(licenses) | _license_team_ids(alt.licenses)
+        vereine_vorher = _membership_club_ids(clubs) | _membership_club_ids(alt.clubs)
+        bilanz[:games] = Game.referencing_player(alt.id).count
 
-      stamp_at = deactivated_at
-      stamp_by = deactivated_by
-      offen_vorher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
+        stamp_at = deactivated_at
+        stamp_by = deactivated_by
+        offen_vorher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
 
-      bilanz[:licenses_self] = _pop_merge_license_entries!
-      self.merged_into_id = nil
-      # Wie bei `unmerge_from!`: `reactivate!` laesst den Grund stehen, hier muss er weg.
-      # Der Merge, auf den er sich beruft, gilt fuer dieses Profil nicht mehr.
-      self.deactivation_reason = nil
-      self.updated_by = user_id
-      reactivate!
+        bilanz[:licenses_self] = _pop_merge_license_entries!
+        self.merged_into_id = nil
+        # Wie bei `unmerge_from!`: `reactivate!` laesst den Grund stehen, hier muss er weg.
+        # Der Merge, auf den er sich beruft, gilt fuer dieses Profil nicht mehr.
+        self.deactivation_reason = nil
+        self.updated_by = user_id
+        reactivate!
 
-      offen_nachher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
-      bilanz[:reopened_self] = offen_vorher.size - offen_nachher.size
-      if offen_nachher.any?
-        refuse_unmerge "Profil ##{id}: vom Merge geschlossene Zugehoerigkeit(en) bei Verein " \
-                       "#{offen_nachher.uniq.join(', ')} sind nicht wieder aufgegangen " \
-                       '(Erkennungsfenster von reactivate! verpasst)'
+        offen_nachher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
+        bilanz[:reopened_self] = offen_vorher.size - offen_nachher.size
+        if offen_nachher.any?
+          refuse_unmerge "Profil ##{id}: vom Merge geschlossene Zugehoerigkeit(en) bei Verein " \
+                         "#{offen_nachher.uniq.join(', ')} sind nicht wieder aufgegangen " \
+                         '(Erkennungsfenster von reactivate! verpasst)'
+        end
+
+        bilanz[:clubs], bilanz[:clubs_manual] = _remove_merged_clubs_from(alt)
+        alt.updated_by = user_id
+        alt.save!(validate: false)
+
+        begin
+          bilanz[:skipped] = alt.merge_into!(self, user_id)
+        rescue ArgumentError => e
+          # `merge_into!` verweigert bei gemeinsamer Aufstellung im selben Spiel. Bei einer
+          # echten Dublette kann das vorkommen (dieselbe Person zweimal im Bogen), und dann
+          # ist die Richtung nicht drehbar, ohne den Bogen vorher zu korrigieren.
+          refuse_unmerge "Gegenmerge abgelehnt: #{e.message}"
+        end
+
+        bilanz[:repointed] = Player.where(merged_into_id: alt.id).where.not(id: id)
+                                   .update_all(merged_into_id: id, updated_by: user_id,
+                                               updated_at: Time.current)
+
+        reload
+        alt.reload
+        _verify_swapped_master!(alt, teams_vorher, vereine_vorher)
       end
-
-      bilanz[:clubs], bilanz[:clubs_manual] = _remove_merged_clubs_from(alt)
-      alt.updated_by = user_id
-      alt.save!(validate: false)
-
-      begin
-        bilanz[:skipped] = alt.merge_into!(self, user_id)
-      rescue ArgumentError => e
-        # `merge_into!` verweigert bei gemeinsamer Aufstellung im selben Spiel. Bei einer
-        # echten Dublette kann das vorkommen (dieselbe Person zweimal im Bogen), und dann
-        # ist die Richtung nicht drehbar, ohne den Bogen vorher zu korrigieren.
-        refuse_unmerge "Gegenmerge abgelehnt: #{e.message}"
-      end
-
-      bilanz[:repointed] = Player.where(merged_into_id: alt.id).where.not(id: id)
-                                 .update_all(merged_into_id: id, updated_by: user_id,
-                                             updated_at: Time.current)
-
-      reload
-      alt.reload
-      _verify_swapped_master!(alt, teams_vorher, vereine_vorher)
     end
 
     bilanz
