@@ -452,13 +452,18 @@ module Admin
       # deshalb vor der Verzweigung.
       return deactivated_requesting_club_response if tr.requesting_club.deactivated_at.present?
 
+      # Vollzugsdatum: Wunschdatum, bei einem Antrag aus dem Fenster 01.05.–31.07.
+      # frühestens der 01.08. (§ 7.24.a LZO, api#891).
+      due = tr.request_type == 'release' ? nil : tr.binding_effective_date
+
       if tr.request_type == 'release'
         tr.execute_release!(current_user.id)
-      elsif tr.effective_date.nil? || tr.effective_date <= TransferRequest.today
+      elsif due.nil?
         tr.execute_transfer!(current_user.id)
       else
         tr.update!(
           status: 'scheduled',
+          effective_date: due,
           approved_by_lv_user_id: current_user.id,
           lv_approved_at: Time.current
         )

@@ -7,6 +7,7 @@ class Team < ApplicationRecord
   belongs_to :preround_team, class_name: 'Team', optional: true
 
   validates :name, presence: true
+  validate :syndicate_partners_need_flag
 
   # Vier Zeichen wie beim Verein, plus Leerzeichen und römische Nummer für die
   # weiteren Mannschaften ("BW96 III"). Auf Produktion tragen 104 der 502
@@ -36,7 +37,12 @@ class Team < ApplicationRecord
 
   has_one_attached :logo
 
-  scope :by_club_id, ->(cid) { where(club_id: cid).or(Team.where('? = ANY (syndicate_clubs)', cid)) }
+  # Mannschaften eines Vereins: als führender Verein oder als Partner einer
+  # Spielgemeinschaft. Partner zählen nur bei gesetztem `syndicate`, dieselbe
+  # Lesart wie Team#all_club_ids (api#891 Abschnitt 4).
+  scope :by_club_id, lambda { |cid|
+    where(club_id: cid).or(Team.where('teams.syndicate AND ? = ANY (teams.syndicate_clubs)', cid))
+  }
   # "Aktuelle Saison" = Teams, deren Liga in der aktuellen Saison (season_id) liegt.
   # Subquery statt joins, damit nachgelagerte .where(id:/club_id:) eindeutig bleiben.
   # (Früher: league_id >= Setting.current_min_league — eine reine ID-Schwelle, die
@@ -155,6 +161,9 @@ class Team < ApplicationRecord
     Player.find_by_team_id(id)
   end
 
+  # Die Vereine der Mannschaft: führender Verein und, bei einer
+  # Spielgemeinschaft, ihre Partner. Die eine Lesart für Lizenzantrag,
+  # Transfer, Freigabe und Vereinsansichten (api#891 Abschnitt 4).
   def all_club_ids
     ids = [club_id]
     ids += syndicate_clubs if syndicate && syndicate_clubs
@@ -453,5 +462,20 @@ class Team < ApplicationRecord
     teams.each do |team|
       team.add_logo
     end
+  end
+
+  private
+
+  # Ein fremder Verein in `syndicate_clubs` nur bei einer Spielgemeinschaft
+  # (api#891 Abschnitt 4). Sonst lasen Lizenzantrag und Transfer dieselbe
+  # Mannschaft verschieden.
+  def syndicate_partners_need_flag
+    return if syndicate
+    return unless will_save_change_to_syndicate_clubs? || will_save_change_to_syndicate?
+
+    fremde = Array(syndicate_clubs).map(&:to_i) - [club_id.to_i]
+    return if fremde.empty?
+
+    errors.add(:syndicate_clubs, 'nur für Spielgemeinschaften (Kennzeichen „Spielgemeinschaft“ setzen)')
   end
 end

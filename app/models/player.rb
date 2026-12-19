@@ -1133,7 +1133,7 @@ class Player < ApplicationRecord
                   .max
     return false unless transfer_at
 
-    team_club_ids = ([team.club_id] + team.syndicate_clubs.to_a).compact.map(&:to_i)
+    team_club_ids = team.all_club_ids.compact.map(&:to_i)
     valid_clubs(Date.current).any? do |c|
       next false unless team_club_ids.include?(c['club_id'].to_i)
 

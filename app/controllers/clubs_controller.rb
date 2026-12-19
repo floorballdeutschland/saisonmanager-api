@@ -132,7 +132,7 @@ class ClubsController < ApplicationController
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
-    club_teams = Team.where(club_id: club.id).or(Team.where('syndicate_clubs && ARRAY[?]::integer[]', [club.id]))
+    club_teams = Team.by_club_id(club.id)
     # `leagues.season_id` ist varchar, daher als Text verglichen und in Ruby
     # sortiert.
     season_ids = club_teams.joins(:league).distinct.pluck('leagues.season_id').compact.map(&:to_i)
@@ -1155,13 +1155,13 @@ class ClubsController < ApplicationController
   def current_teams_by_club(club_ids)
     base = Team.current_season
     teams = base.where(club_id: club_ids)
-                .or(base.where('syndicate_clubs && ARRAY[?]::integer[]', club_ids))
+                .or(base.where('teams.syndicate AND teams.syndicate_clubs && ARRAY[?]::integer[]', club_ids))
                 .includes(league: :game_operation,
                           club: { logo_attachment: :blob },
                           logo_attachment: :blob)
 
     teams.each_with_object(Hash.new { |h, k| h[k] = [] }) do |team, by_club|
-      ([team.club_id] + team.syndicate_clubs.to_a).uniq.each do |club_id|
+      team.all_club_ids.each do |club_id|
         by_club[club_id] << team
       end
     end

@@ -1057,13 +1057,27 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     assert(logged.any? { |m| m.to_s.include?('valid_until') }, "Datenfehler wurde nicht gemeldet: #{logged.inspect}")
   end
 
-  # syndicate_clubs gesetzt, syndicate-Flag nicht: Team#all_club_ids blendet die
-  # Partnervereine dann aus, der VM-Zweig der Rechteprüfung nicht. Beide Seiten
-  # müssen dieselbe Vereinsmenge benutzen, sonst kommt der VM des Partnervereins
-  # durch die Rechteprüfung und scheitert danach an der Mitgliedschaft.
-  test 'Partnerverein ohne gesetztes syndicate-Flag kann trotzdem beantragen' do
+  # SG-Lesart überall Team#all_club_ids (api#891 Abschnitt 4): Partner zählen nur
+  # bei gesetztem syndicate-Flag, im Lizenzantrag wie beim Transfer. Den Zustand
+  # „Partner ohne Flag“ lässt die Validierung nicht mehr zu, er kommt hier nur
+  # als Altbestand vor.
+  test 'Partnerverein ohne gesetztes syndicate-Flag kann nicht beantragen' do
     partner = create(:club)
-    sg_team = create(:team, league: @league, club: @club, syndicate: false, syndicate_clubs: [partner.id])
+    sg_team = create(:team, league: @league, club: @club)
+    sg_team.update_columns(syndicate: false, syndicate_clubs: [partner.id])
+    partner_player = create(:player, clubs: [{ 'club_id' => partner.id, 'home_club' => true }])
+    login_as(create(:user, :vm, club_id: partner.id))
+
+    post "/api/v2/user/players/#{partner_player.id}/request_license",
+         params: { team_id: sg_team.id }, as: :json
+
+    assert_includes [403, 422], response.status
+    assert_equal 0, partner_player.reload.licenses.length
+  end
+
+  test 'Partnerverein einer Spielgemeinschaft kann beantragen' do
+    partner = create(:club)
+    sg_team = create(:team, league: @league, club: @club, syndicate: true, syndicate_clubs: [partner.id])
     partner_player = create(:player, clubs: [{ 'club_id' => partner.id, 'home_club' => true }])
     login_as(create(:user, :vm, club_id: partner.id))
 
