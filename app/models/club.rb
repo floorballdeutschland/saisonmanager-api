@@ -243,7 +243,7 @@ class Club < ApplicationRecord
           false
         elsif c['club_id'] != id
           false
-        elsif c['valid_until'].blank?
+        elsif Player.effective_valid_until(c).blank?
           true
         elsif c['valid_until'].to_date >= Time.now
           true

@@ -19,7 +19,7 @@ namespace :transfers do
 
     due.find_each(&:expire!) unless dry_run
 
-    msg = "#{count} offene(r) Transferantrag/-anträge automatisch annulliert (älter als #{TransferRequest::EXPIRE_AFTER_DAYS} Tage)"
+    msg = "#{count} offene(r) Transferantrag/-anträge automatisch annulliert (älter als #{TransferRequest.expire_after.inspect})"
     puts(dry_run ? "[DRY RUN] #{msg}." : "#{msg}.")
   end
 end

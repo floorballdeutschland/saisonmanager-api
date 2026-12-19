@@ -26,8 +26,11 @@ class License < ApplicationRecord
   ACTIVE_STATUSES = [APPROVED, REQUESTED].freeze
 
   # Zeitfenster, in dem ein beantragter Lizenzantrag kostenfrei (= ersatzlose Löschung
-  # statt Status WITHDRAWN) zurückgezogen werden kann.
-  GRACE_PERIOD = 1.hour
+  # statt Status WITHDRAWN) zurückgezogen werden kann. Vorgabe 1 Stunde, gepflegt in
+  # den Fristen (api#1062).
+  def self.grace_period
+    Setting.deadline_duration('license_grace_period_hours')
+  end
 
   # Markierung an einem `beantragt`-Eintrag, der aus einer Verwaltungskorrektur
   # stammt (Admin/SBK über handle_license_request) und deshalb die Karenzzeit
@@ -38,6 +41,18 @@ class License < ApplicationRecord
   # gelten alle vorhandenen Markierungen als nicht gesetzt und die Lücke ist
   # wieder offen. Ein Test hält ihn deshalb fest.
   REVOKED_REJECTION_KEY = 'revoked_rejection'.freeze
+
+  # Markierung an einem `beantragt`-Eintrag, der einen NEUEN Antragszeitpunkt
+  # setzt, obwohl die Lizenz schon einen Antrag hatte (api#1062): „erneut
+  # beantragen" nach Ablehnung oder Rückzug (reenable_license_request) und
+  # „gelöscht → beantragt" durch den Admin. Steht neben REVOKED_REJECTION_KEY,
+  # das weiter die Karenzzeit regelt: Ein erneuter Antrag startet keine neue
+  # Karenzzeit, aber neue Fristen. Bestandsdaten in JSONB, der Wert bleibt fest.
+  REAPPLIED_KEY = 'reapplied'.freeze
+
+  # Verweis einer kopierten Lizenz (Fortführung, api#1065) auf ihre Quelllizenz
+  # im selben Profil. Die Kopie übernimmt deren Antragszeitpunkt.
+  COPIED_FROM_KEY = 'copied_from_license_id'.freeze
 
   # Markierung an einem `beantragt`-Eintrag, mit dem der Verein eine Lizenz
   # „ungültig wg. Transfer" reaktiviert (Player#reactivatable_license_for).
@@ -365,6 +380,65 @@ class License < ApplicationRecord
       .select { |h| LicenseEffectiveStatus.parse_time(h['created_at']) }
       .max_by { |h| LicenseEffectiveStatus.sort_key(h) }
   end
+
+  # Ist die Gültigkeit einer Lizenz abgelaufen (api#1062)? Lizenzen gelten bis
+  # zum Saisonwechsel, formal bis 31.07. (SPO § 2). Solange ihre Saison die
+  # laufende ist, gilt eine Lizenz deshalb auch nach dem gespeicherten
+  # `valid_until` noch; die Listen sollen sie zwischen 01.08. und Wechsel nicht
+  # als abgelaufen markieren. Ohne Saisonbezug entscheidet das Datum.
+  def self.validity_expired?(license, today: Setting.berlin_today)
+    valid_until = license['valid_until']
+    return false if valid_until.blank?
+    return false if license['season_id'].present? && license['season_id'].to_i >= Setting.current_season_id.to_i
+
+    Date.parse(valid_until.to_s) < today
+  rescue ArgumentError, TypeError
+    false
+  end
+
+  # Antragszeitpunkt einer Lizenz (api#1062): Daran hängen alle Fristen, weil der
+  # Antragsteller nur den Antrag beeinflusst, nicht den Zeitpunkt der Genehmigung.
+  #
+  # Maßgeblich ist der jüngste `beantragt`-Eintrag, der einen neuen Antrag
+  # darstellt:
+  #   - ein unmarkierter Eintrag (neuer Antrag über request_license),
+  #   - eine Reaktivierung (REACTIVATION_KEY),
+  #   - „erneut beantragt" (REAPPLIED_KEY).
+  # Ein Eintrag mit REVOKED_REJECTION_KEY ohne REAPPLIED_KEY ist eine Korrektur
+  # (Zurücksetzen „erteilt → beantragt", Widerruf einer Ablehnung, Ende einer
+  # Sperre) und behält den ursprünglichen Antrag. Für den Bestand vor #1062 gilt
+  # damit im Zweifel der ursprüngliche Antrag.
+  #
+  # Ohne solchen Eintrag (vom Admin direkt angelegte Lizenz, Altbestand) zählt
+  # der früheste Verlaufseintrag, also die Anlage. Eine Kopie aus einer
+  # Fortführung übernimmt den Zeitpunkt ihrer Quelllizenz, wenn `licenses` (die
+  # Lizenzen desselben Profils) mitgegeben werden.
+  #
+  # Rückgabe: Time (UTC) oder nil, wenn kein Eintrag lesbar ist. Den Kalendertag
+  # in deutscher Zeit liefert Setting.berlin_date.
+  def self.application_time(license, licenses: nil, seen: nil)
+    return nil unless license.is_a?(Hash)
+
+    source = copy_source(license, licenses, seen)
+    return application_time(source, licenses:, seen: (seen || []) + [license['id']]) if source
+
+    history = Array(license['history']).select { |h| h.is_a?(Hash) }
+    applications = history.select do |h|
+      h['license_status_id'].to_i == REQUESTED &&
+        (!h[REVOKED_REJECTION_KEY] || h[REAPPLIED_KEY] || h[REACTIVATION_KEY])
+    end
+    entry = applications.max_by { |h| LicenseEffectiveStatus.sort_key(h) } ||
+            history.min_by { |h| LicenseEffectiveStatus.sort_key(h) }
+    entry && LicenseEffectiveStatus.parse_time(entry['created_at'])
+  end
+
+  def self.copy_source(license, licenses, seen)
+    source_id = license[COPIED_FROM_KEY]
+    return nil if source_id.blank? || licenses.nil? || Array(seen).include?(source_id)
+
+    Array(licenses).find { |l| l.is_a?(Hash) && l['id'] == source_id && !l.equal?(license) }
+  end
+  private_class_method :copy_source
 
   # Frühester Genehmigungszeitpunkt (APPROVED) eines Lizenz-Hashes als Tiebreaker
   # für die Haupt-/Zusatzlizenz-Bestimmung (license_type) bei gleicher Ligastufe:

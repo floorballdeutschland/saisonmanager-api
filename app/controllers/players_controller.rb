@@ -1,4 +1,5 @@
 class PlayersController < ApplicationController
+  include LicenseRequestContinuation
   include LicenseScopeAnnotation
   include PlayerReleaseRecording
   include LicenseDocumentPresentation
@@ -82,6 +83,7 @@ class PlayersController < ApplicationController
       hash = result.full_hash(true, only_current, true)
       resolve_club_actor_names!(hash)
       annotate_license_scopes!(hash)
+      annotate_gf_flags!(hash, result)
       # Ob DIESES Konto DIESES Profil deaktivieren darf. Aus derselben Quelle
       # wie die Prüfung beim Schreiben, denn die Rollenliste im Browser
       # (`player_deactivate`) kann die Frage nicht beantworten: Sie gilt global,
@@ -145,6 +147,14 @@ class PlayersController < ApplicationController
     express_league = nil
     express_league = team.express_license_league if params[:express] == true || params[:express] == 'true'
     express_requested = express_league.present?
+
+    # § 6.2 / § 6.3 / § 4.2 LZO und Antrag in einer Fortführung (api#891):
+    # Absage, oder bei bestehender Lizenz am Vorrundenteam nur Kopie bzw.
+    # Vormerkung. Sonst entsteht der Antrag am Vorrundenteam und wird nach der
+    # Erteilung kopiert (copy_target).
+    return if license_request_answered?(ph, team)
+
+    team, league, copy_target = license_request_target(team)
 
     result = :ok
     player = nil
@@ -226,6 +236,7 @@ class PlayersController < ApplicationController
           created_at: Time.now
         }]
       }
+      new_license.merge!(copy_target_attributes(copy_target))
       new_license[:guardian_email]   = guardian_email   if guardian_email
       new_license[:minor_consent_at] = minor_consent_at if minor_consent_at
       # Die Sperr-Checks oben können via Lazy-Ablauf ein reload auslösen — Liste erneut absichern.
@@ -353,19 +364,15 @@ class PlayersController < ApplicationController
                                               free_of_charge:)
       return render json: { message: blocked }, status: :unprocessable_entity if blocked
 
-      # Optionale Erst-/Zweitlizenz-Zuordnung bei der Genehmigung (nur GF-Erwachsenenbereich).
+      # Erst-/Zweitlizenz bei der Genehmigung (api#891): Pflicht, wenn die zweite
+      # Ligalizenz im Wettbewerb erteilt wird, abgewiesen bei der ersten. Geprüft
+      # in GfRoleAssignment#on_approve nach dem Statuswechsel. Zurücksetzen und
+      # Reaktivieren einer Lizenz in einer Kombination nur durch die zuständige
+      # SBK oder Admin.
       gf_role = params[:gf_role].presence
-      if gf_role
-        unless Player::GF_ROLES.include?(gf_role)
-          return render json: { message: 'Ungültige Erst-/Zweitlizenz-Zuordnung.' }, status: :unprocessable_entity
-        end
-
-        gf_league = license && Team.find_by(id: license['team_id'])&.league
-        unless gf_league&.gf_adult?
-          return render json: { message: 'Eine Erst-/Zweitlizenz-Zuordnung gibt es nur im Großfeld-Erwachsenenbereich.' },
-                        status: :unprocessable_entity
-        end
-      end
+      gf = GfRoleAssignment.new(player, user: current_user, ph:)
+      gf_blocked = gf.transition_blocked_reason(license, params[:license_status_id].to_i)
+      return render json: { message: gf_blocked }, status: :unprocessable_entity if gf_blocked
 
       # Expresszuschlag bei der Genehmigung streichen (#740). `express` entsteht
       # einmalig beim Antrag (request_license) und wurde danach nie wieder
@@ -425,69 +432,79 @@ class PlayersController < ApplicationController
         waive_express = !express_param
       end
 
+      saved = false
+      gf_error = nil
       approved_team_id = nil
-
-      player.licenses.map!.with_index do |lic, idx|
-        # Über License.current_status_id statt über `history.sort_by.last`: Der
-        # Leser kommt mit einer leeren oder fehlenden History zurecht. Vorher
-        # stand dort ein `nil['license_status_id']`, also ein 500 für jede Lizenz
-        # ohne Verlauf. Auf Produktiv gibt es zwei davon.
-        #
-        # Der Zielstatus ist oben geprüft, hier bleibt nur die Frage, ob sich
-        # überhaupt etwas ändert: Derselbe Status noch einmal gesetzt (etwa ein
-        # Doppelklick oder eine veraltete Zeile in der Liste) schreibt keinen
-        # zweiten Eintrag und ist kein Fehler.
-        if idx == license_index &&
-           License.current_status_id(lic) != params[:license_status_id].to_i
-          entry = license_request_entry(free_of_charge)
-          (lic['history'] ||= []) << entry
-          if params[:license_status_id].to_i == License::DELETED && lic['gf_role'].present?
-            # Eine gelöschte Lizenz gehört nicht mehr zum Wettbewerb.
-            # gf_competition_licenses überspringt sie ohnehin (nur ACTIVE_STATUSES),
-            # das Erst-/Zweitlizenz-Abzeichen im Profil hinge aber weiter an ihr und
-            # behauptete eine Zuordnung, die es nicht mehr gibt. gf_role_history
-            # behält den Verlauf. Eine Gegenbuchung auf die Partner-Lizenz gibt es
-            # nicht: Welche jetzt Erstlizenz sein soll, entscheidet der Verband.
-            player.assign_gf_role(lic, nil, current_user.id, 'license_deleted')
-          end
-          # Das Gueltigkeitsdatum stammt aus der Genehmigung, die mit dem
-          # Zuruecksetzen zurueckgenommen wird. Bliebe es stehen, meldete die
-          # Lizenzliste des Spielsekretariats (PublicSecretaryController) fuer
-          # einen offenen Antrag weiter ein "gueltig bis", und die
-          # Lizenzuebersicht faerbte die Zeile nach einem Datum, das zu keinem
-          # erteilten Status mehr gehoert.
-          lic['valid_until'] = nil if params[:license_status_id].to_i == License::REQUESTED
-          if params[:license_status_id].to_i == License::APPROVED
-            approved_team_id = lic['team_id']
-            lic['valid_until'] = params[:valid_until].presence || default_license_valid_until(lic['season_id']).iso8601
-            # Das Flag umschreiben und die Entscheidung am selben Eintrag
-            # festhalten: Die Abrechnung liest nur das Flag (und
-            # License.free_rejection?), ein halbes Jahr
-            # spaeter belegt aber allein die Markierung, wer den Zuschlag
-            # gestrichen hat.
-            if waive_express && lic['express'].present?
-              lic['express'] = false
-              entry[License::EXPRESS_WAIVED_KEY] = true
-            end
-          end
+      Player.transaction do
+        # Sperre (api#891): Zwei gleichzeitige Entscheidungen dürfen sich nicht
+        # überschreiben, und beide sähen sonst „einzige Ligalizenz“.
+        player.lock!
+        license_index = player.licenses.index { |lic| lic['id'] == params[:license_id] }
+        unless license_index
+          gf_error = 'Lizenz nicht gefunden.'
+          raise ActiveRecord::Rollback
         end
 
-        lic
-      end
+        player.licenses.map!.with_index do |lic, idx|
+          # Über License.current_status_id statt über `history.sort_by.last`: Der
+          # Leser kommt mit einer leeren oder fehlenden History zurecht. Vorher
+          # stand dort ein `nil['license_status_id']`, also ein 500 für jede Lizenz
+          # ohne Verlauf. Auf Produktiv gibt es zwei davon.
+          #
+          # Der Zielstatus ist oben geprüft, hier bleibt nur die Frage, ob sich
+          # überhaupt etwas ändert: Derselbe Status noch einmal gesetzt (etwa ein
+          # Doppelklick oder eine veraltete Zeile in der Liste) schreibt keinen
+          # zweiten Eintrag und ist kein Fehler.
+          if idx == license_index &&
+             License.current_status_id(lic) != params[:license_status_id].to_i
+            entry = license_request_entry(free_of_charge, License.current_status_id(lic))
+            (lic['history'] ||= []) << entry
+            # Das Gueltigkeitsdatum stammt aus der Genehmigung, die mit dem
+            # Zuruecksetzen zurueckgenommen wird. Bliebe es stehen, meldete die
+            # Lizenzliste des Spielsekretariats (PublicSecretaryController) fuer
+            # einen offenen Antrag weiter ein "gueltig bis", und die
+            # Lizenzuebersicht faerbte die Zeile nach einem Datum, das zu keinem
+            # erteilten Status mehr gehoert.
+            lic['valid_until'] = nil if params[:license_status_id].to_i == License::REQUESTED
+            if params[:license_status_id].to_i == License::APPROVED
+              approved_team_id = lic['team_id']
+              lic['valid_until'] = params[:valid_until].presence || default_license_valid_until(lic['season_id']).iso8601
+              # Das Flag umschreiben und die Entscheidung am selben Eintrag
+              # festhalten: Die Abrechnung liest nur das Flag (und
+              # License.free_rejection?), ein halbes Jahr
+              # spaeter belegt aber allein die Markierung, wer den Zuschlag
+              # gestrichen hat.
+              if waive_express && lic['express'].present?
+                lic['express'] = false
+                entry[License::EXPRESS_WAIVED_KEY] = true
+              end
+            end
+          end
 
-      # Zuordnung erst nach erfolgtem Statuswechsel setzen – inkl. automatischer
-      # Gegenbuchung der bestehenden GF-Lizenz im selben Wettbewerb.
-      if approved_team_id && gf_role
-        approved_license = player.licenses.find { |l| l['id'] == params[:license_id] }
-        player.apply_gf_role(approved_license, gf_role, gf_league, current_user.id, source: 'assign')
-      end
+          lic
+        end
 
-      if player.save
+        if approved_team_id
+          approved = player.licenses[license_index]
+          gf_error = GfLicenseLimits.new(player).approval_blocked_reason(approved) if ph[:admin].blank?
+          gf_error ||= gf.on_approve(approved, gf_role)
+          player.materialize_license_copies(approved, current_user.id) unless gf_error
+          raise ActiveRecord::Rollback if gf_error
+        elsif gf_role
+          gf_error = 'Eine Erst-/Zweitlizenz lässt sich nur beim Erteilen festlegen.'
+          raise ActiveRecord::Rollback
+        end
+        saved = player.save
+        raise ActiveRecord::Rollback unless saved
+      end
+      return render json: { message: gf_error }, status: :unprocessable_entity if gf_error
+
+      if saved
         if approved_team_id && player.email.present?
           team = Team.find_by(id: approved_team_id)
           PlayerMailer.license_approved(player, team).deliver_later if team
         end
-        render json: { success: true }
+        render json: { success: true, warnings: approved_team_id ? gf_quota_warnings(player, params[:license_id]) : [] }
       else
         render json: { message: player.errors }, status: :unprocessable_entity
       end
@@ -496,56 +513,36 @@ class PlayersController < ApplicationController
     end
   end
 
-  # Setzt oder tauscht die Erst-/Zweitlizenz-Zuordnung einer Lizenz im
-  # GF-Erwachsenenbereich (gf_role: 'erstlizenz' | 'zweitlizenz' | leer =
-  # Zuordnung entfernen). Ein Tausch einer bestehenden Zuordnung ist pro Saison
-  # und Wettbewerb nur einmal erlaubt – Admins dürfen das Limit überstimmen.
+  # Erstzuordnung oder Tausch der Erst-/Zweitlizenz (api#891 Abschnitt 3). Nur an
+  # erteilten Lizenzen im Ligenwettbewerb GF-Erwachsene, nur mit zwei erteilten
+  # Ligalizenzen. Ein Tausch vertauscht die Rollen im festen Paar: einmal je
+  # Saison, bis zur Tauschfrist, durch die zuständige SBK; Admin darf alles.
   def set_gf_license_role
     player = Player.find(params[:id])
     ph = current_user.permission_hash
 
-    license = (player.licenses || []).find { |l| l['id'] == params[:license_id] }
+    license = player.license_by_id(params[:license_id])
     return render json: { message: 'Lizenz nicht gefunden.' }, status: :not_found unless license
 
     unless ph[:admin].present? || sbk_can_access_license?(ph, license)
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
-    role = params[:gf_role].presence
-    if role && !Player::GF_ROLES.include?(role)
-      return render json: { message: 'Ungültige Erst-/Zweitlizenz-Zuordnung.' }, status: :unprocessable_entity
+    error = nil
+    saved = false
+    Player.transaction do
+      player.lock!
+      license = player.license_by_id(params[:license_id])
+      error = GfRoleAssignment.new(player, user: current_user, ph:).change_role(license, params[:gf_role])
+      raise ActiveRecord::Rollback if error
+
+      saved = player.save
+      raise ActiveRecord::Rollback unless saved
     end
+    return render json: { message: error }, status: :unprocessable_entity if error
 
-    league = Team.find_by(id: license['team_id'])&.league
-    unless league&.gf_adult?
-      return render json: { message: 'Eine Erst-/Zweitlizenz-Zuordnung gibt es nur im Großfeld-Erwachsenenbereich.' },
-                    status: :unprocessable_entity
-    end
-
-    # Aktueller Status wie in Player#gf_competition_licenses, damit Endpunkt und
-    # Partner-Gegenbuchung dieselbe Lizenz fuer aktiv halten.
-    last_status = LicenseEffectiveStatus.current_status_id(license)
-    unless License::ACTIVE_STATUSES.include?(last_status)
-      return render json: { message: 'Nur aktive Lizenzen (erteilt oder beantragt) können zugeordnet werden.' },
-                    status: :unprocessable_entity
-    end
-
-    if license['gf_role'].to_s == role.to_s
-      return render json: { message: 'Die Zuordnung ist unverändert.' }, status: :unprocessable_entity
-    end
-
-    # Wechsel einer bestehenden Zuordnung = Tausch → Saisonlimit prüfen.
-    is_swap = role.present? && license['gf_role'].present?
-    if is_swap && ph[:admin].blank? && player.gf_role_swap_count(license, league) >= Player::GF_ROLE_SWAP_LIMIT
-      return render json: { message: 'Die Erst-/Zweitlizenz-Zuordnung wurde in dieser Saison bereits getauscht. ' \
-                                     'Ein weiterer Tausch ist nur durch die FD-Administration möglich.' },
-                    status: :unprocessable_entity
-    end
-
-    player.apply_gf_role(license, role, league, current_user.id, source: is_swap ? 'swap' : 'assign')
-
-    if player.save
-      render json: { success: true }
+    if saved
+      render json: { success: true, warnings: gf_quota_warnings(player, params[:license_id]) }
     else
       render json: { message: player.errors }, status: :unprocessable_entity
     end
@@ -655,7 +652,7 @@ class PlayersController < ApplicationController
 
     last_requested = License.grace_period_anchor(found_license['history'])
 
-    if last_requested && (Time.now - last_requested['created_at'].to_time) < License::GRACE_PERIOD
+    if last_requested && (Time.now - last_requested['created_at'].to_time) < License.grace_period
       player.licenses.reject! { |l| l['id'] == params[:license_id] }
       if player.save
         render json: { success: true, grace_period_deletion: true }
@@ -724,7 +721,11 @@ class PlayersController < ApplicationController
         # Die erste Beantragung läuft nicht hier durch, sondern über
         # request_license, und bleibt unmarkiert. Siehe
         # License.grace_period_anchor.
-        entry[License::REVOKED_REJECTION_KEY] = true if status == License::REQUESTED
+        if status == License::REQUESTED
+          entry[License::REVOKED_REJECTION_KEY] = true
+          # Erneut beantragt: neuer Antragszeitpunkt für die Fristen (api#1062).
+          entry[License::REAPPLIED_KEY] = true
+        end
         if express_league
           license['express'] = true
           entry[License::EXPRESS_REQUESTED_KEY] = true
@@ -919,22 +920,20 @@ class PlayersController < ApplicationController
          club.present?
 
         if !player.clubs.select do |c|
-              c['valid_until'].nil? || c['valid_until'].to_date > Date.today
+              ende = Player.effective_valid_until(c)
+              ende.nil? || ende.to_date > Date.today
             end.map do |c|
              c['club_id']
            end.include?(club.id)
-          # valid until next 15.07.20XX
-          valid_until = Date.new(Date.today.year, 7, 15).to_time
-          valid_until += 1.year if valid_until < Time.now
-
+          # Bis zum Saisonwechsel, formal bis 31.07. (SPO § 2, api#1062), wie im
+          # Antragsweg.
           club_entry = {
             club_id: club.id,
             home_club: false,
             created_by: current_user.id,
             valid_set_by: current_user.id,
-            created_at: Time.now,
-            valid_until:
-          }
+            created_at: Time.now
+          }.merge(TransferRequest.secondary_club_validity.symbolize_keys)
           # Der abgebende Verein wird VOR dem Anhängen gelesen: `home_club_entry`
           # liefe sonst über den frisch angehängten Eintrag mit, der noch
           # Symbol-Schlüssel trägt und dabei als „keine Heimat" durchginge.
@@ -992,7 +991,7 @@ class PlayersController < ApplicationController
           # valid_until should always be present in this case, check to avoid errors and only check for current entries
           if !c['home_club'] &&
              c['club_id'] == club.id &&
-             c['valid_until'].present? && c['valid_until'].to_time > Time.now && c['valid_until'] == params[:valid_until]
+             c['valid_until'].present? && Player.membership_running?(c) && c['valid_until'] == params[:valid_until]
             # Vor dem Ueberschreiben lesen: `created_at` bleibt zwar stehen, aber
             # der Eintrag wird hier veraendert und soll unveraendert weitergereicht
             # werden, was tatsaechlich erteilt wurde.
@@ -1031,7 +1030,8 @@ class PlayersController < ApplicationController
          club.present?
 
         if !player.clubs.select do |c|
-              c['valid_until'].nil? || c['valid_until'].to_date > Date.today
+              ende = Player.effective_valid_until(c)
+              ende.nil? || ende.to_date > Date.today
             end.map do |c|
              c['club_id']
            end.include?(club.id)
@@ -1525,11 +1525,16 @@ class PlayersController < ApplicationController
   # geladen und nicht nachgeführt, ein Widerruf-Klick auf einer veralteten
   # Zeile schickt also `beantragt` auf eine inzwischen erteilte Lizenz. Siehe
   # License.grace_period_anchor.
-  def license_request_entry(free_of_charge)
+  #
+  # REAPPLIED_KEY (api#1062): „gelöscht → beantragt" ist ein neuer Antrag und
+  # setzt einen neuen Antragszeitpunkt. Alle anderen Wege nach `beantragt` sind
+  # Korrekturen und behalten den ursprünglichen (License.application_time).
+  def license_request_entry(free_of_charge, previous_status_id = nil)
     status = params[:license_status_id].to_i
     entry = { license_status_id: status, reason: params[:reason] || '',
               created_by: current_user.id, created_at: Time.now }
     entry[License::REVOKED_REJECTION_KEY] = true if status == License::REQUESTED
+    entry[License::REAPPLIED_KEY] = true if status == License::REQUESTED && previous_status_id == License::DELETED
     entry[License::FREE_REJECTION_KEY] = true if free_of_charge
     entry
   end
@@ -1687,7 +1692,9 @@ class PlayersController < ApplicationController
 
       c.merge(
         'created_by_name' => names[c['created_by'].to_i],
-        'valid_set_by_name' => names[c['valid_set_by'].to_i]
+        'valid_set_by_name' => names[c['valid_set_by'].to_i],
+        # Freigabe, die über ihr Datum hinaus bis zum Saisonwechsel läuft (api#1062).
+        'until_season_switch' => Player.runs_until_season_switch?(c)
       )
     end
   end
@@ -1949,7 +1956,7 @@ class PlayersController < ApplicationController
       next false if entry['club_id'].blank?
       next false unless club_ids.include?(entry['club_id'].to_i)
 
-      membership_current?(player, entry['valid_until']) ||
+      membership_current?(player, Player.effective_valid_until(entry)) ||
         player.membership_closed_by_deactivation?(entry)
     end
   end
@@ -1996,7 +2003,7 @@ class PlayersController < ApplicationController
       next false unless entry.is_a?(Hash)
       next false unless entry['club_id'].to_i == club_id
 
-      membership_current?(player, entry['valid_until']) ||
+      membership_current?(player, Player.effective_valid_until(entry)) ||
         player.membership_closed_by_deactivation?(entry)
     end
   end
@@ -2181,13 +2188,13 @@ class PlayersController < ApplicationController
   # darf die Lizenzerteilung nicht blockieren, das wäre ein Betriebsausfall als
   # Antwort auf einen Tippfehler.
   def default_license_valid_until(season_id)
-    start_year = Setting.season_start_year(season_id)
-    return Date.new(start_year + 1, 7, 31) if start_year
+    date = Setting.deadline_in_season('license_valid_until', season_id)
+    return date if date
 
     if defined?(Sentry)
       Sentry.capture_message("Lizenz-Gueltigkeit ohne Saisonjahr (season_id=#{season_id}), " \
                              'faellt auf das Kalenderjahr zurueck')
     end
-    Date.new(Date.current.year, 7, 31)
+    Setting.deadline_date('license_valid_until', Date.current.year)
   end
 end

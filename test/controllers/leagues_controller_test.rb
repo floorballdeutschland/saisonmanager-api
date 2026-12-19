@@ -106,7 +106,8 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     )
 
     preround_team = Team.create!(league: preround_league, club: club, name: 'VR Team')
-    Team.create!(league: final_league, club: club, name: 'Finale Team')
+    # Kopiert wird nur an Mannschaften mit gespeicherter Zuordnung (api#1065).
+    Team.create!(league: final_league, club: club, name: 'Finale Team', preround_team: preround_team)
 
     player = create(:player, with_licenses: [{ team: preround_team, status: License::APPROVED }])
 
@@ -131,6 +132,8 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     final_team = final_league.teams.find_by(club: club)
     copied = player.licenses.find { |l| l['team_id'].to_i == final_team.id }
     assert_not_nil copied
+    source = player.licenses.find { |l| l['team_id'].to_i == preround_team.id }
+    assert_equal source['id'], copied['copied_from_license_id']
     assert_equal License::APPROVED,
                  copied['history'].max_by { |h| h['created_at'] }['license_status_id'].to_i
   end

@@ -102,7 +102,7 @@ class TransferConsistencyTest < ActiveSupport::TestCase
   test 'expired-Transfer ist nicht mehr im active-Scope' do
     player = create(:player)
     tr = create_open_transfer(player: player, status: 'pending_club')
-    tr.update_column(:created_at, (TransferRequest::EXPIRE_AFTER_DAYS + 1).days.ago)
+    tr.update_column(:created_at, (TransferRequest.expire_after + 1.day).ago)
 
     tr.expire!
 

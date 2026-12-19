@@ -436,7 +436,7 @@ class ClubsControllerTest < ActionDispatch::IntegrationTest
     assert item['can_withdraw'],
            'der Antrag gilt weiter als beantragt, das Zurueckziehen bleibt angeboten'
     ends_at = Time.parse(item['grace_period_ends_at'])
-    assert_in_delta (original_at + License::GRACE_PERIOD).to_i, ends_at.to_i, 5
+    assert_in_delta (original_at + License.grace_period).to_i, ends_at.to_i, 5
     assert ends_at.past?, 'die Frist des urspruenglichen Antrags ist laengst abgelaufen'
   end
 

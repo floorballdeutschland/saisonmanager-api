@@ -2181,10 +2181,11 @@ class Game < ApplicationRecord
     # verliert ein VM, der zugleich TM einer beteiligten Mannschaft ist, den
     # Zugriff auf genau dieses Spiel.
     if ph[:vm].present?
-      team_club_ids = [home_team&.club_id, guest_team&.club_id].compact
-      syndicate_ids = [home_team&.syndicate_clubs, guest_team&.syndicate_clubs].flatten.compact
+      # Vereine beider Mannschaften, SG-Partner nur bei gesetztem Kennzeichen
+      # (Team#all_club_ids, api#891 Abschnitt 4).
+      team_club_ids = [home_team&.all_club_ids, guest_team&.all_club_ids].flatten.compact
       hosting_ids   = [game_day&.club_id].compact
-      return true if ph[:vm].intersection(team_club_ids + syndicate_ids + hosting_ids).present?
+      return true if ph[:vm].intersection(team_club_ids + hosting_ids).present?
     end
 
     return true if hosting_club_team_manager?(user)
