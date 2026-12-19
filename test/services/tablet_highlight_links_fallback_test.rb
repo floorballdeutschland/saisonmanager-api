@@ -189,7 +189,9 @@ class TabletHighlightLinksFallbackTest < ActiveSupport::TestCase
   end
 
   test 'kein Ersatz, wenn er für die Übertragung schon geprüft wurde' do
-    @broadcast.update_columns(highlight_fallback_at: @now - 1.day)
+    # Weniger als TabletHighlightLinks::ESCALATE_AFTER her, sonst ginge die
+    # Eskalation an den Bundesligarat raus.
+    @broadcast.update_columns(highlight_fallback_at: @now - 1.hour)
 
     lauf
 
