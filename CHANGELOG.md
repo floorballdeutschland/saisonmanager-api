@@ -11,10 +11,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
+- Fristen aus SPO und LZO sind in den Einstellungen pflegbar (#1062, Teil A). Die Admin-Maske „Fristen“ zeigt jeden Wert mit Quelle und Vorgabe. Ohne gespeicherten Wert gilt die Vorgabe, am laufenden Betrieb ändert das Einspielen nichts außer den Punkten unten. Änderungen werden versioniert (wer, wann, was).
+  - Termine: Transferperiode (01.05.–15.01.), Transfer zum Saisonbeginn (Anträge 01.05.–31.07., Vollzug ab 01.08.), Tausch Erst-/Zweitlizenz (28.02., wird erst mit #891 erzwungen), Gültigkeit Spielerlizenz und Zweitverein/Freigabe (31.07.).
+  - Dauern: Karenzzeit Lizenzantrag (1 Stunde), Expressfenster (3 Tage), Korrekturfrist Erst-/Zweitlizenz (14 Tage, für #1061), Verfall Zweitlizenz-Antrag (14 Tage, für #1063), Transfersperrfrist (4 Wochen), Wunschdatum Transfer (mindestens 7 Tage), Verfall offener Transferanträge (14 Tage).
+  - Alle Termine werden in deutscher Zeit ausgewertet, das Jahr kommt aus der Saison der Lizenz.
+- Antragszeitpunkt einer Lizenz zentral als `License.application_time` (#1062). Zurücksetzen und Widerruf einer Ablehnung behalten den ursprünglichen Antrag. „Erneut beantragen“, Reaktivierung und „gelöscht → beantragt“ setzen einen neuen; dafür gibt es die neue Markierung `reapplied`. Eine Kopie aus einer Fortführung übernimmt den Antrag ihrer Quelllizenz.
+- Transferanträge sind nur noch in der Transferperiode möglich (SPO § 2, #1062): vom 16.01. bis 30.04. werden sie abgewiesen, die Suche meldet den Grund. Freigaben sind ausgenommen, der Admin darf übergehen, die Direktzuweisung bleibt unberührt.
 - **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels im FD-Spielbetrieb 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel. Spiele der Landesverbände sind nicht betroffen.
 
 ### Verbessert
 
+- Freigaben und Zweitvereine gelten bis zum Saisonwechsel, formal bis 31.07. statt 15.07. (#1062). Eine Freigabe trägt dafür ihre Saison und das formale Ende (`release_season_id`, `formal_valid_until`), gespeichert und angezeigt bleibt der 31.07.
+  - Wechsel nach dem 31.07.: Die Freigabe gilt bis zum Wechsel weiter, für alle Prüfungen über `Player.effective_valid_until`. Ein vorzeitiges Ende (Widerruf, Transfer, Deaktivierung) beendet sie wie bisher.
+  - Der Saisonwechsel nach vorn beendet die laufenden Freigaben der alten Saison mit dem Zeitpunkt des Wechsels, auch vor dem 31.07. Ein Rückwärtswechsel beendet nichts und stellt nichts wieder her. Die neue Vorschau `GET admin/settings/season_switch_preview` nennt vorher die Zahl.
+  - Zwischen 01.08. und Wechsel erteilte Freigaben gehören schon zur kommenden Saison.
+  - Bestehende Freigaben (Ende 15.07.) stellt `transfers:attach_release_seasons` um, Probelauf ist Standard.
+  - `transfers:backfill_profile_releases` erkennt beide Enden als regulär.
+- Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
+- Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
 - Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
 - Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
 

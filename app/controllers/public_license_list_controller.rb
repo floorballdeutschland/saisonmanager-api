@@ -89,7 +89,9 @@ class PublicLicenseListController < ApplicationController
         # Verbandsansicht vorbehalten.
         suspension_scope: suspension&.scope_summary,
         approved_at: approved_entry&.dig('created_at'),
-        valid_until: license['valid_until']
+        valid_until: license['valid_until'],
+        # Bis zum Saisonwechsel gültig (api#1062), nicht bloß bis zum Datum.
+        valid_until_expired: License.validity_expired?(license)
       }
     end
   end

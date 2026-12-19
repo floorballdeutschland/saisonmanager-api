@@ -152,7 +152,7 @@ module Admin
     end
 
     test 'ein abgelaufener Antrag bekommt keine neue Mail' do
-      @tr.update_columns(created_at: (TransferRequest::EXPIRE_AFTER_DAYS + 1).days.ago)
+      @tr.update_columns(created_at: (TransferRequest.expire_after + 1.day).ago)
       login(@sbk)
 
       assert_no_emails { resend }
