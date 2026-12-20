@@ -24,6 +24,12 @@ class StateAssociation < ApplicationRecord
     course_club_confirmation_required
   ].freeze
 
+  # Spielbetriebskommission von Floorball Deutschland. Auffangadresse, wenn ein
+  # Landesverband keine SBK-Adresse hat, auch keine geerbte (api#1057). Vorher
+  # fielen Protest und Berichtsformular auf die Schiedsrichteransetzung
+  # (RefereeMailer::REPLY_TO) zurück, die für den Spielbetrieb nicht zuständig ist.
+  SBK_FALLBACK_EMAIL = 'sbk@floorball.de'.freeze
+
   belongs_to :parent, class_name: 'StateAssociation', optional: true
   has_many :children, class_name: 'StateAssociation', foreign_key: :parent_id, dependent: :nullify
   has_many :checklist_items, class_name: 'StateAssociationChecklistItem', dependent: :destroy
@@ -299,6 +305,13 @@ class StateAssociation < ApplicationRecord
   # Siehe effective_vsk_email.
   def effective_sbk_email
     sbk_email.presence || parent&.effective_sbk_email
+  end
+
+  # SBK-Adresse für Mails aus dem Spielbetrieb: die des Landesverbands (auch
+  # geerbt), sonst die SBK von Floorball Deutschland. Nimmt auch nil, weil ein
+  # Spiel oder eine Liga ohne ermittelbaren Landesverband vorkommen kann.
+  def self.sbk_email_for(state_association)
+    state_association&.effective_sbk_email.presence || SBK_FALLBACK_EMAIL
   end
 
   # Ansetzungsmodus des Landesverbands – die *einzige* Stelle, die die drei

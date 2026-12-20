@@ -9,6 +9,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- Antworten auf die Scan-Erinnerung („Spielbericht-Scans einreichen“) gehen an die SBK des Spielbetriebs der Liga statt an `system@saisonmanager.de` (#1057). Die Mail fordert ausdrücklich zur Antwort auf, Rückfragen und Korrekturen zum Spielbericht kamen bisher aber nie bei der SBK an. Ohne eigene SBK-Adresse gilt wie überall die des übergeordneten Verbunds. Der Mailtext nennt jetzt die SBK als Empfänger. Eine gepflegte Mailvorlage behält den Vorrang.
+- Hat ein Landesverband keine SBK-Adresse, auch keine geerbte, gehen Protestformular und Berichtsformular an die SBK von Floorball Deutschland (`sbk@floorball.de`) statt an die Schiedsrichteransetzung (`sr-ansetzungen@floorball.de`) (#1057). Dasselbe gilt für die Antwortadresse der Einladung zum Protest-Upload, der Erinnerung ans Berichtsformular und der Weiterleitung an die VSK. Neu ist dafür die gemeinsame Stelle `StateAssociation.sbk_email_for`.
+
 ### Neu
 
 - **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels im FD-Spielbetrieb 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel. Spiele der Landesverbände sind nicht betroffen.
