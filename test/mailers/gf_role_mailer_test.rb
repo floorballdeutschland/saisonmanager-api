@@ -24,6 +24,18 @@ class GfRoleMailerTest < ActionMailer::TestCase
     assert_match 'zwei erteilte Erstlizenzen', mail.body.to_s
   end
 
+  test 'Korrektur nennt vorher, nachher, Person und Begründung (#1061)' do
+    details = { action: 'korrigiert', competition: 'Herren', before_erst: 'A', before_zweit: 'B',
+                after_erst: 'B', after_zweit: 'A', by: 'SBK Nord', at: '01.12.2025 12:00',
+                reason: 'bei der Erteilung vertauscht' }
+    mail = GfRoleMailer.role_corrected(@player, details, ['lizenzdokumente@example.org'])
+    assert_equal 'Erst-/Zweitlizenz korrigiert: Erika Muster', mail.subject
+    body = mail.body.to_s
+    assert_match 'Vorher: Erstlizenz A, Zweitlizenz B', body
+    assert_match 'Nachher: Erstlizenz B, Zweitlizenz A', body
+    assert_match 'bei der Erteilung vertauscht', body
+  end
+
   test 'ohne eingeschaltete Mails geht nichts heraus' do
     assert_not Setting.gf_role_mails_enabled?
     assert_no_enqueued_emails do

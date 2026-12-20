@@ -559,10 +559,12 @@ class Player < ApplicationRecord
     # `_close_surplus_home_clubs`). Dafuer muss der gemeinsame Lizenzbestand beider
     # Profile schon stehen -- die entscheidende Lizenz kann von jedem der beiden
     # kommen.
+    gf_id_map = _merged_license_id_map(licenses, master.licenses)
     master.licenses = _merge_licenses(licenses, master.licenses)
     master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
                                    release_club_ids: -> { _approved_release_club_ids(master) })
     master.save!(validate: false)
+    _move_gf_pairs!(master, gf_id_map, user_id)
 
     _rewrite_player_game_references(master.id)
     skipped_associations.concat(_repoint_player_associations(master.id))
@@ -2032,6 +2034,34 @@ class Player < ApplicationRecord
   # Lizenzen zusammenführen: bei gleichem team_id UND season_id die History-Arrays
   # mergen (dedupliziert), sonst als eigenständige Lizenz anhängen. Unterschiedliche
   # Saisons desselben Teams bleiben getrennte Einträge.
+  # Lizenz-ID der Dublette → ID der Master-Lizenz, in der sie aufgeht (gleiches
+  # Team, gleiche Saison; siehe _merge_licenses).
+  def _merged_license_id_map(secondary_licenses, master_licenses)
+    (secondary_licenses || []).each_with_object({}) do |lic, map|
+      existing = (master_licenses || []).find do |l|
+        l['team_id'].to_s == lic['team_id'].to_s && l['season_id'].to_s == lic['season_id'].to_s
+      end
+      sid = self.class.license_entry_id(lic)
+      mid = existing && self.class.license_entry_id(existing)
+      map[sid.to_s] = mid.to_s if sid && mid
+    end
+  end
+
+  # Paare der Erst-/Zweitlizenz wandern mit (#1061), damit Tausche und
+  # Korrekturen weiter zählen und sich über einen Merge nicht zurücksetzen
+  # lassen. Hat der Master im selben Wettbewerb schon ein aktives Paar, wird das
+  # der Dublette aufgelöst (zählt weiter als Kombination der Saison).
+  def _move_gf_pairs!(master, id_map, user_id)
+    GfLicensePair.where(player_id: id).find_each do |pair|
+      if pair.active? && GfLicensePair.active_for(master.id, pair.season_id, pair.female)
+        pair.dissolve!('merge', by: user_id)
+      end
+      pair.update!(player_id: master.id,
+                   erst_license_id: id_map.fetch(pair.erst_license_id, pair.erst_license_id),
+                   zweit_license_id: id_map.fetch(pair.zweit_license_id, pair.zweit_license_id))
+    end
+  end
+
   def _merge_licenses(secondary_licenses, master_licenses)
     result = (master_licenses || []).map(&:deep_dup)
 

@@ -137,9 +137,10 @@ class GfPlayability
     before = history.select { |h| (t = LicenseEffectiveStatus.parse_time(h['created_at'])) && t <= @at }
     return before.max_by { |h| LicenseEffectiveStatus.sort_key(h) }['gf_role'].presence if before.any?
 
-    # Erst nach dem Spieltag zugeordnet; ein Tausch setzt die andere Rolle voraus.
+    # Erst nach dem Spieltag zugeordnet; ein Tausch oder eine Korrektur (#1061)
+    # setzt die andere Rolle voraus.
     first = history.min_by { |h| LicenseEffectiveStatus.sort_key(h) }
-    return nil unless first['source'] == 'swap'
+    return nil unless %w[swap correction].include?(first['source'])
 
     first['gf_role'] == 'erstlizenz' ? 'zweitlizenz' : 'erstlizenz'
   end

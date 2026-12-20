@@ -1,7 +1,7 @@
 # Bestandsabgleich Erst-/Zweitlizenz nach dem Deployment (api#891). Ablauf
 # und Regeln: lib/tasks/gf_bestandsabgleich.rake.
 class GfBestandsabgleich
-  MANUAL_SOURCES = %w[assign swap auto].freeze
+  MANUAL_SOURCES = %w[assign swap correction auto].freeze
   # Gegenbuchungen schrieb der alte Schreibweg im selben Aufruf, wenige
   # Millisekunden nach dem Haupteintrag.
   COUNTERBOOKING_WINDOW = 5 # Sekunden
@@ -142,7 +142,13 @@ class GfBestandsabgleich
       zweit_license_id: zweit['id'].to_s, zweit_team_id: zweit_team&.id,
       zweit_club_ids: zweit_team&.all_club_ids || []
     )
-    pair.record_event!('assign', created_by: @user_id, reason: 'legacy')
+    # Bezugspunkt der Korrekturfrist (#1061): die jüngste manuelle Zuordnung im
+    # Altbestand, nicht der Lauf des Abgleichs.
+    assigned_at = (history(erst) + history(zweit))
+                  .select { |h| h['gf_role'].present? && %w[assign auto].include?(h['source']) }
+                  .filter_map { |h| time_of(h) }.max
+    pair.record_event!('assign', created_by: @user_id, reason: 'legacy',
+                                 data: assigned_at ? { 'created_at' => assigned_at.iso8601(6) } : {})
     pair
   end
 

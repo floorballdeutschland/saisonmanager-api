@@ -1,0 +1,18 @@
+<h2>Erst-/Zweitlizenz <%= @details[:action] %></h2>
+
+<p>
+  Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> wurde die Zuordnung von Erst- und
+  Zweitlizenz im Großfeld-Erwachsenenbereich (<%= @details[:competition] %>) <%= @details[:action] %>.
+</p>
+
+<ul>
+  <li>Vorher: Erstlizenz <%= @details[:before_erst] %>, Zweitlizenz <%= @details[:before_zweit] %></li>
+  <li>Nachher: Erstlizenz <%= @details[:after_erst] %>, Zweitlizenz <%= @details[:after_zweit] %></li>
+  <li>Durch: <%= @details[:by] %>, am <%= @details[:at] %></li>
+  <li>Begründung: <%= @details[:reason] %></li>
+</ul>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

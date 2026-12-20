@@ -31,11 +31,21 @@ class GfLicensePair < ApplicationRecord
     active.for_competition(player_id, season_id, female).first
   end
 
-  # Tausche aller Kombinationen der Saison im Wettbewerb (§ 6.5.a).
+  # Ereignisse aller Kombinationen der Saison im Wettbewerb.
+  def self.competition_events(player_id, season_id, female)
+    GfLicensePairEvent.joins(:gf_license_pair).merge(for_competition(player_id, season_id, female))
+  end
+
+  # Tausche aller Kombinationen der Saison im Wettbewerb (§ 6.5.a). Als
+  # Korrektur gekennzeichnete Tausche zählen nicht (#1061).
   def self.swap_count(player_id, season_id, female)
-    GfLicensePairEvent.joins(:gf_license_pair)
-                      .merge(for_competition(player_id, season_id, female))
-                      .where(kind: 'swap').count
+    competition_events(player_id, season_id, female).merge(GfLicensePairEvent.counted_swaps).count
+  end
+
+  # Korrekturen der Saison im Wettbewerb (#1061, höchstens eine durch die SBK).
+  # Die nachträgliche Kennzeichnung durch den Admin zählt nicht.
+  def self.corrections(player_id, season_id, female)
+    competition_events(player_id, season_id, female).where(kind: 'correction')
   end
 
   # Gab es in dieser Saison und diesem Wettbewerb schon eine Kombination, die
@@ -82,11 +92,28 @@ class GfLicensePair < ApplicationRecord
 
   # Rollen vertauschen (Tausch), mit Ereignis.
   def swap!(created_by:, game_operation_id: nil)
+    flip_roles!
+    record_event!('swap', created_by:, game_operation_id:)
+  end
+
+  def flip_roles!
     self.erst_license_id, self.zweit_license_id = zweit_license_id, erst_license_id
     self.erst_team_id, self.zweit_team_id = zweit_team_id, erst_team_id
     self.erst_club_ids, self.zweit_club_ids = zweit_club_ids, erst_club_ids
     save!
-    record_event!('swap', created_by:, game_operation_id:)
+  end
+
+  # Korrektur einer Fehleingabe (#1061): Rollen vertauschen wie beim Tausch,
+  # Ereignis `correction` mit Begründung, zählt nicht als Tausch.
+  def correct!(created_by:, reason:, game_operation_id: nil)
+    flip_roles!
+    record_event!('correction', created_by:, game_operation_id:, reason:)
+  end
+
+  # Jüngste manuelle Zuordnung (Erstzuordnung, Tausch oder Korrektur): Bezugspunkt
+  # der Korrekturfrist (#1061).
+  def latest_manual_event
+    events.where(kind: GfLicensePairEvent::MANUAL_KINDS).max_by { |e| [e.effective_at, e.id] }
   end
 
   def dissolve!(reason, by: nil)
