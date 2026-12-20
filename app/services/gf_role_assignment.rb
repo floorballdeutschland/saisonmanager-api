@@ -13,11 +13,14 @@ class GfRoleAssignment
   ROLES = PlayerGfRoles::GF_ROLES
 
   attr_reader :player, :user, :ph
+  # Eingangsdatum des Tauschformulars (ISO-Datum), Pflicht für die SBK.
+  attr_accessor :swap_form_received_on
 
-  def initialize(player, user:, ph:)
+  def initialize(player, user:, ph:, swap_form_received_on: nil)
     @player = player
     @user = user
     @ph = ph || {}
+    @swap_form_received_on = swap_form_received_on
   end
 
   def admin?
@@ -158,7 +161,9 @@ class GfRoleAssignment
       # Darf dieses Konto als zuständige SBK handeln (Abschnitt 8)? Ohne Paar
       # entscheidet der Spielbetrieb der Lizenz (gf_role_editable).
       gf_authority_permitted: authority ? GfRoleAuthority.permitted?(ph, authority) : nil,
-      gf_may_swap: in_pair && approved_self ? swap_blocked_reason(pair, season_id, female).nil? : false
+      gf_may_swap: in_pair && approved_self ? swap_blocked_reason(pair, season_id, female, check_form: false).nil? : false,
+      # Tausch durch die SBK nur mit Eingangsdatum des Formulars (#1062 Teil B).
+      gf_swap_form_required: !admin?
     }.merge(correction_flags(license, in_pair ? pair : nil, season_id, female))
   end
 
@@ -220,22 +225,24 @@ class GfRoleAssignment
     blocked = swap_blocked_reason(pair, season_id, female)
     return blocked if blocked
 
-    pair.swap!(created_by: user&.id, game_operation_id: GfRoleAuthority.for_pair(pair)&.game_operation_id)
+    form = swap_form_date
+    pair.swap!(created_by: user&.id, game_operation_id: GfRoleAuthority.for_pair(pair)&.game_operation_id,
+               data: form ? { 'form_received_on' => form.iso8601 } : {})
     player.apply_gf_pair_roles(pair, user&.id, source: 'swap')
     nil
   end
 
-  def swap_blocked_reason(pair, season_id, female)
+  # `check_form: false` für die Angaben im Profil: Das Eingangsdatum kennt erst
+  # der Tausch selbst.
+  def swap_blocked_reason(pair, season_id, female, check_form: true)
     return nil if admin?
 
     unless authority_permitted?(pair)
       return "Den Tausch nimmt die zuständige SBK vor: #{authority_label(pair)}."
     end
 
-    swap_end = Setting.deadline_in_season('gf_role_swap_end', season_id)
-    if swap_end && Setting.berlin_today > swap_end
-      return "Die Tauschfrist ist abgelaufen (#{Setting.deadline_label('gf_role_swap_end')}). " \
-             'Ein Tausch ist nur noch durch die FD-Administration möglich.'
+    if check_form && (form_blocked = swap_form_blocked_reason(season_id))
+      return form_blocked
     end
 
     if player.gf_swap_count(season_id, female) >= PlayerGfRoles::GF_ROLE_SWAP_LIMIT
@@ -243,6 +250,31 @@ class GfRoleAssignment
              'Ein weiterer Tausch ist nur durch die FD-Administration möglich.'
     end
 
+    nil
+  end
+
+  # Tauschfrist am Antrag (#1062 Teil B): Bis zum Tauschantrag im SM (#1063)
+  # trägt die SBK das Eingangsdatum des Tauschformulars ein; die Frist
+  # (`gf_role_swap_end`, Vorgabe 28.02.) wird daran gemessen, nicht am Tag der
+  # Buchung.
+  def swap_form_blocked_reason(season_id)
+    form = swap_form_date
+    return 'Bitte das Eingangsdatum des Tauschformulars angeben.' unless form
+    return 'Das Eingangsdatum des Tauschformulars liegt in der Zukunft.' if form > Setting.berlin_today
+
+    swap_end = Setting.deadline_in_season('gf_role_swap_end', season_id)
+    return nil unless swap_end && form > swap_end
+
+    "Das Tauschformular ging nach der Tauschfrist ein (#{Setting.deadline_label('gf_role_swap_end')}). " \
+      'Ein Tausch ist nur noch durch die FD-Administration möglich.'
+  end
+
+  def swap_form_date
+    raw = swap_form_received_on
+    return nil if raw.blank?
+
+    raw.is_a?(Date) ? raw : Date.iso8601(raw.to_s)
+  rescue Date::Error
     nil
   end
 

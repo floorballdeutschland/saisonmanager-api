@@ -1,6 +1,7 @@
 class PlayersController < ApplicationController
   include LicenseRequestContinuation
   include GfRoleCorrectionActions
+  include LicenseDeadlineChecks
   include LicenseScopeAnnotation
   include PlayerReleaseRecording
   include LicenseDocumentPresentation
@@ -153,7 +154,7 @@ class PlayersController < ApplicationController
     # Absage, oder bei bestehender Lizenz am Vorrundenteam nur Kopie bzw.
     # Vormerkung. Sonst entsteht der Antrag am Vorrundenteam und wird nach der
     # Erteilung kopiert (copy_target).
-    return if license_request_answered?(ph, team)
+    return if license_request_refused?(ph, team, express_requested)
 
     team, league, copy_target = license_request_target(team)
 
@@ -371,7 +372,7 @@ class PlayersController < ApplicationController
       # Reaktivieren einer Lizenz in einer Kombination nur durch die zuständige
       # SBK oder Admin.
       gf_role = params[:gf_role].presence
-      gf = GfRoleAssignment.new(player, user: current_user, ph:)
+      gf = GfRoleAssignment.new(player, user: current_user, ph:, swap_form_received_on: params[:swap_form_received_on])
       gf_blocked = gf.transition_blocked_reason(license, params[:license_status_id].to_i)
       return render json: { message: gf_blocked }, status: :unprocessable_entity if gf_blocked
 
@@ -536,7 +537,8 @@ class PlayersController < ApplicationController
     Player.transaction do
       player.lock!
       license = player.license_by_id(params[:license_id])
-      error = GfRoleAssignment.new(player, user: current_user, ph:).change_role(license, params[:gf_role])
+      error = GfRoleAssignment.new(player, user: current_user, ph:, swap_form_received_on: params[:swap_form_received_on])
+                              .change_role(license, params[:gf_role])
       raise ActiveRecord::Rollback if error
 
       saved = player.save
@@ -689,8 +691,9 @@ class PlayersController < ApplicationController
     # Dublette, die Maske führt den Spieler nicht mehr unter „Neue Lizenz“).
     # Wer beim ersten Antrag den Express-Haken vergessen und deshalb
     # zurückgezogen hat, kam ohne diesen Weg nicht mehr zur Expresslizenz.
-    express = ActiveModel::Type::Boolean.new.cast(params[:express]) == true
-    express_league = express ? reenable_express_league(player, license) : nil
+    return if license && license_request_closed?(Team.find_by(id: license['team_id']), current_user.permission_hash)
+
+    express_league = (reenable_express_league(player, license) if ActiveModel::Type::Boolean.new.cast(params[:express]))
     return if performed?
 
     meta_user_license_change(License::REQUESTED, express_league:)

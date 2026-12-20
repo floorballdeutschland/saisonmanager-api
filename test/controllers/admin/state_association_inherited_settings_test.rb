@@ -66,7 +66,7 @@ module Admin
       assert_response :success
       @verbund.reload
       (StateAssociation::INHERITED_SETTINGS - [:coach_assignment_enabled]).each do |setting|
-        assert_equal !default_for(setting), @verbund.public_send(setting),
+        assert_equal flipped_value(setting), @verbund.public_send(setting),
                      "#{setting} wurde nicht gespeichert (fehlt es in der permit-Liste?)"
       end
     end
@@ -163,10 +163,20 @@ module Admin
     # einen Test, der ueberall `true` schickt und `true` erwartet, auch wenn er
     # in der permit-Liste fehlt oder gar nicht ankommt.
     def flipped_settings
-      StateAssociation::INHERITED_SETTINGS.index_with { |setting| !default_for(setting) }
+      StateAssociation::INHERITED_SETTINGS.index_with { |setting| flipped_value(setting) }
+    end
+
+    # Bis auf das Ende der Lizenzierung (Text "MM-DD", #1062 Teil B) sind alle
+    # Einstellungen Schalter.
+    STRING_SETTINGS = { license_deadline: '03-31' }.freeze
+
+    def flipped_value(setting)
+      STRING_SETTINGS.fetch(setting.to_sym) { !default_for(setting) }
     end
 
     def default_for(setting)
+      return StateAssociation.column_defaults[setting.to_s] if STRING_SETTINGS.key?(setting.to_sym)
+
       ActiveModel::Type::Boolean.new.cast(StateAssociation.column_defaults[setting.to_s])
     end
 

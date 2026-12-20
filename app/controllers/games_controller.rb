@@ -1440,7 +1440,7 @@ class GamesController < ApplicationController
     # Erinnerung bemerkt. Bei Gästen ist die fehlende Adresse der Regelfall.
     return if r1.email.blank? || r2.email.blank?
 
-    deadline = Time.current + 24.hours
+    deadline = Time.current + Setting.deadline_duration('referee_incident_report_hours')
     RefereeMailer.incident_report_reminder(r1, r2, game, deadline).deliver_later
   end
 

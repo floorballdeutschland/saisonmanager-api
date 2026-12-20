@@ -331,7 +331,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     login_as(create(:user, :admin))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_b_id, gf_role: 'zweitlizenz' },
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_b_id, gf_role: 'zweitlizenz' },
          as: :json
 
     assert_response :ok
@@ -353,21 +353,21 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     # 1. Tausch: Zweitlizenz wird Erstlizenz → Partner wird Zweitlizenz.
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_b_id, gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_b_id, gf_role: 'erstlizenz' }, as: :json
     assert_response :ok
     assert_equal 'zweitlizenz', license_for(player, team_a)['gf_role']
     assert_equal 'erstlizenz',  license_for(player, team_b)['gf_role']
 
     # 2. Tausch in derselben Saison → für SBK gesperrt.
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_a_id, gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_a_id, gf_role: 'erstlizenz' }, as: :json
     assert_response :unprocessable_entity
     assert_match(/bereits getauscht/, JSON.parse(response.body)['message'])
 
     # Admin darf das Limit überstimmen.
     login_as(create(:user, :admin))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_a_id, gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_a_id, gf_role: 'erstlizenz' }, as: :json
     assert_response :ok
     assert_equal 'erstlizenz',  license_for(player, team_a)['gf_role']
     assert_equal 'zweitlizenz', license_for(player, team_b)['gf_role']
@@ -383,7 +383,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     login_as(create(:user, :sbk_global))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_b_id, gf_role: '' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_b_id, gf_role: '' }, as: :json
 
     assert_response :unprocessable_entity
     assert_equal 'zweitlizenz', license_for(player, team_b)['gf_role']
@@ -391,7 +391,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     login_as(create(:user, :admin))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_b_id, gf_role: '' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_b_id, gf_role: '' }, as: :json
 
     assert_response :ok
     assert_nil license_for(player, team_b)['gf_role']
@@ -422,7 +422,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     # Tausch im weiblichen Wettbewerb …
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: license_for(player, team_w_b)['id'], gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: license_for(player, team_w_b)['id'], gf_role: 'erstlizenz' }, as: :json
     assert_response :ok
 
     # … lässt den männlichen Wettbewerb unangetastet (keine Gegenbuchung über female hinweg) …
@@ -433,7 +433,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     # … und verbraucht dessen Tausch-Budget nicht.
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: license_for(player, team_m_b)['id'], gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: license_for(player, team_m_b)['id'], gf_role: 'erstlizenz' }, as: :json
     assert_response :ok, 'Tausch im männlichen Wettbewerb hat ein eigenes Saisonlimit'
   end
 
@@ -451,14 +451,14 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     # Zuordnung auf der Jugend-Lizenz → 422
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: license_for(player, youth_team)['id'], gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: license_for(player, youth_team)['id'], gf_role: 'erstlizenz' }, as: :json
     assert_response :unprocessable_entity
     assert_nil license_for(player, youth_team)['gf_role']
 
     # Die Jugend-Lizenz ist kein Partner: Die Erwachsenen-Lizenz ist die einzige
     # Ligalizenz und trägt keine Rolle (api#891).
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: license_for(player, team_a)['id'], gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: license_for(player, team_a)['id'], gf_role: 'erstlizenz' }, as: :json
     assert_response :unprocessable_entity
     assert_match(/einzige Ligalizenz/, JSON.parse(response.body)['message'])
     assert_nil license_for(player, team_a)['gf_role']
@@ -487,7 +487,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     login_as(create(:user, :sbk_global))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: license_for(player, team_b)['id'], gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: license_for(player, team_b)['id'], gf_role: 'erstlizenz' }, as: :json
 
     assert_response :ok, 'Vorsaison-Tausch darf das aktuelle Saisonlimit nicht verbrauchen'
     assert_equal 'erstlizenz',  license_for(player, team_b)['gf_role']
@@ -517,13 +517,13 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     # SBK eines anderen Spielbetriebs → 403
     login_as(create(:user, :sbk_scoped, game_operation_id: go2.id))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_id, gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_id, gf_role: 'erstlizenz' }, as: :json
     assert_response :forbidden
 
     # SBK des eigenen Spielbetriebs → 200
     login_as(create(:user, :sbk_scoped, game_operation_id: go1.id))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_id, gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_id, gf_role: 'erstlizenz' }, as: :json
     assert_response :ok
   end
 
@@ -548,7 +548,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
     # … danach muss der erste echte Tausch durch die SBK möglich sein.
     login_as(create(:user, :sbk_global))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: requested_id, gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: requested_id, gf_role: 'erstlizenz' }, as: :json
     assert_response :ok
     assert_equal 'erstlizenz',  license_for(player, team_b)['gf_role']
     assert_equal 'zweitlizenz', license_for(player, team_a)['gf_role']
@@ -561,7 +561,7 @@ class PlayersControllerTest < ActionDispatch::IntegrationTest
 
     login_as(create(:user, :vm, club_id: @club.id))
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic_id, gf_role: 'erstlizenz' }, as: :json
+         params: { swap_form_received_on: Setting.berlin_today.iso8601, license_id: lic_id, gf_role: 'erstlizenz' }, as: :json
 
     assert_response :forbidden
   end
