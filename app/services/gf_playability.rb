@@ -46,7 +46,8 @@ class GfPlayability
   def check(license, league, team)
     return nil unless license.is_a?(Hash) && league && team
 
-    cup_result(license, league, team) || pairing_result(license, league, team)
+    cup_result(license, league, team) || pairing_result(license, league, team) ||
+      deadline_result(license, league, team)
   end
 
   private
@@ -83,6 +84,87 @@ class GfPlayability
 
     Result.new(code: 'section_6_8', team_id: erst_team.id,
                message: "nicht spielberechtigt (§ 6.8) – Erstlizenz bei #{erst_team.name}")
+  end
+
+  # --- Fristen (#1062 Teil B) ---------------------------------------------------
+
+  def deadline_result(license, league, team)
+    fd_round_result(license, league) || release_result(license, league, team) || cutoff_result(license, league)
+  end
+
+  # FD-Runde mit LV-Lizenzen (SPO § 23.16, LZO § 4.13/4.14): Antrag nach
+  # `fd_rounds_license_end`, über die Spielberechtigung entscheidet die SBK FD.
+  # Eine Kopie zählt mit dem Antrag ihrer Quelllizenz.
+  def fd_round_result(license, league)
+    return nil unless league.game_operation&.national? && lv_license?(license)
+
+    deadline = Setting.deadline_in_season('fd_rounds_license_end', league.season_id)
+    applied = Setting.berlin_date(License.application_time(license, licenses: @player.licenses))
+    return nil unless deadline && applied && applied > deadline
+    return nil if RoundEligibilityGrant.exists?(league_id: league.id, player_id: @player.id)
+
+    date = deadline.strftime('%d.%m.')
+    Result.new(code: 'fd_round_late', message: "nach dem #{date} beantragt – Spielberechtigung durch SBK FD")
+  end
+
+  # Freigabe für den FD-Spielbetrieb (LZO § 7): Eine nach `fd_release_end`
+  # beantragte Freigabe macht in Ligen des FD-Spielbetriebs einschließlich
+  # FD-Pokal nicht spielberechtigt.
+  def release_result(license, league, team)
+    return nil unless league.game_operation&.national?
+
+    season_id = original(license)['season_id'].presence || league.season_id
+    deadline = Setting.deadline_in_season('fd_release_end', season_id)
+    return nil unless deadline
+
+    clubs = team.all_club_ids
+    late = late_releases(season_id, deadline).any? { |r| clubs.include?(r.requesting_club_id) }
+    return nil unless late
+
+    Result.new(code: 'release_late',
+               message: "nicht spielberechtigt im FD-Spielbetrieb – Freigabe nach dem #{deadline.strftime('%d.%m.')} " \
+                        'beantragt')
+  end
+
+  # Antragsschluss vor dem Spieltag (LZO § 4.8): Antrag nach Mittwoch 23:59 Uhr
+  # vor dem Spieltag ist für diesen Spieltag nicht rechtzeitig, ein Expressantrag
+  # bis Freitag 12:00 Uhr schon. Nur mit Spieltag; im FD-Spielbetrieb immer, in
+  # Ligen eines Landesverbands nur, wenn er es eingestellt hat. Nur Hinweis.
+  def cutoff_result(license, league)
+    return nil if @at.nil? || !cutoff_applies?(league)
+
+    applied = License.application_time(license, licenses: @player.licenses)
+    return nil if applied.nil? || applied > @at
+
+    game_date = @at.in_time_zone(SettingDeadlines::BERLIN).to_date
+    cutoff = Setting.cutoff_before('license_request_cutoff', game_date)
+    return nil if applied <= cutoff
+    return nil if original(license)['express'].present? &&
+                  applied <= Setting.cutoff_before('express_request_cutoff', game_date)
+
+    Result.new(code: 'request_after_cutoff',
+               message: "Antrag nach Antragsschluss (#{Setting.weekday_time_text('license_request_cutoff')}) – " \
+                        'für diesen Spieltag nicht rechtzeitig')
+  end
+
+  def cutoff_applies?(league)
+    go = league.game_operation
+    return true if go&.national?
+
+    go&.state_association&.effective_license_request_cutoff_enabled.present?
+  end
+
+  def lv_license?(license)
+    own_league = team_of(original(license))&.league
+    own_league.present? && !own_league.game_operation&.national?
+  end
+
+  def late_releases(season_id, deadline)
+    @late_releases ||= {}
+    @late_releases[[season_id, deadline]] ||=
+      TransferRequest.where(player_id: @player.id, request_type: 'release', status: 'approved',
+                            season_id: season_id.to_i)
+                     .select { |r| (d = Setting.berlin_date(r.created_at)) && d > deadline }
   end
 
   def fd_cup?(league)

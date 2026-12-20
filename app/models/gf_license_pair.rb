@@ -91,9 +91,9 @@ class GfLicensePair < ApplicationRecord
   end
 
   # Rollen vertauschen (Tausch), mit Ereignis.
-  def swap!(created_by:, game_operation_id: nil)
+  def swap!(created_by:, game_operation_id: nil, data: {})
     flip_roles!
-    record_event!('swap', created_by:, game_operation_id:)
+    record_event!('swap', created_by:, game_operation_id:, data:)
   end
 
   def flip_roles!

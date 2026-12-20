@@ -22,6 +22,8 @@ class StateAssociation < ApplicationRecord
     requested_license_playable
     team_info_editable_during_season
     course_club_confirmation_required
+    license_deadline
+    license_request_cutoff_enabled
   ].freeze
 
   belongs_to :parent, class_name: 'StateAssociation', optional: true
@@ -35,6 +37,9 @@ class StateAssociation < ApplicationRecord
   validates :name, presence: true
   validate :parent_must_not_create_cycle
   validate :states_must_be_known
+  validates :license_deadline, format: { with: /\A(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/,
+                                         message: 'als MM-TT angeben' }, allow_blank: true
+  before_validation { self.license_deadline = license_deadline.presence }
   before_validation :normalize_states
 
   after_commit { Current.reset_association_structure }
@@ -206,6 +211,16 @@ class StateAssociation < ApplicationRecord
 
   def effective_express_license_enabled
     effective_setting(:express_license_enabled)
+  end
+
+  # Ende der Lizenzierung für Ligen dieses Verbands ("MM-DD", leer = keine
+  # Frist) und ob der Antragsschluss vor dem Spieltag gilt (#1062 Teil B).
+  def effective_license_deadline
+    effective_setting(:license_deadline).presence
+  end
+
+  def effective_license_request_cutoff_enabled
+    effective_setting(:license_request_cutoff_enabled)
   end
 
   # Der Kontrollprozess wird vom uebergeordneten LV kontrolliert: Der
@@ -418,6 +433,10 @@ class StateAssociation < ApplicationRecord
       manual_proceeding_creation:,
       requested_license_playable:,
       team_info_editable_during_season:,
+      license_deadline:,
+      license_request_cutoff_enabled:,
+      effective_license_deadline:,
+      effective_license_request_cutoff_enabled: effective_license_request_cutoff_enabled.present?,
       # Die drei gestaffelten Ansetzungs-Schalter. `referee_assignment_enabled`
       # heißt in der Maske jetzt „Ansetzungen auf Personenebene"; der
       # Spaltenname bleibt, um den Bestand nicht anzufassen.

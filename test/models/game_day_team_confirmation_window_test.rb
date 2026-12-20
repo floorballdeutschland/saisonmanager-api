@@ -19,7 +19,7 @@ class GameDayTeamConfirmationWindowTest < ActiveSupport::TestCase
   end
 
   test 'das Ende des Spieltags liegt um 23:59 deutscher Zeit' do
-    ende = @game_day.team_confirmation_deadline - GameDay::TEAM_AUTO_CONFIRM_HOURS.hours
+    ende = @game_day.team_confirmation_deadline - GameDay.team_auto_confirm_duration
 
     assert_equal '13.09.2026, 23:59',
                  ende.in_time_zone('Europe/Berlin').strftime('%d.%m.%Y, %H:%M')

@@ -507,6 +507,9 @@ Rails.application.routes.draw do
         post 'settings/seasons',        to: 'settings#create_season'
         patch 'settings/current_season', to: 'settings#update_season'
         get 'settings/season_switch_preview', to: 'settings#season_switch_preview'
+        get 'leagues/:league_id/eligibility_grants', to: 'round_eligibility_grants#index'
+        post 'leagues/:league_id/eligibility_grants', to: 'round_eligibility_grants#create'
+        delete 'leagues/:league_id/eligibility_grants/:id', to: 'round_eligibility_grants#destroy'
       end
 
       namespace :vm do
