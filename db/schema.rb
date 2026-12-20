@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_20_140000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_20_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -488,6 +488,11 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_140000) do
     t.string "reason"
     t.jsonb "data", default: {}, null: false
     t.datetime "created_at", null: false
+    t.string "reclassified_as"
+    t.string "reclassified_reason"
+    t.integer "reclassified_by"
+    t.datetime "reclassified_at"
+    t.string "reclassified_entry_id"
     t.index ["entry_id"], name: "index_gf_license_pair_events_on_entry_id", unique: true
     t.index ["gf_license_pair_id"], name: "index_gf_license_pair_events_on_gf_license_pair_id"
   end

@@ -1,5 +1,6 @@
 class PlayersController < ApplicationController
   include LicenseRequestContinuation
+  include GfRoleCorrectionActions
   include LicenseScopeAnnotation
   include PlayerReleaseRecording
   include LicenseDocumentPresentation
@@ -518,6 +519,8 @@ class PlayersController < ApplicationController
   # Ligalizenzen. Ein Tausch vertauscht die Rollen im festen Paar: einmal je
   # Saison, bis zur Tauschfrist, durch die zuständige SBK; Admin darf alles.
   def set_gf_license_role
+    return correct_gf_license_role if ActiveModel::Type::Boolean.new.cast(params[:correction])
+
     player = Player.find(params[:id])
     ph = current_user.permission_hash
 

@@ -906,6 +906,21 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'anomaly', description: 'Beschreibung des Widerspruchs' }
       ]
     },
+    'GfRoleMailer#role_corrected' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'role_corrected',
+      description: 'Erst-/Zweitlizenz (#1061): Eine Zuordnung wurde korrigiert oder ein Tausch nachträglich als ' \
+                   'Korrektur gekennzeichnet. An lizenzdokumente@, wenn FD beteiligt ist, sonst an die SBK des ' \
+                   'zuständigen Spielbetriebs, wenn sie nicht selbst korrigiert hat. Nur wenn die Mails in den ' \
+                   'Einstellungen eingeschaltet sind.',
+      default_subject: 'Erst-/Zweitlizenz {{action}}: {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'action', description: '„korrigiert“ oder „Tausch als Korrektur gekennzeichnet“' }
+      ]
+    },
     'PlayerMailer#express_license_requested' => {
       mailer_class: 'PlayerMailer',
       action_name: 'express_license_requested',

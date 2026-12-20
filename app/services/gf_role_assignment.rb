@@ -159,6 +159,19 @@ class GfRoleAssignment
       # entscheidet der Spielbetrieb der Lizenz (gf_role_editable).
       gf_authority_permitted: authority ? GfRoleAuthority.permitted?(ph, authority) : nil,
       gf_may_swap: in_pair && approved_self ? swap_blocked_reason(pair, season_id, female).nil? : false
+    }.merge(correction_flags(license, in_pair ? pair : nil, season_id, female))
+  end
+
+  # Korrektur (#1061): Frist, Grund einer Sperre, nächstes Spiel und der Verlauf
+  # der Kombinationen. Nur für SBK und Admin, nicht für Vereine.
+  def correction_flags(license, pair, season_id, female)
+    return {} if ph[:admin].blank? && ph[:sbk].blank?
+
+    correction = GfRoleCorrection.new(player, user:, ph:)
+    approved = player.gf_base_status(license) == License::APPROVED
+    {
+      gf_correction: pair && approved ? correction.status(pair) : nil,
+      gf_events: player.new_record? ? [] : correction.events(season_id, female)
     }
   end
 
