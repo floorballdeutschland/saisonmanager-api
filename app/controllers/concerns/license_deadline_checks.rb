@@ -39,10 +39,11 @@ module LicenseDeadlineChecks
       'Ein Lizenzantrag ist nur noch durch die FD-Administration möglich.'
   end
 
-  # Express-Antrag (LZO § 4.8, GBO): nach `express_request_cutoff` (Vorgabe
-  # Freitag 12:00 Uhr) vor dem nächsten Spieltag der Mannschaft nicht mehr für
-  # diesen Spieltag. Gilt wie der Antragsschluss im FD-Spielbetrieb immer, in
-  # Ligen eines Landesverbands nur, wenn er es eingestellt hat.
+  # Express-Antrag (LZO § 4.8, GBO): nach dem Express-Schluss vor dem nächsten
+  # Spiel der Mannschaft nicht mehr für dieses Spiel (LicenseRequestCutoffs). Im
+  # FD-Spielbetrieb Vorgabe Freitag 12:00 Uhr, im Landesverband dessen Wert;
+  # ohne Wert bis Spielbeginn, dann greift die Absage nie. Als normaler Antrag
+  # geht er weiter und gilt ab dem folgenden Spieltag.
   def express_cutoff_message(team, ph)
     return nil if ph[:admin].present?
 
@@ -50,54 +51,49 @@ module LicenseDeadlineChecks
     return nil unless info && Time.current > info[:express_cutoff]
 
     "Ein Expressantrag für den Spieltag am #{info[:game_date].strftime('%d.%m.%Y')} war nur bis " \
-      "#{info[:express_cutoff].strftime('%d.%m.%Y %H:%M')} Uhr möglich " \
-      "(#{Setting.deadline_label('express_request_cutoff')})."
+      "#{info[:express_cutoff].strftime('%d.%m.%Y %H:%M')} Uhr möglich (#{info[:express_text]}). " \
+      'Bitte als normalen Antrag stellen; er gilt dann ab dem folgenden Spieltag.'
   end
 
-  # Antragsschluss für den nächsten Spieltag der Mannschaft, für den Hinweis im
-  # Antragsformular („gilt frühestens für den Spieltag am …“). nil, wenn keiner
-  # gilt oder kein Spieltag angesetzt ist.
+  # Antragsschluss und Express-Schluss für das nächste Spiel der Mannschaft,
+  # das noch nicht begonnen hat. Der Express-Schluss kommt aus der Liga, wegen
+  # der der Expressantrag möglich ist (Team#express_license_league), sonst aus
+  # der Liga der Mannschaft. nil ohne angesetztes Spiel.
   def request_cutoff_info(team)
-    league = team&.league
-    return nil unless league && request_cutoff_applies?(league)
+    game = team && LicenseRequestCutoffs.next_game(team)
+    return nil unless game
 
-    game_date = next_game_date(team)
-    return nil unless game_date
-
-    { game_date:, cutoff: Setting.cutoff_before('license_request_cutoff', game_date),
-      express_cutoff: Setting.cutoff_before('express_request_cutoff', game_date) }
-  end
-
-  def request_cutoff_applies?(league)
-    go = league.game_operation
-    go&.national.present? || go&.state_association&.effective_license_request_cutoff_enabled.present?
-  end
-
-  def next_game_date(team)
-    raw = Game.joins(:game_day)
-              .where('games.home_team_id = :t OR games.guest_team_id = :t', t: team.id)
-              .where('game_days.date >= ?', Setting.berlin_today.iso8601)
-              .minimum('game_days.date')
-    raw && Date.parse(raw.to_s)
-  rescue Date::Error
-    nil
+    rules = LicenseRequestCutoffs.rules(team.league)
+    express_rules = LicenseRequestCutoffs.rules(team.express_license_league || team.league)
+    { game_date: game[:date], game_start: game[:start],
+      cutoff: LicenseRequestCutoffs.request_cutoff(rules, game[:date]),
+      express_cutoff: LicenseRequestCutoffs.express_cutoff(express_rules, game[:date], game[:start]),
+      express_text: LicenseRequestCutoffs.express_text(express_rules) }
   end
 
   # Für das Antragsformular (ClubsController#team_licenses_hash): Ende der
-  # Lizenzierung und Antragsschluss vor dem nächsten Spieltag. Nur Hinweise; die
-  # Absage kommt aus request_license.
+  # Lizenzierung und Fristen vor dem nächsten Spiel. Nur Hinweise; die Absage
+  # kommt aus request_license.
   def license_deadline_hints(team)
     period_end, label = license_period_end(team&.league)
-    info = request_cutoff_info(team)
-    now = Time.current
     {
       license_period_end: period_end && { date: period_end.iso8601, label:,
                                           closed: Setting.berlin_today > period_end },
-      license_request_cutoff: info && {
-        game_date: info[:game_date].iso8601, cutoff: info[:cutoff].iso8601,
-        express_cutoff: info[:express_cutoff].iso8601,
-        after_cutoff: now > info[:cutoff], after_express_cutoff: now > info[:express_cutoff]
-      }
+      license_request_cutoff: request_cutoff_hint(team)
+    }
+  end
+
+  def request_cutoff_hint(team)
+    info = request_cutoff_info(team)
+    return nil unless info && (info[:cutoff] || team.express_license_league)
+
+    now = Time.current
+    {
+      game_date: info[:game_date].iso8601, game_start: info[:game_start]&.iso8601,
+      cutoff: info[:cutoff]&.iso8601, express_cutoff: info[:express_cutoff]&.iso8601,
+      express_text: info[:express_text],
+      after_cutoff: info[:cutoff].present? && now > info[:cutoff],
+      after_express_cutoff: info[:express_cutoff].present? && now > info[:express_cutoff]
     }
   end
 

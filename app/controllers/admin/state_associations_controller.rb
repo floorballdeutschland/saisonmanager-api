@@ -223,7 +223,7 @@ module Admin
                      coach_assignment_enabled course_club_confirmation_required
                      report_form_email_enabled requested_license_playable
                      team_info_editable_during_season
-                     license_deadline license_request_cutoff_enabled
+                     license_deadline license_request_cutoff express_request_cutoff
                      logo banner_link_url]
       # Den übergeordneten Verband darf nur die Bundesebene (um-)hängen, und zwar
       # ausdrücklich strenger als beim übrigen Schreibzugriff: siehe
