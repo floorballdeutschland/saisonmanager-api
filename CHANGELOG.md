@@ -12,6 +12,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ### Neu
 
 - **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels im FD-Spielbetrieb 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel. Spiele der Landesverbände sind nicht betroffen.
+- „Team-Feedback: einzeln“ lässt sich nach Liga, abgebender Mannschaft und genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
+
+### Behoben
+
+- „Team-Feedback: einzeln“: Die Notenschwelle lässt sich über die ganze Skala von 1 bis 10 einstellen statt nur bis 6, und in schmalen Auswahlfeldern verdeckt der Pfeil den Text nicht mehr.
+- Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
 
 ### Verbessert
 
