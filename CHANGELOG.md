@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- „Team-Feedback: einzeln“ lässt sich nach der abgebenden Mannschaft und nach genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
+
 ## [2.15.0] - 2026-12-14
 
 ### Neu

@@ -140,15 +140,71 @@ module Admin
       assert_equal 1, entry['group_count']
     end
 
+    test 'team_name filtert auf die abgebende Mannschaft über Ligen hinweg' do
+      r1 = create(:referee)
+      liga = make_feedback(referee1: r1, team: create(:team, league: @league, name: 'ETV Piranhhas Hamburg'))
+      pokal = make_feedback(referee1: r1, team: create(:team, league: create(:league, season_id: '18'),
+                                                              name: 'ETV Piranhhas Hamburg'))
+      make_feedback(referee1: r1, team: create(:team, league: @league, name: 'ETV Piranhhas Hamburg II'))
+
+      assert_equal [liga.id, pokal.id].sort, feed_ids(team_name: 'ETV Piranhhas Hamburg')
+    end
+
+    test 'license_numbers trifft exakt und auf beiden Plätzen des Gespanns' do
+      r1 = create(:referee, lizenznummer: 123)
+      r2 = create(:referee, lizenznummer: 456)
+      aehnlich = create(:referee, lizenznummer: 1234)
+      erster = make_feedback(referee1: r1)
+      zweiter = make_feedback(referee1: aehnlich, referee2: r1)
+      anderer = make_feedback(referee1: r2)
+      make_feedback(referee1: aehnlich)
+
+      assert_equal [erster.id, zweiter.id].sort, feed_ids(license_numbers: '123')
+      assert_equal [erster.id, zweiter.id, anderer.id].sort, feed_ids(license_numbers: '123, 456')
+    end
+
+    test 'license_numbers ohne Treffer oder ohne Nummer liefert nichts' do
+      make_feedback(referee1: create(:referee, lizenznummer: 123))
+
+      assert_empty feed_ids(license_numbers: '999')
+      assert_empty feed_ids(license_numbers: '99999999999999999999')
+      assert_empty feed_ids(license_numbers: 'abc')
+      assert_equal 1, feed_ids(license_numbers: '').size
+    end
+
+    test 'stats beachtet Mannschaft und Schiedsrichternummer' do
+      r1 = create(:referee, lizenznummer: 123)
+      theme = create(:feedback_theme, name: 'Positionierung')
+      treffer = make_feedback(referee1: r1, team: create(:team, league: @league, name: 'Team A'))
+      andere = make_feedback(referee1: r1, team: create(:team, league: @league, name: 'Team B'))
+      [treffer, andere].each { |f| FeedbackThemeTagging.create!(referee_feedback: f, feedback_theme: theme) }
+
+      login(@admin)
+      { { license_numbers: '123' } => 2,
+        { license_numbers: '123', team_name: 'Team A' } => 1 }.each do |filter, count|
+        get '/api/v2/admin/feedback_comments/stats', params: filter
+        assert_response :success
+        assert_equal count, response.parsed_body['themes'].first['count']
+      end
+    end
+
     private
 
-    def make_feedback(referee1:, referee2: nil, comment: 'Kommentar', status: 'visible', line: 7, communication: 8)
+    def feed_ids(filter)
+      login(@admin)
+      get '/api/v2/admin/feedback_comments', params: filter
+      assert_response :success
+      response.parsed_body.map { |c| c['id'] }.sort
+    end
+
+    def make_feedback(referee1:, referee2: nil, comment: 'Kommentar', status: 'visible', line: 7, communication: 8,
+                      team: create(:team, league: @league))
       day = GameDay.create!(league: @league, arena: create(:arena), club: create(:club),
                             number: 1, date: '2026-01-15')
       game = Game.create!(game_day: day, officiating_referee_ids: [], events: [],
                           players: { 'home' => [], 'guest' => [] },
                           forfait: 0, overtime: false, legacy: false)
-      RefereeFeedback.create!(game: game, team: create(:team, league: @league),
+      RefereeFeedback.create!(game: game, team: team,
                               referee1_id: referee1&.id, referee2_id: referee2&.id,
                               line_rating: line, communication_rating: communication,
                               line_comment: comment, status: status)
