@@ -11,6 +11,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
+- **Altersgrenzen je Altersklasse (#1064)**:
+  - Neue Tabelle `age_classes` (versioniert): je Altersklasse (erstes Wort von `leagues.age_group`, z. B. U19, Herren, Ü30) Art (Höchstalter „geboren ab“, Mindestalter „geboren bis“, keine), Jahre, Bezugstag und Overage für Spielerinnen. Vorgabe: U-Klassen Höchstalter mit (n − 1) Jahren (U19 2026/27 → geboren ab 01.01.2008), Herren/Damen/Ü30 ohne Grenze.
+  - Ab der Saison `settings.age_classes_from_season` (leer = noch nicht) übernehmen Ligen Stichtag, Richtung und Overage aus der Altersklasse; ältere Saisons behalten ihre Werte. `age_eligible?` liest weiter die Werte an der Liga.
+  - Ausnahme an der Liga (`age_limit_override`) nur mit Begründung; die Liga liefert berechnete Werte und Abweichung (`age_class_limits`, `age_limit_deviation`). Das Mindestalter an der Liga bleibt unabhängig.
+  - `GET/PUT admin/age_classes` (lesen Admin/SBK, ändern Admin), `GET admin/age_classes/check?season_id=` als Prüflauf der Abweichungen. Die Ligakopie nimmt die Grenze aus der Altersklasse statt des alten Stichtags.
+  - Kontingent § 6.6 (#891): U19-Spielberechtigung aus der Altersklasse U19 statt des häufigsten Stichtags.
 - **Fristen #1062 Teil B**:
   - **Ende der Lizenzierung**: Lizenzanträge für Mannschaften in Ligen des FD-Spielbetriebs nur bis `license_end_fd` (Vorgabe 28.02., SPO § 2), für Ligen eines Landesverbands bis zu dessen neuem Wert `license_deadline` (Verbandsmaske, leer = keine Frist, vererbt im Verbund). Maßgeblich ist der Antragszeitpunkt; auch „erneut beantragen“ und Reaktivierung sind Anträge. Der Admin darf übergehen. Bei einer Fortführung gilt die Liga der Hauptrunde, an der der Antrag entsteht.
   - **Tauschfrist am Formular**: Ein Tausch durch die SBK braucht das Eingangsdatum des Tauschformulars (`swap_form_received_on`, beim Tausch über die Spielermaske und beim Erteilen mit anderer Rolle; das Frontend belegt es mit dem heutigen Tag vor). Die Tauschfrist wird daran gemessen, nicht am Tag der Buchung. Das Datum steht am Tausch-Ereignis. Entfällt mit dem Tauschantrag im SM (#1063).

@@ -1311,7 +1311,8 @@ class LeaguesController < ApplicationController
   end
 
   def league_params
-    params.require(:league).permit(:before_deadline, :deadline, :minimum_age, :female_overage_years, :female, :age_group, :game_operation_id,
+    params.require(:league).permit(:before_deadline, :deadline, :minimum_age, :female_overage_years, :female, :age_group,
+                                   :age_limit_override, :age_limit_override_reason, :game_operation_id,
                                    :league_category_id, :league_class_id, :league_system_id, :name, :order_key,
                                    :short_name, :enable_scorer, :field_size, :league_modus, :league_id_preseason,
                                    :league_id_preround, :has_preround, :preround_point_modus, :preround_transfer_scope,
