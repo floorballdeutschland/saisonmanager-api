@@ -150,6 +150,22 @@ module Admin
       assert_equal [liga.id, pokal.id].sort, feed_ids(team_name: 'ETV Piranhhas Hamburg')
     end
 
+    test 'league_id trennt gleichnamige Mannschaften, der Feed liefert Liga-ID und Saison' do
+      r1 = create(:referee)
+      damenliga = create(:league, season_id: '18', name: 'Bundesliga Damen')
+      make_feedback(referee1: r1, team: create(:team, league: @league, name: 'Verein X'))
+      damen = make_feedback(referee1: r1, league: damenliga,
+                            team: create(:team, league: damenliga, name: 'Verein X'))
+
+      assert_equal 2, feed_ids(team_name: 'Verein X').size
+      assert_equal [damen.id], feed_ids(team_name: 'Verein X', league_id: damenliga.id)
+
+      entry = response.parsed_body.first
+      assert_equal damenliga.id, entry['league_id']
+      assert_equal 'Bundesliga Damen', entry['league']
+      assert_equal Setting.season_name('18'), entry['season_name']
+    end
+
     test 'license_numbers trifft exakt und auf beiden Plätzen des Gespanns' do
       r1 = create(:referee, lizenznummer: 123)
       r2 = create(:referee, lizenznummer: 456)
@@ -198,8 +214,8 @@ module Admin
     end
 
     def make_feedback(referee1:, referee2: nil, comment: 'Kommentar', status: 'visible', line: 7, communication: 8,
-                      team: create(:team, league: @league))
-      day = GameDay.create!(league: @league, arena: create(:arena), club: create(:club),
+                      league: @league, team: create(:team, league: league))
+      day = GameDay.create!(league: league, arena: create(:arena), club: create(:club),
                             number: 1, date: '2026-01-15')
       game = Game.create!(game_day: day, officiating_referee_ids: [], events: [],
                           players: { 'home' => [], 'guest' => [] },

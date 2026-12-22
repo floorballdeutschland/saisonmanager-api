@@ -217,6 +217,9 @@ module Admin
         game_number: game&.game_number,
         date: game&.game_day&.date,
         league: game&.league&.name,
+        # Für den Liga-Filter: Der Name allein ist über Saisons nicht eindeutig.
+        league_id: game&.league&.id,
+        season_name: season_name(game&.league&.season_id),
         team_name: feedback.team&.name,
         referee_names: feedback.referee_names,
         referee1_id: feedback.referee1_id,
@@ -233,6 +236,13 @@ module Admin
         created_at: feedback.created_at.iso8601,
         themes: feedback.feedback_themes.map { |theme| { id: theme.id, name: theme.name, color: theme.color } }
       }
+    end
+
+    # Je Anfrage einmal nachschlagen: Setting.current liest bei jedem Aufruf aus
+    # dem Cache, im Feed wäre das ein Zugriff pro Rückmeldung.
+    def season_name(id)
+      @season_names ||= Hash.new { |names, key| names[key] = Setting.season_name(key) }
+      @season_names[id]
     end
 
     # --- Parameter ------------------------------------------------------------
