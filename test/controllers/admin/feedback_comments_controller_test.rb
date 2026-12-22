@@ -177,6 +177,10 @@ module Admin
 
       assert_equal [erster.id, zweiter.id].sort, feed_ids(license_numbers: '123')
       assert_equal [erster.id, zweiter.id, anderer.id].sort, feed_ids(license_numbers: '123, 456')
+      ['123 456', '123,456', '123;456'].each do |eingabe|
+        assert_equal 3, feed_ids(license_numbers: eingabe).size, eingabe
+      end
+      assert_equal [erster.id, zweiter.id].sort, feed_ids(license_numbers: '123, abc')
     end
 
     test 'license_numbers ohne Treffer oder ohne Nummer liefert nichts' do
@@ -188,15 +192,21 @@ module Admin
       assert_equal 1, feed_ids(license_numbers: '').size
     end
 
-    test 'stats beachtet Mannschaft und Schiedsrichternummer' do
+    test 'stats beachtet Liga, Mannschaft und Schiedsrichternummer' do
       r1 = create(:referee, lizenznummer: 123)
       theme = create(:feedback_theme, name: 'Positionierung')
       treffer = make_feedback(referee1: r1, team: create(:team, league: @league, name: 'Team A'))
       andere = make_feedback(referee1: r1, team: create(:team, league: @league, name: 'Team B'))
-      [treffer, andere].each { |f| FeedbackThemeTagging.create!(referee_feedback: f, feedback_theme: theme) }
+      fremder_schiri = make_feedback(referee1: create(:referee, lizenznummer: 456),
+                                     team: create(:team, league: @league, name: 'Team A'))
+      pokal = create(:league, season_id: '18')
+      andere_liga = make_feedback(referee1: r1, league: pokal, team: create(:team, league: pokal, name: 'Team C'))
+      [treffer, andere, fremder_schiri, andere_liga].each { |f| FeedbackThemeTagging.create!(referee_feedback: f, feedback_theme: theme) }
 
       login(@admin)
-      { { license_numbers: '123' } => 2,
+      { {} => 4,
+        { license_numbers: '123' } => 3,
+        { league_id: pokal.id } => 1,
         { license_numbers: '123', team_name: 'Team A' } => 1 }.each do |filter, count|
         get '/api/v2/admin/feedback_comments/stats', params: filter
         assert_response :success

@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ### Behoben
 
 - „Team-Feedback: einzeln“: Die Notenschwelle lässt sich über die ganze Skala von 1 bis 10 einstellen statt nur bis 6, und in schmalen Auswahlfeldern verdeckt der Pfeil den Text nicht mehr.
+- Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
 
 ## [2.15.0] - 2026-12-14
 
