@@ -1,0 +1,21 @@
+<h2><%= @kind_label %>: Zustimmung des Vereins benötigt</h2>
+
+<p>
+  Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> wurde ein <%= @kind_label %> gestellt.
+  Euer Verein (<%= @consent.club&.name %>) muss zustimmen (<%= @consent.label %>).
+</p>
+
+<ul>
+  <li>Mannschaften: <%= @request.team&.name %> und <%= @request.existing_team&.name %></li>
+  <% if @request.second_license? %>
+    <li>Neue Lizenz als <%= @request.requested_role == 'erstlizenz' ? 'Erstlizenz' : 'Zweitlizenz' %>: <%= @request.team&.name %></li>
+  <% end %>
+  <li>Verfällt ohne Zustimmung am: <%= @request.expires_at&.in_time_zone('Europe/Berlin')&.strftime('%d.%m.%Y') %></li>
+</ul>
+
+<p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“.</p>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

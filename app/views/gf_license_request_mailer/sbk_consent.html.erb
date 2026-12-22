@@ -1,0 +1,17 @@
+<h2><%= @kind_label %>: Entscheidung der SBK benötigt</h2>
+
+<p>
+  Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> liegt ein <%= @kind_label %> vor.
+  Person und Vereine haben zugestimmt; es fehlt die Zustimmung eurer SBK.
+</p>
+
+<ul>
+  <li>Mannschaften: <%= @request.team&.name %> (<%= @request.team&.league&.name %>) und <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
+</ul>
+
+<p>Entscheiden könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“.</p>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

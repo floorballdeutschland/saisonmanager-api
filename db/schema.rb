@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_22_100000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_22_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -488,6 +488,25 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_100000) do
     t.index ["referee_ids"], name: "index_games_on_referee_ids", using: :gin
   end
 
+  create_table "gf_license_consents", force: :cascade do |t|
+    t.bigint "gf_license_request_id", null: false
+    t.string "party", null: false
+    t.integer "club_id"
+    t.integer "game_operation_id"
+    t.string "status", default: "pending", null: false
+    t.string "email"
+    t.string "token_digest"
+    t.string "via"
+    t.datetime "decided_at"
+    t.integer "decided_by"
+    t.string "reason"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["gf_license_request_id"], name: "index_gf_license_consents_on_gf_license_request_id"
+    t.index ["party", "status"], name: "index_gf_license_consents_on_party_and_status"
+    t.index ["token_digest"], name: "index_gf_license_consents_on_token_digest", unique: true
+  end
+
   create_table "gf_license_pair_events", force: :cascade do |t|
     t.bigint "gf_license_pair_id", null: false
     t.string "kind", null: false
@@ -528,6 +547,32 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_100000) do
     t.datetime "updated_at", null: false
     t.index ["player_id", "season_id", "female"], name: "index_gf_license_pairs_active", unique: true, where: "(dissolved_at IS NULL)"
     t.index ["player_id", "season_id", "female"], name: "index_gf_license_pairs_on_player_id_and_season_id_and_female"
+  end
+
+  create_table "gf_license_requests", force: :cascade do |t|
+    t.string "kind", null: false
+    t.string "status", default: "pending_consents", null: false
+    t.integer "player_id", null: false
+    t.integer "season_id", null: false
+    t.boolean "female", default: false, null: false
+    t.string "license_id"
+    t.integer "team_id"
+    t.string "existing_license_id"
+    t.integer "existing_team_id"
+    t.string "requested_role"
+    t.bigint "gf_license_pair_id"
+    t.integer "requesting_club_id"
+    t.integer "requested_by"
+    t.datetime "expires_at"
+    t.datetime "decided_at"
+    t.integer "decided_by"
+    t.string "decision_reason"
+    t.jsonb "data", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["existing_license_id"], name: "index_gf_license_requests_on_existing_license_id"
+    t.index ["license_id"], name: "index_gf_license_requests_on_license_id"
+    t.index ["player_id", "season_id", "female", "status"], name: "index_gf_license_requests_on_competition"
   end
 
   create_table "league_groups", force: :cascade do |t|
@@ -1303,6 +1348,12 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_100000) do
     t.jsonb "referee_course_processes", default: {}, null: false, comment: "Schalter fuer die Kursprozesse: CSV-Import der Kursergebnisse und Kurse im System. Leer heisst Vorgabe (Import an, Kurse aus), siehe Setting.referee_course_processes."
     t.jsonb "deadlines", default: {}, null: false, comment: "Abweichende Fristen (api#1062); fehlender Schlüssel = Vorgabe"
     t.boolean "gf_role_mails_enabled", default: false, null: false
+    t.boolean "gf_license_requests_enabled", default: false, null: false
+    t.integer "gf_quota_limit", default: 6
+    t.integer "gf_quota_top_limit", default: 2
+    t.string "gf_quota_top_classes", default: ["1fbl", "2fbl"], null: false, array: true
+    t.boolean "gf_quota_u19_not_counted", default: true, null: false
+    t.boolean "gf_quota_u19_second_allowed", default: true, null: false
     t.string "age_classes_from_season", comment: "Ab dieser Saison übernehmen Ligen die Grenzen der Altersklasse (#1064); leer = noch nicht"
   end
 
@@ -1354,6 +1405,11 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_100000) do
     t.string "license_deadline"
     t.string "license_request_cutoff"
     t.string "express_request_cutoff"
+    t.integer "gf_quota_limit"
+    t.integer "gf_quota_top_limit"
+    t.string "gf_quota_top_classes", default: [], null: false, array: true
+    t.boolean "gf_quota_u19_not_counted", default: true, null: false
+    t.boolean "gf_quota_u19_second_allowed", default: true, null: false
     t.index ["parent_id"], name: "index_state_associations_on_parent_id"
   end
 
@@ -1572,6 +1628,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_100000) do
   add_foreign_key "game_scans", "users", column: "uploaded_by_id"
   add_foreign_key "game_shots", "games", on_delete: :cascade
   add_foreign_key "games", "game_days"
+  add_foreign_key "gf_license_consents", "gf_license_requests"
   add_foreign_key "gf_license_pair_events", "gf_license_pairs"
   add_foreign_key "league_groups", "game_operations"
   add_foreign_key "league_qualifications", "leagues", column: "source_league_id"

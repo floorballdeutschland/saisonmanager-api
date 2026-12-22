@@ -46,11 +46,20 @@ class GfPlayability
   def check(license, league, team)
     return nil unless license.is_a?(Hash) && league && team
 
-    cup_result(license, league, team) || pairing_result(license, league, team) ||
-      deadline_result(license, league, team)
+    second_request_result(license) || cup_result(license, league, team) ||
+      pairing_result(license, league, team) || deadline_result(license, league, team)
   end
 
   private
+
+  # Offener Zweitlizenz-Antrag (#1063): nicht spielberechtigt, auch wenn der
+  # Verband beantragte Lizenzen zulässt.
+  def second_request_result(license)
+    return nil if license[GfLicenseRequest::LICENSE_KEY].blank?
+    return nil unless LicenseEffectiveStatus.base_status_id(license) == License::REQUESTED
+
+    Result.new(code: 'gf_second_license_pending', message: 'Zweitlizenz-Antrag – noch nicht spielberechtigt')
+  end
 
   def cup_result(license, league, team)
     return nil unless fd_cup?(league)

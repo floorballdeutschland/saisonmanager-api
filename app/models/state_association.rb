@@ -25,7 +25,14 @@ class StateAssociation < ApplicationRecord
     license_deadline
     license_request_cutoff
     express_request_cutoff
+    gf_quota_limit
+    gf_quota_top_limit
+    gf_quota_top_classes
+    gf_quota_u19_not_counted
+    gf_quota_u19_second_allowed
   ].freeze
+
+  include StateAssociationGfQuota
 
   belongs_to :parent, class_name: 'StateAssociation', optional: true
   has_many :children, class_name: 'StateAssociation', foreign_key: :parent_id, dependent: :nullify
@@ -456,6 +463,8 @@ class StateAssociation < ApplicationRecord
       effective_license_deadline:,
       effective_license_request_cutoff:,
       effective_express_request_cutoff:,
+      # Doppellizenz-Kontingent (#1063): eigener und geerbter Stand.
+      **gf_quota_json,
       # Die drei gestaffelten Ansetzungs-Schalter. `referee_assignment_enabled`
       # heißt in der Maske jetzt „Ansetzungen auf Personenebene"; der
       # Spaltenname bleibt, um den Bestand nicht anzufassen.

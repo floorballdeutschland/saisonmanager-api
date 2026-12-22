@@ -36,6 +36,8 @@ module SettingDeadlines
                                    label: 'Transfer zum Saisonbeginn: Vollzug frühestens am' },
     'gf_role_swap_end' => { kind: :date, default: '02-28', source: 'SPO § 2',
                             label: 'Tausch Erst-/Zweitlizenz bis' },
+    'second_license_request_end' => { kind: :date, default: '02-28', source: 'LZO § 6.5',
+                                      label: 'Zweitlizenz-Antrag bis (#1063)' },
     'license_valid_until' => { kind: :date, default: '07-31', source: 'SPO § 2',
                                label: 'Spielerlizenz gültig bis (Saisonende)' },
     'secondary_club_valid_until' => { kind: :date, default: '07-31', source: 'SPO § 2',

@@ -10,6 +10,7 @@ class PlayersController < ApplicationController
   include CsvUploadValidation
   include ClubListAccess
   include PlayerMasterDataAccess
+  include GfSecondLicenseRequests
 
   skip_before_action :authenticate_user, only: %i[transfers_public stats]
   before_action :authenticate_public_request, only: %i[transfers_public stats]
@@ -241,6 +242,7 @@ class PlayersController < ApplicationController
       new_license.merge!(copy_target_attributes(copy_target))
       new_license[:guardian_email]   = guardian_email   if guardian_email
       new_license[:minor_consent_at] = minor_consent_at if minor_consent_at
+      gf_second_license_request!(player, new_license, team, league, guardian_email) # #1063
       # Die Sperr-Checks oben können via Lazy-Ablauf ein reload auslösen — Liste erneut absichern.
       player.licenses ||= []
       player.licenses << new_license
@@ -2177,30 +2179,5 @@ class PlayersController < ApplicationController
 
   def player_params
     params.require(:player).permit(:birthdate, :first_name, :last_name, :gender, :nation_id, :email)
-  end
-
-  # Setting.season_start_year statt eines eigenen Parsers: Vorher stand hier
-  # `seasons[...]['name'].split('/').first.to_i`, und das war doppelt anfällig.
-  # Bei einem blanken String unter der Saison liefert String#[]('name') still nil.
-  # Und `split('/').first` verlangt, dass der Name mit den Ziffern BEGINNT — bei
-  # „Saison 2026/27" ergibt `'Saison 2026'.to_i` eine 0. Genau diese Schreibweise
-  # kommt im Bestand vor (Setting.season_start_year nennt beide). In beiden Fällen
-  # fiel die Gültigkeit still auf das Kalenderjahr, die Lizenz war also ein Jahr zu
-  # kurz gültig und konnte im Genehmigungsmoment schon abgelaufen sein.
-  #
-  # Ohne lesbares Jahr bleibt es beim Kalenderjahr, aber nicht mehr stumm: Hier
-  # entstehen geschriebene Daten (`licenses[..]['valid_until']`), und ohne Signal
-  # erfährt niemand davon. Bewusst kein 422: Eine Fehlkonfiguration im Saisonnamen
-  # darf die Lizenzerteilung nicht blockieren, das wäre ein Betriebsausfall als
-  # Antwort auf einen Tippfehler.
-  def default_license_valid_until(season_id)
-    date = Setting.deadline_in_season('license_valid_until', season_id)
-    return date if date
-
-    if defined?(Sentry)
-      Sentry.capture_message("Lizenz-Gueltigkeit ohne Saisonjahr (season_id=#{season_id}), " \
-                             'faellt auf das Kalenderjahr zurueck')
-    end
-    Setting.deadline_date('license_valid_until', Date.current.year)
   end
 end

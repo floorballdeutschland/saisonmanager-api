@@ -224,7 +224,8 @@ module Admin
                      report_form_email_enabled requested_license_playable
                      team_info_editable_during_season
                      license_deadline license_request_cutoff express_request_cutoff
-                     logo banner_link_url]
+                     gf_quota_limit gf_quota_top_limit gf_quota_u19_not_counted gf_quota_u19_second_allowed
+                     logo banner_link_url] + [{ gf_quota_top_classes: [] }]
       # Den übergeordneten Verband darf nur die Bundesebene (um-)hängen, und zwar
       # ausdrücklich strenger als beim übrigen Schreibzugriff: siehe
       # #nationwide_state_association_manager?. Ein regional gescopter Admin darf
