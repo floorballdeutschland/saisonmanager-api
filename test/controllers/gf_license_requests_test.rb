@@ -292,6 +292,11 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
 
     get "/api/v2/user/teams/#{@team_a.id}/gf_quota"
     assert_response :forbidden
+
+    # Der Schalter steuert die Maske im Team-Lizenzwesen.
+    get "/api/v2/user/team/#{@team_b.id}/licenses"
+    assert_response :success
+    assert response.parsed_body['gf_requests_enabled']
   end
 
   test 'Einstellungen: Schalter und FD-Kontingent nur durch den Admin' do
