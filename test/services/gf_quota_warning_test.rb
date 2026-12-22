@@ -4,6 +4,7 @@ require 'test_helper'
 class GfQuotaWarningTest < ActiveSupport::TestCase
   setup do
     create(:setting, current_season_id: '18')
+    AgeClass.seed_defaults!
     @fd = create(:game_operation, :national)
     @lv = create(:game_operation)
     @bl1 = create(:league, game_operation: @fd, league_modus: 'league', league_class_id: '1fbl')

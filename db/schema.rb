@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_20_171000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_22_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -40,6 +40,17 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_171000) do
     t.bigint "blob_id", null: false
     t.string "variation_digest", null: false
     t.index ["blob_id", "variation_digest"], name: "index_active_storage_variant_records_uniqueness", unique: true
+  end
+
+  create_table "age_classes", force: :cascade do |t|
+    t.string "key", null: false, comment: "Erstes Wort von leagues.age_group, z. B. U19, Herren, Ü30"
+    t.string "kind", default: "none", null: false, comment: "born_from = Höchstalter („geboren ab“), born_until = Mindestalter („geboren bis“), none"
+    t.integer "years"
+    t.string "reference_day", default: "01-01", null: false, comment: "MM-DD im Jahr (Saisonstart − Jahre)"
+    t.integer "female_overage_years"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key"], name: "index_age_classes_on_key", unique: true
   end
 
   create_table "api_key_applications", force: :cascade do |t|
@@ -585,6 +596,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_171000) do
     t.string "league_category_name"
     t.string "stream_playlist"
     t.integer "minimum_age", comment: "Mindestalter in Jahren, tagesgenau am Tag der Lizenzbeantragung geprüft; nil = keine Untergrenze. Unabhängig vom Stichtag (deadline/before_deadline)."
+    t.boolean "age_limit_override", default: false, null: false
+    t.text "age_limit_override_reason"
     t.integer "female_overage_years", comment: "Overage-Regel: Spielerinnen (gender W) duerfen so viele Jahre aelter sein als der Stichtag \"geboren ab\" erlaubt; nil = keine Ausnahme. Nur bei before_deadline = false."
     t.bigint "league_ids_preround", default: [], null: false, array: true
     t.string "preround_transfer_scope"
@@ -1290,6 +1303,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_171000) do
     t.jsonb "referee_course_processes", default: {}, null: false, comment: "Schalter fuer die Kursprozesse: CSV-Import der Kursergebnisse und Kurse im System. Leer heisst Vorgabe (Import an, Kurse aus), siehe Setting.referee_course_processes."
     t.jsonb "deadlines", default: {}, null: false, comment: "Abweichende Fristen (api#1062); fehlender Schlüssel = Vorgabe"
     t.boolean "gf_role_mails_enabled", default: false, null: false
+    t.string "age_classes_from_season", comment: "Ab dieser Saison übernehmen Ligen die Grenzen der Altersklasse (#1064); leer = noch nicht"
   end
 
   create_table "state_association_checklist_items", force: :cascade do |t|

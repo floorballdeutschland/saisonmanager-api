@@ -9,7 +9,7 @@
 #   - Gezählt wird nach der gespeicherten Kombination (aktives Paar), nicht nach
 #     dem Lizenzstatus: Eine nur zurückgesetzte Lizenz gibt keinen Platz frei.
 #   - Nur Teams in FD-Ligen (Vorgaben der LZO FD); LV-Werte folgen mit #1063.
-#   - U19-Grenze: bis #1064 der häufigste U19-Stichtag der Saison.
+#   - U19-Grenze: aus der Altersklasse U19 der Saison (#1064).
 #
 # Die Erteilung bleibt möglich; die Maske zeigt die Warnung.
 class GfQuotaWarning
@@ -51,8 +51,8 @@ class GfQuotaWarning
   def counted_pairs(team)
     pairs = GfLicensePair.active.where(season_id: @pair.season_id, female: @pair.female, not_counted: false)
                          .where('erst_team_id = :id OR zweit_team_id = :id', id: team.id).to_a
-    birthdates = Player.where(id: pairs.map(&:player_id)).pluck(:id, :birthdate).to_h
-    pairs.reject { |p| u19_eligible?(birthdates[p.player_id]) }
+    people = Player.where(id: pairs.map(&:player_id)).pluck(:id, :birthdate, :gender).to_h { |id, *rest| [id, rest] }
+    pairs.reject { |p| u19_eligible?(*people[p.player_id]) }
   end
 
   def top_combination?(pair)
@@ -61,18 +61,12 @@ class GfQuotaWarning
     classes.sort == TOP_CLASSES
   end
 
-  def u19_eligible?(birthdate)
-    return false if birthdate.blank? || u19_deadline.nil?
+  # U19-spielberechtigt nach der Altersklasse U19 der Saison (#1064),
+  # einschließlich Overage für Spielerinnen.
+  def u19_eligible?(birthdate, gender = nil)
+    u19 = AgeClass.find_by(key: 'U19')
+    return false if birthdate.blank? || u19.nil? || u19.limits_for(@pair.season_id).nil?
 
-    birthdate.to_date >= u19_deadline
-  end
-
-  # Häufigster Stichtag („geboren ab“) der U19-Ligen der Saison.
-  def u19_deadline
-    return @u19_deadline if defined?(@u19_deadline)
-
-    @u19_deadline = League.where(season_id: @pair.season_id.to_s, before_deadline: false)
-                          .where('age_group ILIKE ?', 'U19%').where.not(deadline: nil)
-                          .pluck(:deadline).tally.max_by { |_, n| n }&.first
+    u19.eligible?(birthdate, @pair.season_id, gender)
   end
 end
