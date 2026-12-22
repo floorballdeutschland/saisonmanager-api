@@ -1338,7 +1338,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_171000) do
     t.boolean "coach_assignment_enabled", default: false, null: false, comment: "Reduzierter Ansetzungsmodus: die RSK setzt zusätzlich Schiedsrichtercoaches an. Wirkt nur bei Hauptschalter an und Personenebene aus."
     t.boolean "course_club_confirmation_required", default: false, null: false, comment: "Schiri-Kurse: Selbstanmeldungen (Portal, oeffentlich) mit Verein als Zahler muss der Verein bestaetigen, bevor sie einen Platz bekommen."
     t.string "license_deadline"
-    t.boolean "license_request_cutoff_enabled", default: false, null: false
+    t.string "license_request_cutoff"
+    t.string "express_request_cutoff"
     t.index ["parent_id"], name: "index_state_associations_on_parent_id"
   end
 

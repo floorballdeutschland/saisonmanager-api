@@ -89,7 +89,8 @@ class GfPlayability
   # --- Fristen (#1062 Teil B) ---------------------------------------------------
 
   def deadline_result(license, league, team)
-    fd_round_result(license, league) || release_result(license, league, team) || cutoff_result(license, league)
+    fd_round_result(license, league) || release_result(license, league, team) ||
+      cutoff_result(license, league, team)
   end
 
   # FD-Runde mit LV-Lizenzen (SPO § 23.16, LZO § 4.13/4.14): Antrag nach
@@ -126,32 +127,32 @@ class GfPlayability
                         'beantragt')
   end
 
-  # Antragsschluss vor dem Spieltag (LZO § 4.8): Antrag nach Mittwoch 23:59 Uhr
-  # vor dem Spieltag ist für diesen Spieltag nicht rechtzeitig, ein Expressantrag
-  # bis Freitag 12:00 Uhr schon. Nur mit Spieltag; im FD-Spielbetrieb immer, in
-  # Ligen eines Landesverbands nur, wenn er es eingestellt hat. Nur Hinweis.
-  def cutoff_result(license, league)
-    return nil if @at.nil? || !cutoff_applies?(league)
+  # Antragsschluss vor dem Spieltag (LZO § 4.8, LicenseRequestCutoffs): Ein
+  # Antrag nach dem Antragsschluss ist für diesen Spieltag nicht rechtzeitig,
+  # ein Expressantrag bis zum Express-Schluss schon. Nur mit Spieltag und nur,
+  # wo ein Antragsschluss gilt (FD-Spielbetrieb; Landesverband mit Wert). Nur
+  # Hinweis.
+  def cutoff_result(license, league, team)
+    return nil if @at.nil?
+
+    rules = LicenseRequestCutoffs.rules(league)
+    return nil unless rules&.request
 
     applied = License.application_time(license, licenses: @player.licenses)
     return nil if applied.nil? || applied > @at
 
     game_date = @at.in_time_zone(SettingDeadlines::BERLIN).to_date
-    cutoff = Setting.cutoff_before('license_request_cutoff', game_date)
-    return nil if applied <= cutoff
-    return nil if original(license)['express'].present? &&
-                  applied <= Setting.cutoff_before('express_request_cutoff', game_date)
+    return nil if applied <= LicenseRequestCutoffs.request_cutoff(rules, game_date)
+    return nil if original(license)['express'].present? && applied <= express_cutoff_for(rules, team, game_date)
 
     Result.new(code: 'request_after_cutoff',
-               message: "Antrag nach Antragsschluss (#{Setting.weekday_time_text('license_request_cutoff')}) – " \
+               message: "Antrag nach Antragsschluss (#{Setting.weekday_time_value_text(rules.request)}) – " \
                         'für diesen Spieltag nicht rechtzeitig')
   end
 
-  def cutoff_applies?(league)
-    go = league.game_operation
-    return true if go&.national?
-
-    go&.state_association&.effective_license_request_cutoff_enabled.present?
+  def express_cutoff_for(rules, team, game_date)
+    start = LicenseRequestCutoffs.first_start_on(team, game_date)
+    LicenseRequestCutoffs.express_cutoff(rules, game_date, start)
   end
 
   def lv_license?(license)

@@ -48,9 +48,9 @@ module SettingDeadlines
                           label: 'Freigabe für den FD-Spielbetrieb: Antrag bis' },
     # --- Wochentag und Uhrzeit vor dem Spieltag ---------------------------
     'license_request_cutoff' => { kind: :weekday_time, default: '3-23:59', source: 'LZO § 4.8',
-                                  label: 'Antragsschluss vor dem Spieltag (FD-Spielbetrieb)' },
+                                  label: 'Antragsschluss vor dem Spieltag (FD-Spielbetrieb; LV in der Verbandsmaske)' },
     'express_request_cutoff' => { kind: :weekday_time, default: '5-12:00', source: 'LZO § 4.8, GBO',
-                                  label: 'Express-Antrag bis vor dem Spieltag' },
+                                  label: 'Express-Antrag bis vor dem Spieltag (FD-Spielbetrieb; LV in der Verbandsmaske)' },
     # --- Dauern ----------------------------------------------------------
     'license_grace_period_hours' => { kind: :duration, unit: :hours, default: 1, source: 'GBO',
                                       label: 'Karenzzeit Lizenzantrag (kostenfrei zurückziehen)' },

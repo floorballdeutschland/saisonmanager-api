@@ -166,9 +166,10 @@ module Admin
       StateAssociation::INHERITED_SETTINGS.index_with { |setting| flipped_value(setting) }
     end
 
-    # Bis auf das Ende der Lizenzierung (Text "MM-DD", #1062 Teil B) sind alle
-    # Einstellungen Schalter.
-    STRING_SETTINGS = { license_deadline: '03-31' }.freeze
+    # Bis auf die Fristen (Texte, #1062 Teil B) sind alle Einstellungen
+    # Schalter.
+    STRING_SETTINGS = { license_deadline: '03-31', license_request_cutoff: '3-23:59',
+                        express_request_cutoff: '5-12:00' }.freeze
 
     def flipped_value(setting)
       STRING_SETTINGS.fetch(setting.to_sym) { !default_for(setting) }

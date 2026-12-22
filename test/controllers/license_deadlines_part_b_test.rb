@@ -90,6 +90,19 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
     sa.license_deadline = ''
     assert sa.valid?
     assert_nil sa.license_deadline
+
+    sa.license_request_cutoff = 'Mi 23:59'
+    assert_not sa.valid?
+    sa.license_request_cutoff = '3-23:59'
+    sa.express_request_cutoff = '24 Stunden'
+    assert_not sa.valid?
+    %w[5-12:00 24h].each do |value|
+      sa.express_request_cutoff = value
+      assert sa.valid?, value
+    end
+    sa.express_request_cutoff = ''
+    sa.valid?
+    assert_nil sa.express_request_cutoff, 'leer = bis Spielbeginn'
   end
 
   # --- Tauschfrist am Eingangsdatum ---------------------------------------------
@@ -191,9 +204,61 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
 
     lv_player = create(:player, with_licenses: [{ team: @team_lv, created_at: '2026-03-12T08:00:00+01:00' }])
     assert_nil GfPlayability.check(lv_player, lic(lv_player, @team_lv), @rl, @team_lv, at:), 'LV ohne Einstellung'
-    @lv.state_association.update!(license_request_cutoff_enabled: true)
+    @lv.state_association.update!(license_request_cutoff: '4-18:00')
+    result = GfPlayability.check(lv_player, lic(lv_player, @team_lv), @rl, @team_lv, at:)
+    assert_nil result, 'LV-Wert Do 18:00: Antrag Do 08:00 ist rechtzeitig'
+    @lv.state_association.update!(license_request_cutoff: '3-23:59')
+    result = GfPlayability.check(lv_player, lic(lv_player, @team_lv), @rl, @team_lv, at:)
+    assert_equal 'request_after_cutoff', result.code
+    assert_match(/Mi 23:59 Uhr/, result.message)
+  end
+
+  test 'Landesverband: Express ohne Wert bis Spielbeginn, mit Stunden vor Spielbeginn' do
+    @lv.state_association.update!(license_request_cutoff: '3-23:59')
+    day = create(:game_day, league: @rl, date: '2026-03-14')
+    create(:game, game_day: day, home_team: @team_lv, guest_team: create(:team, league: @rl), start_time: '14:00')
+    at = GfPlayability.end_of_game_day('2026-03-14')
+    express = create(:player, with_licenses: [{ team: @team_lv, created_at: '2026-03-14T11:00:00+01:00' }])
+    express.licenses.first['express'] = true
+    normal = create(:player, with_licenses: [{ team: @team_lv, created_at: '2026-03-14T11:00:00+01:00' }])
+
+    assert_nil GfPlayability.check(express, express.licenses.first, @rl, @team_lv, at:), 'Express bis Spielbeginn'
+    assert_equal 'request_after_cutoff', GfPlayability.check(normal, lic(normal, @team_lv), @rl, @team_lv, at:).code
+
+    @lv.state_association.update!(express_request_cutoff: '6h')
     assert_equal 'request_after_cutoff',
-                 GfPlayability.check(lv_player, lic(lv_player, @team_lv), @rl, @team_lv, at:).code
+                 GfPlayability.check(express, express.licenses.first, @rl, @team_lv, at:).code,
+                 'Express 11:00 Uhr, Schluss 6 Stunden vor 14:00 Uhr'
+  end
+
+  test 'Landesverband ohne Express-Schluss: Expressantrag bis kurz vor dem Spiel möglich' do
+    sa = @lv.state_association
+    sa.update!(express_license_enabled: true, sbk_email: 'sbk-lv@example.org')
+    day = create(:game_day, league: @rl, date: '2026-02-14')
+    create(:game, game_day: day, home_team: @team_lv, guest_team: create(:team, league: @rl), start_time: '14:00')
+    login_as(@sbk_lv)
+    travel_to(Time.find_zone('Europe/Berlin').local(2026, 2, 14, 13, 30)) do
+      request_license(club_player, @team_lv, express: true)
+      assert_response :success
+
+      get "/api/v2/user/team/#{@team_lv.id}/licenses"
+      cutoff = response.parsed_body['license_request_cutoff']
+      assert_nil cutoff['cutoff'], 'LV ohne Antragsschluss'
+      assert_equal 'bis Spielbeginn', cutoff['express_text']
+      assert_not cutoff['after_express_cutoff']
+    end
+
+    sa.update!(express_request_cutoff: '5-12:00')
+    travel_to(Time.find_zone('Europe/Berlin').local(2026, 2, 14, 9)) do
+      login_as(@sbk_lv)
+      player = club_player
+      request_license(player, @team_lv, express: true)
+      assert_response :unprocessable_entity
+      assert_match(/Bitte als normalen Antrag stellen/, response.parsed_body['message'])
+
+      request_license(player, @team_lv)
+      assert_response :success, 'als normaler Antrag geht er weiter'
+    end
   end
 
   test 'Express nach Freitag 12:00 Uhr vor dem nächsten Spieltag abgewiesen, Antragsformular nennt die Fristen' do
