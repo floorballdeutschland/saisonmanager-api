@@ -47,7 +47,20 @@ class GfRoleAssignment
     return restore_after_reset(pair, license, requested_role) if pair&.includes_license?(license_id(license))
     return third_license_message if pair || others.size > 1
 
+    # Zweitlizenz-Antrag im SM (#1063): Die Rolle kommt aus dem Antrag und wird
+    # wirksam, sobald beide Lizenzen erteilt sind, egal in welcher Reihenfolge.
+    request = second_license_request(license)
+    if request
+      blocked = second_license_request_blocked(request, license)
+      return blocked if blocked
+
+      requested_role = request.role_for(license_id(license))
+      close_second_license_request(request, license)
+    end
+
     if others.empty?
+      return nil if request
+
       return requested_role ? 'Die einzige Ligalizenz im Wettbewerb trägt keine Erst-/Zweitlizenz.' : nil
     end
 
@@ -162,9 +175,23 @@ class GfRoleAssignment
       # entscheidet der Spielbetrieb der Lizenz (gf_role_editable).
       gf_authority_permitted: authority ? GfRoleAuthority.permitted?(ph, authority) : nil,
       gf_may_swap: in_pair && approved_self ? swap_blocked_reason(pair, season_id, female, check_form: false).nil? : false,
-      # Tausch durch die SBK nur mit Eingangsdatum des Formulars (#1062 Teil B).
-      gf_swap_form_required: !admin?
+      # Tausch durch die SBK nur mit Eingangsdatum des Formulars (#1062 Teil B);
+      # mit dem Tauschantrag im SM (#1063) entfällt beides.
+      gf_swap_form_required: !admin? && !GfLicenseRequest.enabled?,
+      gf_requests_enabled: GfLicenseRequest.enabled?
     }.merge(correction_flags(license, in_pair ? pair : nil, season_id, female))
+      .merge(request_flags(license, pair))
+  end
+
+  # Zweitlizenz-Antrag (#1063): Rolle aus dem Antrag statt Auswahl bei der
+  # Erteilung, Stand der Zustimmungen.
+  def request_flags(license, pair)
+    request = pair.nil? && second_license_request(license)
+    return {} unless request
+
+    role = request.role_for(license_id(license))
+    { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
+      gf_request: request.as_summary_json.slice(:id, :kind, :status, :status_label, :requested_role, :consents) }
   end
 
   # Korrektur (#1061): Frist, Grund einer Sperre, nächstes Spiel und der Verlauf
@@ -236,6 +263,8 @@ class GfRoleAssignment
   # der Tausch selbst.
   def swap_blocked_reason(pair, season_id, female, check_form: true)
     return nil if admin?
+    # Mit dem Tauschantrag im SM (#1063) tauscht die SBK nicht mehr direkt.
+    return 'Ein Tausch läuft über den Tauschantrag des Vereins im Saisonmanager.' if GfLicenseRequest.enabled?
 
     unless authority_permitted?(pair)
       return "Den Tausch nimmt die zuständige SBK vor: #{authority_label(pair)}."
@@ -267,6 +296,32 @@ class GfRoleAssignment
 
     "Das Tauschformular ging nach der Tauschfrist ein (#{Setting.deadline_label('gf_role_swap_end')}). " \
       'Ein Tausch ist nur noch durch die FD-Administration möglich.'
+  end
+
+  # Offener oder erteilter Zweitlizenz-Antrag zu dieser Lizenz (#1063).
+  def second_license_request(license)
+    return nil if player.new_record?
+
+    GfLicenseRequest.for_license(player.id, license_id(license))
+  end
+
+  # Die neue Lizenz erst erteilen, wenn alle Zustimmungen vorliegen; das
+  # Kontingent wird nachgeprüft. Admin darf übergehen.
+  def second_license_request_blocked(request, license)
+    return nil if admin? || request.license_id.to_s != license_id(license).to_s || !request.open?
+    unless request.status == 'ready'
+      return "Der Zweitlizenz-Antrag ist noch nicht vollständig. Es fehlt: #{request.missing_text}."
+    end
+
+    flow = GfLicenseRequestFlow.new(player, user:, ph:)
+    flow.quota_reasons(request.team, request.existing_team, request.season_id, exclude_request_id: request.id).first
+  end
+
+  def close_second_license_request(request, license)
+    return unless request.open? && request.license_id.to_s == license_id(license).to_s
+
+    license.delete(GfLicenseRequest::LICENSE_KEY)
+    request.close!('approved', by: user&.id)
   end
 
   def swap_form_date

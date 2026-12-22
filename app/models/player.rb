@@ -2,6 +2,7 @@ class Player < ApplicationRecord
   include PlayerUnmerging
   include PlayerLicenseIds
   include PlayerGfRoles
+  include PlayerGfLicenseRequests
   include PlayerLicenseCopies
 
   has_paper_trail

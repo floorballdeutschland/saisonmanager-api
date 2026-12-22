@@ -1,0 +1,159 @@
+# Zweitlizenz- und Tauschanträge für Vereine (VM/TM) und das Kontingent auf der
+# Teamseite (#1063).
+class GfLicenseRequestsController < ApplicationController
+  include LicenseAccessScope
+
+  before_action :require_enabled, except: %i[team_quota]
+
+  # GET user/gf_license_requests
+  # Eigene Anträge (antragstellender Verein bzw. Mannschaft) und Zustimmungen,
+  # die beim eigenen Verein ausstehen.
+  def index
+    requests = GfLicenseRequest.includes(:consents, :player).where(season_id: Setting.current_season_id.to_i)
+    requests = requests.where(status: GfLicenseRequest::OPEN_STATUSES) unless params[:all] == 'true'
+    visible = requests.order(created_at: :desc).select { |r| visible?(r) }
+    render json: visible.map { |r| request_json(r) }
+  end
+
+  # GET user/players/:id/gf_second_license_check?team_id=
+  def second_license_check
+    team = Team.find(params[:team_id])
+    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_manage_team?(ph, team)
+
+    team, league, = license_request_target(team)
+    player = Player.find(params[:id])
+    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    render json: flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
+  end
+
+  # POST user/gf_license_requests/swap { player_id, license_id, team_id }
+  def create_swap
+    team = Team.find(params[:team_id])
+    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_manage_team?(ph, team)
+
+    request = nil
+    error = nil
+    Player.transaction do
+      player = Player.lock.find(params[:player_id])
+      license = player.license_by_id(params[:license_id])
+      flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+      error = license ? flow.swap_blocked_reason(license, team.main_round_team) : 'Lizenz nicht gefunden.'
+      request = flow.create_swap_request!(license, team.main_round_team, guardian_email: params[:guardian_email]) unless error
+    end
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    GfLicenseRequestNotifier.created(request)
+    render json: request_json(request.reload)
+  end
+
+  # POST user/gf_license_requests/:id/withdraw
+  def withdraw
+    request = GfLicenseRequest.find(params[:id])
+    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless requester?(request)
+    return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless request.open?
+
+    flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
+    ActiveRecord::Base.transaction { flow.refuse!(request, 'vom Verein zurückgezogen', status: 'withdrawn') }
+    render json: request_json(request.reload)
+  end
+
+  # POST user/gf_license_consents/:id/decide { given: true|false, reason }
+  def decide_club_consent
+    consent = GfLicenseConsent.find(params[:id])
+    unless %w[home_club other_club].include?(consent.party) && club_consent_allowed?(consent)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+
+    decide(consent, ActiveModel::Type::Boolean.new.cast(params[:given]), via: 'sm')
+  end
+
+  # POST user/gf_license_consents/:id/upload (multipart: file)
+  # Rückfallweg ohne Mail-Adresse: Der antragstellende Verein lädt die
+  # unterschriebene Zustimmung der Person hoch.
+  def upload_person_consent
+    consent = GfLicenseConsent.find(params[:id])
+    request = consent.gf_license_request
+    unless consent.party == 'person' && requester?(request)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+    return render json: { message: 'Bitte die unterschriebene Zustimmung hochladen.' }, status: :unprocessable_entity unless params[:file].respond_to?(:read)
+
+    consent.document.attach(params[:file])
+    decide(consent, true, via: 'upload')
+  end
+
+  # GET user/teams/:id/gf_quota
+  def team_quota
+    team = Team.find(params[:id])
+    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_manage_team?(ph, team)
+
+    render json: GfQuota.new(team).summary
+  end
+
+  private
+
+  def ph
+    @ph ||= current_user.permission_hash
+  end
+
+  def require_enabled
+    return if GfLicenseRequest.enabled?
+
+    render json: { message: 'Der Zweitlizenz- und Tauschantrag im Saisonmanager ist nicht eingeschaltet.' },
+           status: :unprocessable_entity
+  end
+
+  def decide(consent, given, via:)
+    error = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: current_user, ph:)
+                                .decide_consent!(consent, given, via:, reason: params[:reason])
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    render json: request_json(consent.gf_license_request.reload)
+  end
+
+  def license_request_target(team)
+    main = team.stored_main_round_team
+    [main, main.league]
+  end
+
+  def request_teams(request)
+    Team.where(id: [request.team_id, request.existing_team_id].compact).to_a
+  end
+
+  def requester?(request)
+    return true if ph[:admin].present?
+
+    team = Team.find_by(id: request.team_id)
+    requesting = request.swap? ? request_teams(request) : [team].compact
+    requesting.any? { |t| may_manage_team?(ph, t) && t.all_club_ids.include?(request.requesting_club_id) } ||
+      Array(ph[:vm]).include?(request.requesting_club_id)
+  end
+
+  def club_consent_allowed?(consent)
+    return true if ph[:admin].present?
+    return true if Array(ph[:vm]).include?(consent.club_id)
+
+    request_teams(consent.gf_license_request).any? do |t|
+      Array(ph[:tm]).include?(t.id) && t.all_club_ids.include?(consent.club_id)
+    end
+  end
+
+  def visible?(request)
+    return true if ph[:admin].present?
+    return true if requester?(request)
+
+    request.consents.any? { |c| %w[home_club other_club].include?(c.party) && club_consent_allowed?(c) }
+  end
+
+  def request_json(request)
+    request.as_summary_json.merge(
+      may_withdraw: request.open? && requester?(request),
+      consents: request.consents.sort_by(&:id).map do |c|
+        c.as_summary_json.merge(
+          may_decide: c.status == 'pending' && %w[home_club other_club].include?(c.party) && club_consent_allowed?(c),
+          may_upload: c.status == 'pending' && c.party == 'person' && requester?(request)
+        )
+      end
+    )
+  end
+end

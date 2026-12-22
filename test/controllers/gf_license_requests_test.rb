@@ -1,0 +1,354 @@
+require 'test_helper'
+
+# Zweitlizenz- und Tauschantrag im SM (#1063): Schalter, Vorabprüfung,
+# Zustimmungen, Erteilung in beliebiger Reihenfolge, Kontingent mit
+# Reservierung, U19, zweiter Spielbetrieb, Umwandlung, Verfall, Tausch.
+class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
+  include ActionMailer::TestHelper
+
+  setup do
+    travel_to(Time.zone.local(2025, 11, 3, 12))
+    create(:setting, current_season_id: '18')
+    Setting.current.update!(gf_license_requests_enabled: true)
+    Setting.flush_current_cache
+    AgeClass.seed_defaults!
+    @sa = create(:state_association, sbk_email: 'sbk-lv@example.org')
+    @go = create(:game_operation, state_association: @sa)
+    @club_a = create(:club, game_operation: @go)
+    @club_b = create(:club, game_operation: @go)
+    @rl = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'rl')
+    @vl = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'vl')
+    @team_a = create(:team, league: @rl, club: @club_a, name: 'Team A')
+    @team_b = create(:team, league: @vl, club: @club_b, name: 'Team B')
+    @admin = create(:user, :admin)
+    @sbk = create(:user, :sbk_scoped, game_operation_id: @go.id)
+    @vm_a = create(:user, :vm, club_id: @club_a.id)
+    @vm_b = create(:user, :vm, club_id: @club_b.id)
+  end
+
+  def login_as(user)
+    post '/api/v2/login', params: { username: user.user_name, password: 'password123' }, as: :json
+    assert_response :success
+  end
+
+  def member(status_a: License::APPROVED, **attrs)
+    create(:player, email: 'person@example.org',
+                    clubs: [{ 'club_id' => @club_a.id, 'home_club' => true, 'created_at' => 1.year.ago.iso8601 },
+                            { 'club_id' => @club_b.id, 'home_club' => false, 'created_at' => 1.month.ago.iso8601 }],
+                    with_licenses: [{ team: @team_a, status: status_a }], **attrs)
+  end
+
+  def lic(player, team)
+    player.reload.licenses.find { |l| l['team_id'].to_i == team.id }
+  end
+
+  def request_second(player, team = @team_b, role: 'zweitlizenz')
+    post "/api/v2/user/players/#{player.id}/request_license",
+         params: { team_id: team.id, gf_requested_role: role }.compact, as: :json
+  end
+
+  def approve(player, team)
+    travel 1.second
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: lic(player, team)['id'], license_status_id: License::APPROVED }, as: :json
+  end
+
+  def give_all_club_and_person_consents(request)
+    request.consents.reload.each do |consent|
+      next if consent.party == 'game_operation'
+
+      GfLicenseRequestFlow.new(request.player, user: @admin, ph: { admin: [0] }).decide_consent!(consent, true)
+    end
+    request.reload
+  end
+
+  test 'Schalter aus: normaler Antrag ohne Zweitlizenz-Antrag' do
+    Setting.current.update!(gf_license_requests_enabled: false)
+    Setting.flush_current_cache
+    player = member
+    login_as(@vm_b)
+    request_second(player, role: nil)
+    assert_response :success
+    assert_equal 0, GfLicenseRequest.count
+  end
+
+  test 'Antrag: Rolle Pflicht, Zustimmungen ohne doppelte, nicht spielberechtigt, SBK erst nach Zustimmungen' do
+    player = member
+    login_as(@vm_b)
+    request_second(player, role: nil)
+    assert_response :unprocessable_entity
+    assert_match(/Erst- oder Zweitlizenz/, response.parsed_body['message'])
+
+    get "/api/v2/user/players/#{player.id}/gf_second_license_check", params: { team_id: @team_b.id }
+    assert_response :success
+    assert response.parsed_body['second_license']
+    assert_empty response.parsed_body['blocked']
+
+    request_second(player)
+    assert_response :success
+    assert_enqueued_email_with GfLicenseRequestMailer, :person_consent, args: [GfLicenseRequest.sole.consents.find_by(party: 'person')]
+    request = GfLicenseRequest.sole
+    assert_equal 'pending_consents', request.status
+    assert_equal %w[home_club person], request.consents.map(&:party).sort
+    assert_equal request.id, lic(player, @team_b)[GfLicenseRequest::LICENSE_KEY]
+    result = GfPlayability.check(player.reload, lic(player, @team_b), @vl, @team_b)
+    assert_equal 'gf_second_license_pending', result.code
+
+    login_as(@sbk)
+    approve(player, @team_b)
+    assert_response :unprocessable_entity
+    assert_match(/noch nicht vollständig/, response.parsed_body['message'])
+
+    login_as(@vm_a)
+    home = request.consents.find_by(party: 'home_club')
+    post "/api/v2/user/gf_license_consents/#{home.id}/decide", params: { given: true }, as: :json
+    assert_response :success
+
+    person = request.consents.find_by(party: 'person')
+    token = person.issue_token!
+    get '/api/v2/public/gf_consent', params: { token: }
+    assert_response :success
+    assert_equal 'Team B', response.parsed_body['team_name']
+    post '/api/v2/public/gf_consent', params: { token:, decision: 'approve' }, as: :json
+    assert_response :success
+    assert_equal 'ready', request.reload.status
+
+    login_as(@sbk)
+    approve(player, @team_b)
+    assert_response :success
+    assert_equal 'approved', request.reload.status
+    assert_equal 'zweitlizenz', lic(player, @team_b)['gf_role']
+    assert_equal 'erstlizenz', lic(player, @team_a)['gf_role']
+    assert_nil lic(player, @team_b)[GfLicenseRequest::LICENSE_KEY]
+    assert_equal %w[assign], GfLicensePair.active_for(player.id, 18, false).events.map(&:kind)
+  end
+
+  test 'Reihenfolge egal: neue Lizenz zuerst erteilt, Rolle wirkt mit der bestehenden' do
+    player = member(status_a: License::REQUESTED)
+    login_as(@vm_b)
+    request_second(player, role: 'erstlizenz')
+    assert_response :success
+    give_all_club_and_person_consents(GfLicenseRequest.sole)
+
+    login_as(@sbk)
+    approve(player, @team_b)
+    assert_response :success
+    assert_nil lic(player, @team_b)['gf_role'], 'einzige Ligalizenz ohne Rolle'
+
+    approve(player, @team_a)
+    assert_response :success
+    assert_equal 'erstlizenz', lic(player, @team_b)['gf_role']
+    assert_equal 'zweitlizenz', lic(player, @team_a)['gf_role']
+    assert_equal 0, player.reload.gf_swap_count(18, false)
+  end
+
+  test 'Kontingent mit Reservierung: der frühere Antrag hält den Platz' do
+    @sa.update!(gf_quota_limit: 1)
+    first = member
+    second = member
+    login_as(@vm_b)
+    request_second(first)
+    assert_response :success
+    request_second(second)
+    assert_response :unprocessable_entity
+    assert_match(/Kontingent erreicht/, response.parsed_body['message'])
+
+    post "/api/v2/user/gf_license_requests/#{GfLicenseRequest.sole.id}/withdraw", as: :json
+    assert_response :success
+    assert_equal License::DENIED, License.current_status_id(lic(first, @team_b))
+    assert License.free_rejection?(lic(first, @team_b))
+
+    request_second(second)
+    assert_response :success
+  end
+
+  test 'Kind-LV erbt das Kontingent vom Verbund' do
+    @sa.update!(gf_quota_limit: 0)
+    child = create(:state_association, parent: @sa)
+    go_child = create(:game_operation, state_association: child)
+    league = create(:league, game_operation: go_child, league_modus: 'league', league_class_id: 'll')
+    team = create(:team, league:, club: @club_b)
+    assert_equal 0, GfQuota.rules_for(team).limit
+  end
+
+  test 'U19: Zweitlizenz nicht erlaubt, wenn ein Spielbetrieb sie ausschließt' do
+    @sa.update!(gf_quota_u19_second_allowed: false)
+    player = member(birthdate: '2008-03-01')
+    login_as(@vm_b)
+    request_second(player)
+    assert_response :unprocessable_entity
+    assert_match(/U19/, response.parsed_body['message'])
+  end
+
+  test 'zweiter Spielbetrieb: SBK entscheidet nach den Vereinen, Ablehnung beendet den Antrag kostenfrei' do
+    sa2 = create(:state_association, sbk_email: 'sbk-2@example.org')
+    go2 = create(:game_operation, state_association: sa2)
+    league = create(:league, game_operation: go2, league_modus: 'league', league_class_id: 'rl')
+    team_c = create(:team, league:, club: @club_b, name: 'Team C')
+    sbk2 = create(:user, :sbk_scoped, game_operation_id: go2.id)
+    player = member
+    login_as(@vm_b)
+    request_second(player, team_c)
+    assert_response :success
+    request = GfLicenseRequest.sole
+    sbk_consent = request.consents.find_by(party: 'game_operation')
+    assert_equal @go.id, sbk_consent.game_operation_id, 'SBK der bestehenden Lizenz'
+
+    login_as(@sbk)
+    post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide", params: { given: true }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/sobald Person und Vereine/, response.parsed_body['message'])
+
+    give_all_club_and_person_consents(request)
+    login_as(sbk2)
+    get '/api/v2/admin/gf_license_requests'
+    ids = response.parsed_body.map { |r| r['id'] }
+    assert_equal [request.id], ids
+    post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide", params: { given: true }, as: :json
+    assert_response :forbidden
+
+    login_as(@sbk)
+    post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide", params: { given: false, reason: 'Kontingent LV' },
+                                                                      as: :json
+    assert_response :success
+    assert_equal 'rejected', request.reload.status
+    assert License.free_rejection?(lic(player, team_c))
+  end
+
+  test 'bestehende Lizenz endet: Zweitlizenz-Antrag wird normaler Antrag' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+
+    login_as(@admin)
+    travel 1.second
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: lic(player, @team_a)['id'], license_status_id: License::DELETED, reason: 'Fehler' },
+         as: :json
+    assert_response :success
+    assert_equal 'converted', request.reload.status
+    assert_nil lic(player, @team_b)[GfLicenseRequest::LICENSE_KEY]
+    assert_equal License::REQUESTED, License.current_status_id(lic(player, @team_b))
+  end
+
+  test 'Verfall nach der eingestellten Frist gibt den Platz frei' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    assert_in_delta 14.days.from_now, request.expires_at, 1.minute
+
+    travel 15.days
+    expired = GfLicenseRequestFlow.expire_due!
+    assert_equal [request.id], expired.map(&:id)
+    assert_equal 'expired', request.reload.status
+    assert_equal License::DENIED, License.current_status_id(lic(player, @team_b))
+  end
+
+  test 'Tausch: SBK tauscht nicht mehr direkt; Antrag mit Zustimmungen und SBK, dann getauscht' do
+    player = create(:player, email: 'person@example.org',
+                             clubs: [{ 'club_id' => @club_a.id, 'home_club' => true,
+                                       'created_at' => 1.year.ago.iso8601 }],
+                             with_licenses: [{ team: @team_a, gf_role: 'erstlizenz' },
+                                             { team: @team_b, gf_role: 'zweitlizenz' }])
+    GfRoleAssignment.new(player, user: @admin, ph: { admin: [0] }).send(:adopt_legacy_pair, 18, false)
+
+    login_as(@sbk)
+    post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
+         params: { license_id: lic(player, @team_a)['id'], gf_role: 'zweitlizenz' }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/Tauschantrag/, response.parsed_body['message'])
+
+    login_as(@vm_b)
+    post '/api/v2/user/gf_license_requests/swap',
+         params: { player_id: player.id, license_id: lic(player, @team_b)['id'], team_id: @team_b.id }, as: :json
+    assert_response :success
+    request = GfLicenseRequest.sole
+    assert_equal %w[game_operation home_club person], request.consents.map(&:party).sort
+
+    give_all_club_and_person_consents(request)
+    login_as(@sbk)
+    sbk_consent = request.consents.find_by(party: 'game_operation')
+    post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide", params: { given: true }, as: :json
+    assert_response :success
+    assert_equal 'approved', request.reload.status
+    assert_equal 'erstlizenz', lic(player, @team_b)['gf_role']
+    assert_equal 1, player.reload.gf_swap_count(18, false)
+  end
+
+  test 'Teamseite: Stand des Kontingents für das eigene Team' do
+    @sa.update!(gf_quota_limit: 6)
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+
+    get "/api/v2/user/teams/#{@team_b.id}/gf_quota"
+    assert_response :success
+    body = response.parsed_body
+    assert_equal 6, body['limit']
+    assert_equal 1, body['used']
+    assert(body['persons'].first['reserved'])
+
+    get "/api/v2/user/teams/#{@team_a.id}/gf_quota"
+    assert_response :forbidden
+
+    # Der Schalter steuert die Maske im Team-Lizenzwesen.
+    get "/api/v2/user/team/#{@team_b.id}/licenses"
+    assert_response :success
+    assert response.parsed_body['gf_requests_enabled']
+  end
+
+  test 'Einstellungen: Schalter und FD-Kontingent nur durch den Admin' do
+    login_as(@sbk)
+    get '/api/v2/admin/settings/gf_requests'
+    assert_response :success
+    assert_equal 6, response.parsed_body['gf_quota_limit']
+    put '/api/v2/admin/settings/gf_requests', params: { gf_quota_limit: 5 }, as: :json
+    assert_response :forbidden
+
+    login_as(@admin)
+    put '/api/v2/admin/settings/gf_requests',
+        params: { gf_license_requests_enabled: false, gf_quota_limit: '', gf_quota_top_classes: %w[1FBL] }, as: :json
+    assert_response :success
+    assert_not GfLicenseRequest.enabled?
+    assert_nil Setting.current.gf_quota_limit
+    assert_equal %w[1fbl], Setting.current.gf_quota_top_classes
+  end
+
+  test 'ohne Mail-Adresse: Verein lädt die Zustimmung der Person hoch; Admin bricht ab' do
+    player = member(email: nil)
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    person = request.consents.find_by(party: 'person')
+    assert_nil person.email
+
+    file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4'), 'application/pdf', original_filename: 'z.pdf')
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
+    assert_response :success
+    assert_equal 'upload', person.reload.via
+    assert person.document.attached?
+
+    login_as(@sbk)
+    post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: 'x' }, as: :json
+    assert_response :forbidden
+    login_as(@admin)
+    post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: 'Doppelt' }, as: :json
+    assert_response :success
+    assert_equal 'rejected', request.reload.status
+  end
+
+  test 'Teilgrenze: Kombinationen in den gewählten Ligaklassen' do
+    @sa.update!(gf_quota_limit: 6, gf_quota_top_limit: 0, gf_quota_top_classes: %w[rl vl])
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    assert_response :unprocessable_entity
+    assert_match(/Teilkontingent/, response.parsed_body['message'])
+
+    @sa.update!(gf_quota_top_classes: %w[rl])
+    request_second(player)
+    assert_response :success
+  end
+end

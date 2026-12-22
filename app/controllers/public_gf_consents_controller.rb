@@ -1,0 +1,45 @@
+# Bestätigungsseite der Person (bzw. Erziehungsberechtigten) zum Zweitlizenz-
+# oder Tauschantrag (#1063). GET zeigt nur, worum es geht (Mail-Scanner rufen
+# Links vorab ab); erst POST entscheidet.
+class PublicGfConsentsController < ApplicationController
+  skip_before_action :authenticate_user
+
+  # GET public/gf_consent?token=
+  def show
+    consent = find_consent
+    return render json: { message: 'Der Link ist ungültig oder abgelaufen.' }, status: :not_found unless consent
+
+    request = consent.gf_license_request
+    render json: {
+      kind: request.kind, kind_label: GfLicenseRequestMailer::KIND_LABELS[request.kind],
+      player_name: "#{request.player.first_name} #{request.player.last_name}",
+      competition: request.female ? 'Großfeld Damen' : 'Großfeld Herren',
+      team_name: request.team&.name, league_name: request.team&.league&.name,
+      existing_team_name: request.existing_team&.name, existing_league_name: request.existing_team&.league&.name,
+      requested_role: request.requested_role, open: request.open?,
+      expires_at: request.expires_at&.iso8601
+    }
+  end
+
+  # POST public/gf_consent { token, decision: approve|reject }
+  def decide
+    consent = find_consent
+    return render json: { message: 'Der Link ist ungültig oder abgelaufen.' }, status: :not_found unless consent
+    unless %w[approve reject].include?(params[:decision])
+      return render json: { message: 'Ungültige Entscheidung.' }, status: :unprocessable_entity
+    end
+
+    error = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: nil, ph: {})
+                                .decide_consent!(consent, params[:decision] == 'approve', via: 'link')
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    render json: { success: true, decision: params[:decision] }
+  end
+
+  private
+
+  def find_consent
+    consent = GfLicenseConsent.find_by_token(params[:token])
+    consent if consent&.party == 'person' && consent.status == 'pending'
+  end
+end

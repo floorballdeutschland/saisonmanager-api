@@ -716,6 +716,9 @@ class ClubsController < ApplicationController
     express_league = team.express_license_league
     result[:express_license_enabled] = express_league.present?
     result[:express_license_league] = express_league && { id: express_league.id, name: express_league.name }
+    # Zweitlizenz- und Tauschantrag im SM (#1063): steuert Vorabprüfung,
+    # Kontingent-Box und „Tausch beantragen“ im Team-Lizenzwesen.
+    result[:gf_requests_enabled] = GfLicenseRequest.enabled?
     result.merge!(license_deadline_hints(team))
     # Elternzustimmung: wird pro Liga über das Flag parental_consent_required
     # gesteuert. Das Flag steuert den Datenschutz-Block im Antragsformular;

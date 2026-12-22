@@ -1,0 +1,64 @@
+# Eine Zustimmung zu einem Zweitlizenz- oder Tauschantrag (#1063): Person (bei
+# Minderjährigen die Erziehungsberechtigten, per Link), Stammverein, anderer
+# Verein, SBK eines zweiten Spielbetriebs. Der antragstellende Verein stimmt mit
+# dem Antrag zu und bekommt keinen Eintrag; ist derselbe Verein in mehreren
+# Rollen, gibt es nur einen.
+class GfLicenseConsent < ApplicationRecord
+  PARTIES = %w[person home_club other_club game_operation].freeze
+  STATUSES = %w[pending given refused].freeze
+  PARTY_LABELS = {
+    'person' => 'Person', 'home_club' => 'Stammverein', 'other_club' => 'Verein der anderen Lizenz',
+    'game_operation' => 'SBK des anderen Spielbetriebs'
+  }.freeze
+
+  belongs_to :gf_license_request
+  has_one_attached :document
+
+  validates :party, inclusion: { in: PARTIES }
+  validates :status, inclusion: { in: STATUSES }
+
+  attr_reader :token
+
+  def self.digest(token)
+    Digest::SHA256.hexdigest(token.to_s)
+  end
+
+  def self.find_by_token(token)
+    return nil unless token.is_a?(String) && token.present?
+
+    find_by(token_digest: digest(token))
+  end
+
+  # Neues Token für den Link an die Person; der Klartext steht nur in der Mail.
+  def issue_token!
+    @token = SecureRandom.urlsafe_base64(32)
+    update!(token_digest: self.class.digest(@token))
+    @token
+  end
+
+  def club
+    Club.find_by(id: club_id)
+  end
+
+  def game_operation
+    GameOperation.find_by(id: game_operation_id)
+  end
+
+  def label
+    name = case party
+           when 'home_club', 'other_club' then club&.name
+           when 'game_operation' then game_operation&.name
+           end
+    [PARTY_LABELS[party], name].compact.join(': ')
+  end
+
+  def decide!(given, by: nil, via: 'sm', reason: nil)
+    update!(status: given ? 'given' : 'refused', decided_at: Time.current, decided_by: by, via:,
+            reason: reason.presence, token_digest: nil)
+  end
+
+  def as_summary_json
+    { id:, party:, label:, club_id:, game_operation_id:, status:, via:, decided_at: decided_at&.iso8601, reason:,
+      email_present: email.present?, document: document.attached? }
+  end
+end
