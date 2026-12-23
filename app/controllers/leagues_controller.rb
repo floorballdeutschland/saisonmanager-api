@@ -623,6 +623,7 @@ class LeaguesController < ApplicationController
     female_overage_years direct_comparison required_documents age_group parental_consent_required
     game_duration_minutes referee_feedback_enabled final_standing_tiebreak license_fee_exempt
     league_group_id group_label continuation_type division_key
+    age_limit_override age_limit_override_reason
   ].freeze
 
   # POST /admin/leagues/:id/copy

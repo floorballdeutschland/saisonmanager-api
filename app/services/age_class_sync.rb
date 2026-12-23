@@ -33,10 +33,14 @@ class AgeClassSync
                after: computed[:text])
   end
 
+  # Mit PaperTrail (Review 23.12.2026): Die Änderung steht in der Historie der
+  # Liga und lässt sich nachvollziehen. Ohne Validierung, damit eine alte Liga
+  # mit anderem Mangel den Abgleich nicht abbricht.
   def apply(league)
     computed = league.age_class_limits
-    league.update_columns(deadline: computed[:deadline], before_deadline: computed[:before_deadline],
-                          female_overage_years: computed[:female_overage_years], updated_at: Time.current)
+    league.assign_attributes(deadline: computed[:deadline], before_deadline: computed[:before_deadline],
+                             female_overage_years: computed[:female_overage_years])
+    league.save!(validate: false)
   end
 
   def text(deadline, before, overage)
