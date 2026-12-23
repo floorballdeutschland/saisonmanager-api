@@ -47,7 +47,7 @@ class GfQuotaWarningTest < ActiveSupport::TestCase
     dritte = pair(@team_2fbl, @team)
     messages = GfQuotaWarning.new(dritte).messages
     assert_equal 2, messages.size
-    assert(messages.all? { |m| m.include?('1. und 2. FBL') })
+    assert(messages.all? { |m| m.include?('1. FBL und 2. FBL') })
   end
 
   test 'aufgelöste und nicht gezählte Kombinationen zählen nicht' do

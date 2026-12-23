@@ -1,0 +1,447 @@
+# Abläufe des Zweitlizenz- und Tauschantrags im SM (#1063): Vorabprüfung,
+# Anlegen mit Zustimmungen, Zustimmen/Ablehnen, Tausch ausführen, Rückzug.
+#
+# Fachliche Absagen sind Texte (→ 422), nie Ausnahmen.
+class GfLicenseRequestFlow
+  attr_reader :player, :user, :ph
+
+  def initialize(player, user:, ph:)
+    @player = player
+    @user = user
+    @ph = ph || {}
+  end
+
+  def admin?
+    ph[:admin].present?
+  end
+
+  # --- Zweitlizenz-Antrag ------------------------------------------------------
+
+  # Wettbewerb einer Mannschaft als [season_id, female] oder nil.
+  def self.competition_key(team, season_id)
+    league = team&.league
+    return nil unless league&.gf_league_competition?
+
+    [season_id.to_i, league.female ? true : false]
+  end
+
+  # Bestehende GF-Ligalizenz (erteilt oder beantragt) im Wettbewerb an einem
+  # anderen Team, oder nil (dann ist es ein normaler Antrag).
+  def existing_license(team, season_id)
+    key = self.class.competition_key(team, season_id)
+    return nil unless key
+
+    player.gf_league_licenses(*key, statuses: License::ACTIVE_STATUSES).find { |l| l['team_id'].to_i != team.id }
+  end
+
+  # Angaben für das Antragsformular (Vorabprüfung). `team` ist das Team, an
+  # dem der Antrag entsteht (Hauptrunde).
+  def precheck(team, season_id, guardian_email: nil)
+    existing = existing_license(team, season_id)
+    return { second_license: false } unless existing
+
+    existing_team = player.gf_team_of(existing)
+    {
+      second_license: true,
+      existing: { license_id: Player.license_entry_id(existing), team_id: existing_team&.id,
+                  team_name: existing_team&.name, league_name: existing_team&.league&.name,
+                  status_id: player.gf_base_status(existing),
+                  status: License::NAMES[player.gf_base_status(existing)] },
+      blocked: blocked_reasons(team, existing, season_id),
+      consents: planned_consents(team, existing_team, guardian_email).map { |c| GfLicenseConsent.new(c).label },
+      open_requests: open_requests_hint(team, existing_team, season_id),
+      deadline: Setting.deadline_in_season('second_license_request_end', season_id)&.iso8601,
+      # Der Admin darf die Sperren mit Begründung übergehen (`gf_override_reason`).
+      override_allowed: admin?
+    }
+  end
+
+  # `measured_on`: Tag, an dem die Frist gemessen wird (Vorgabe heute; beim
+  # erneuten Beantragen die erste Beantragung).
+  def blocked_reasons(team, existing, season_id, exclude_request_id: nil, measured_on: nil)
+    season_id, female = self.class.competition_key(team, season_id)
+    existing_team = player.gf_team_of(existing)
+    reasons = [deadline_reason(season_id, measured_on:)].compact
+    open = GfLicenseRequest.second_licenses.open.where(player_id: player.id, season_id:, female:)
+    open = open.where.not(id: exclude_request_id) if exclude_request_id
+    reasons << 'Für diese Person ist im Wettbewerb bereits ein Zweitlizenz-Antrag offen.' if open.exists?
+    reasons.concat(pair_reasons(team, existing_team, season_id, female))
+    reasons.concat(quota_reasons(team, existing_team, season_id))
+    reasons
+  end
+
+  # Frist für Zweitlizenz-Anträge (§ 6.5), gemessen am Tag `measured_on`
+  # (Vorgabe heute). Absagetext oder nil.
+  def deadline_reason(season_id, measured_on: nil)
+    deadline = Setting.deadline_in_season('second_license_request_end', season_id)
+    return nil unless deadline && (measured_on || Setting.berlin_today) > deadline
+
+    "Die Frist für Zweitlizenz-Anträge ist abgelaufen (#{Setting.deadline_label('second_license_request_end')}, " \
+      '§ 6.5 LZO).'
+  end
+
+  def quota_reasons(team, existing_team, season_id)
+    teams = [team, existing_team].compact.map(&:main_round_team).uniq(&:id)
+    reasons = []
+    if GfQuota.u19_eligible?(player, season_id) &&
+       teams.any? { |t| (rules = GfQuota.rules_for(t)) && !rules.u19_second_allowed }
+      reasons << 'Eine Zweitlizenz für U19-Spielberechtigte ist in einem der beteiligten Spielbetriebe ' \
+                 'nicht erlaubt.'
+    end
+    teams.each do |t|
+      reasons.concat(GfQuota.new(t, season_id:).blocked_reasons(player, teams.map(&:id)))
+    end
+    reasons
+  end
+
+  # Legt den Antrag an und markiert die neue Lizenz (im Speicher; der Aufrufer
+  # speichert den Spieler). Gibt den Antrag zurück, nil, wenn im Wettbewerb
+  # schon einer offen ist (eindeutiger Index).
+  def create_second_license_request!(license, team, existing, role, guardian_email: nil)
+    season_id, female = self.class.competition_key(team, license['season_id'] || license[:season_id])
+    existing_team = player.gf_team_of(existing)
+    request = create_unique_request(
+      kind: 'second_license', player_id: player.id, season_id:, female:,
+      license_id: (license['id'] || license[:id]).to_s, team_id: team.main_round_team.id,
+      existing_license_id: Player.license_entry_id(existing).to_s, existing_team_id: existing_team&.main_round_team&.id,
+      requested_role: role, requesting_club_id: team.club_id, requested_by: user&.id
+    )
+    return nil unless request
+
+    planned_consents(team, existing_team, guardian_email).each { |attrs| request.consents.create!(attrs) }
+    request.refresh_status!
+    license[GfLicenseRequest::LICENSE_KEY] = request.id
+    request
+  end
+
+  # --- Tauschantrag ------------------------------------------------------------
+
+  def swap_blocked_reason(license, requesting_team)
+    key = player.gf_competition_key(license)
+    pair = key && player.gf_active_pair(*key)
+    return 'Zu dieser Lizenz besteht keine Kombination aus Erst- und Zweitlizenz.' unless pair&.includes_license?(Player.license_entry_id(license))
+
+    season_id, female = key
+    unless [pair.erst_team_id, pair.zweit_team_id].include?(requesting_team&.id)
+      return 'Den Tausch beantragt ein Verein einer der beiden Mannschaften.'
+    end
+
+    swap_end = Setting.deadline_in_season('gf_role_swap_end', season_id)
+    if swap_end && Setting.berlin_today > swap_end
+      return "Die Tauschfrist ist abgelaufen (#{Setting.deadline_label('gf_role_swap_end')})."
+    end
+    if player.gf_swap_count(season_id, female) >= PlayerGfRoles::GF_ROLE_SWAP_LIMIT
+      return 'Die Erst-/Zweitlizenz-Zuordnung wurde in dieser Saison bereits getauscht (§ 6.5.a LZO).'
+    end
+    if GfLicenseRequest.swaps.open.exists?(player_id: player.id, season_id:, female:)
+      return 'Für diese Person ist bereits ein Tauschantrag offen.'
+    end
+
+    nil
+  end
+
+  def create_swap_request!(license, requesting_team, guardian_email: nil)
+    season_id, female = player.gf_competition_key(license)
+    pair = player.gf_active_pair(season_id, female)
+    other_team_id = ([pair.erst_team_id, pair.zweit_team_id] - [requesting_team.id]).first
+    other_team = Team.find_by(id: other_team_id)
+    request = create_unique_request(
+      kind: 'swap', player_id: player.id, season_id:, female:, gf_license_pair_id: pair.id,
+      license_id: pair.erst_license_id, team_id: pair.erst_team_id,
+      existing_license_id: pair.zweit_license_id, existing_team_id: pair.zweit_team_id,
+      requesting_club_id: requesting_team.club_id, requested_by: user&.id
+    )
+    return nil unless request
+
+    planned_consents(requesting_team, other_team, guardian_email, sbk_for_both: true)
+      .each { |attrs| request.consents.create!(attrs) }
+    request.refresh_status!
+    request
+  end
+
+  # --- Zustimmungen ------------------------------------------------------------
+
+  # Zustimmen oder ablehnen. Gibt einen Absagetext oder nil zurück. Eine
+  # Ablehnung lehnt beim Zweitlizenz-Antrag die neue Lizenz ab, kostenpflichtig
+  # wie jede Ablehnung; kostenfrei nur mit `free` (Prüfung beim Aufrufer).
+  #
+  # Unter Sperre von Spieler und Antrag (in dieser Reihenfolge, wie bei der
+  # Erteilung): Gleichzeitige Zustimmungen sehen einander, und offen/ausstehend
+  # wird auf dem gesperrten Stand geprüft. Die Zustimmung wird nicht neu
+  # geladen: Beim Upload hängt an ihr die Datei, die Active Storage erst nach
+  # dem Commit hochlädt. Mails gehen erst nach dem Commit (Review 23.12.2026).
+  def decide_consent!(consent, given, via: 'sm', reason: nil, free: false)
+    request = consent.gf_license_request
+    error = nil
+    ActiveRecord::Base.transaction(requires_new: true) do
+      player.lock!
+      request.lock!
+      error = consent_refusal(request, consent, given, reason)
+      next if error
+
+      consent.decide!(given, by: user&.id, via:, reason:)
+      if given
+        request.refresh_status!
+        error = execute_swap!(request) if request.swap? && request.status == 'ready'
+      else
+        refuse!(request, "Keine Zustimmung: #{consent.label}#{" (#{reason})" if reason.present?}", free:)
+      end
+      raise ActiveRecord::Rollback if error
+    end
+    return error if error
+
+    GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.after_consent(request.reload) }
+    nil
+  end
+
+  # Antrag beenden; beim Zweitlizenz-Antrag wird die neue Lizenz abgelehnt,
+  # kostenpflichtig wie jede Ablehnung, kostenfrei nur mit `free`. Unter Sperre
+  # und nur, solange der Antrag offen ist (sonst false): Erteilt die SBK
+  # gleichzeitig, bleibt es bei der Erteilung.
+  def refuse!(request, reason, free: false)
+    player.lock!
+    request.lock!
+    return false unless request.open?
+
+    request.close!('rejected', by: user&.id, reason:)
+    end_second_license!(request, reason, free:) if request.second_license?
+    true
+  end
+
+  # Rückzug durch den Verein wie beim normalen Lizenzantrag: in der Karenzzeit
+  # kostenfrei gelöscht, danach `zurückgezogen` (kostenpflichtig). Unter Sperre
+  # und nur, solange Antrag und Lizenz offen sind; sonst false.
+  def withdraw!(request)
+    player.lock!
+    request.lock!
+    return false unless request.open?
+
+    license = request.second_license? && player.license_by_id(request.license_id)
+    return false if license && player.gf_base_status(license) != License::REQUESTED
+
+    request.close!('withdrawn', by: user&.id, reason: 'vom Verein zurückgezogen')
+    return true unless license
+
+    anchor = License.grace_period_anchor(license['history'])
+    if anchor && (Time.current - anchor['created_at'].to_time) < License.grace_period
+      player.licenses.reject! { |l| l.is_a?(Hash) && Player.license_entry_id(l).to_s == request.license_id.to_s }
+    else
+      license.delete(GfLicenseRequest::LICENSE_KEY)
+      entry = { 'license_status_id' => License::WITHDRAWN, 'created_by' => user&.id,
+                'created_at' => Time.current.iso8601 }
+      waive_unsent_express!(request, license, entry)
+      (license['history'] ||= []) << entry
+    end
+    player.save!(validate: false)
+    true
+  end
+
+  # Kostenfreie Ablehnung (#1063): nur beim offenen Zweitlizenz-Antrag und nur
+  # für eine Lizenz, die sich kostenfrei ablehnen lässt (laufende Saison, nie
+  # erteilt; License.free_rejectable? wie in der Lizenzliste). Die SBK zudem nur,
+  # wenn das Kontingent eines beteiligten Teams voll ist; der Admin auch sonst.
+  def free_rejection_allowed?(request)
+    free_rejection_refusal(request).nil?
+  end
+
+  # Absagetext zur kostenfreien Ablehnung oder nil.
+  def free_rejection_refusal(request)
+    unless request&.second_license? && request.open?
+      return 'Kostenfrei ablehnen lässt sich nur ein offener Zweitlizenz-Antrag.'
+    end
+
+    license = player.license_by_id(request.license_id)
+    unless License.free_rejectable?(license)
+      return License.free_rejection_blocked_reason(license, License::DENIED, 'Antrag')
+    end
+    return nil if admin? || quota_full?(request.team, request.existing_team, request.season_id)
+
+    'Kostenfrei ablehnen darf die SBK nur bei vollem Kontingent.'
+  end
+
+  # Hinweis „x weitere Anträge offen“ je Team mit Kontingent: Die Plätze
+  # vergibt erst die Erteilung.
+  def open_requests_hint(team, existing_team, season_id)
+    [team, existing_team].compact.map(&:main_round_team).uniq(&:id).filter_map do |t|
+      quota = GfQuota.new(t, season_id:)
+      next unless quota.rules&.limit && quota.open_requests.positive?
+
+      { team_name: t.name, open: quota.open_requests, used: quota.used, limit: quota.rules.limit }
+    end
+  end
+
+  def quota_full?(team, existing_team, season_id)
+    teams = [team, existing_team].compact.map(&:main_round_team).uniq(&:id)
+    teams.any? { |t| GfQuota.new(t, season_id:).blocked_reasons(player, teams.map(&:id)).any? }
+  end
+
+  # Beim Antrag angegebene Adresse der Erziehungsberechtigten: Ist sie die
+  # Kontaktadresse eines beteiligten Vereins oder einer seiner Mannschaften,
+  # gibt es eine Absage statt eines Antrags ohne Adresse (wie beim Neusenden,
+  # Review 23.12.2026). `teams`: die Mannschaften des Antrags.
+  def guardian_email_refusal(guardian_email, teams)
+    email = guardian_email.to_s.strip.presence
+    return nil unless email && minor?
+
+    home = player.home_club(Date.current)
+    club_ids = Array(teams).compact.flat_map(&:all_club_ids) + [home&.id]
+    return nil unless GfClubAddresses.new(club_ids).contact?(email)
+
+    'Die angegebene Adresse ist eine Kontaktadresse des Vereins, nicht die der Erziehungsberechtigten. Bitte ' \
+      'deren Adresse angeben oder das Feld leer lassen und die unterschriebene Zustimmung hochladen.'
+  end
+
+  # Aktuelle Adresse aus dem Profil (bei Minderjährigen die zuletzt angegebene
+  # der Erziehungsberechtigten), für „Erneut senden“.
+  def person_email_on_file(club_ids = [])
+    person_email(nil, club_ids)
+  end
+
+  # --- intern ------------------------------------------------------------------
+
+  def execute_swap!(request)
+    player.lock!
+    pair = request.gf_license_pair
+    unless pair&.active?
+      refuse!(request, 'Die Kombination besteht nicht mehr.')
+      return nil
+    end
+    # Hat eine Korrektur (#1061) die Zuordnung seit dem Antrag gedreht, wäre der
+    # Tausch ihre Umkehr: Der Antrag endet, der Tausch der Saison bleibt frei.
+    if pair.erst_license_id.to_s != request.license_id.to_s
+      refuse!(request, 'Die Zuordnung wurde seit dem Antrag geändert; der Tausch entfällt.')
+      return nil
+    end
+    if player.gf_swap_count(pair.season_id, pair.female) >= PlayerGfRoles::GF_ROLE_SWAP_LIMIT
+      refuse!(request, 'In dieser Saison wurde bereits getauscht.')
+      return nil
+    end
+
+    pair.swap!(created_by: user&.id, game_operation_id: GfRoleAuthority.for_pair(pair)&.game_operation_id,
+               data: { 'gf_license_request_id' => request.id, 'requested_on' => request.created_at.to_date.iso8601 })
+    player.apply_gf_pair_roles(pair, user&.id, source: 'swap')
+    return player.errors.full_messages.to_sentence.presence || 'Speichern fehlgeschlagen.' unless player.save
+
+    request.close!('approved', by: user&.id)
+    nil
+  end
+
+  private
+
+  # In einem Savepoint: Ein doppelter offener Antrag (Index
+  # index_gf_license_requests_one_open) bricht sonst die ganze Transaktion ab.
+  def create_unique_request(**attrs)
+    GfLicenseRequest.transaction(requires_new: true) { GfLicenseRequest.create!(**attrs) }
+  rescue ActiveRecord::RecordNotUnique
+    nil
+  end
+
+  # Zustimmungen ohne doppelte: Der antragstellende Verein (alle Vereine seiner
+  # Mannschaft, auch einer SG) stimmt mit dem Antrag zu.
+  def planned_consents(team, other_team, guardian_email, sbk_for_both: false)
+    done = team.all_club_ids.dup
+    home = player.home_club(Date.current)
+    club_ids = done + Array(other_team&.all_club_ids) + [home&.id]
+    list = [{ party: 'person', email: person_email(guardian_email, club_ids) }]
+    if home && done.exclude?(home.id)
+      list << { party: 'home_club', club_id: home.id }
+      done << home.id
+    end
+    if other_team && !other_team.all_club_ids.intersect?(done)
+      list << { party: 'other_club', club_id: other_team.club_id }
+    end
+    list + sbk_consents(team, other_team, sbk_for_both)
+  end
+
+  def sbk_consents(team, other_team, both)
+    go_own = team.main_round_league&.game_operation_id
+    go_other = other_team&.main_round_league&.game_operation_id
+    ids = both ? [go_own, go_other] : [(go_other unless go_other == go_own)]
+    ids.compact.uniq.map { |go_id| { party: 'game_operation', game_operation_id: go_id } }
+  end
+
+  # Die Kontaktadresse eines beteiligten Vereins gilt nicht als Adresse der
+  # Person (GfClubAddresses): Ohne Adresse lädt der Verein die unterschriebene
+  # Zustimmung hoch, die SBK sieht das Dokument.
+  def minor?
+    player.birthdate.present? && player.birthdate > 18.years.ago.to_date
+  end
+
+  def person_email(guardian_email, club_ids = [])
+    email = (minor? ? guardian_email.presence || guardian_email_on_file : player.email).to_s.strip.presence
+    return nil if email && GfClubAddresses.new(club_ids).contact?(email)
+
+    email
+  end
+
+  def guardian_email_on_file
+    Array(player.licenses).reverse.filter_map { |l| l.is_a?(Hash) && l['guardian_email'].presence }.first
+  end
+
+  def pair_reasons(team, existing_team, season_id, female)
+    reasons = []
+    own = team.main_round_league
+    other = existing_team&.main_round_league
+    if own && other && own.division_identity == other.division_identity
+      reasons << 'Erst- und Zweitlizenz dürfen nicht in derselben Liga liegen (§ 6.2.a / § 6.3.a LZO).'
+    end
+    if !female && player.gender.to_s.strip.upcase == 'W'
+      reasons << 'Eine Spielerin kann im Herren-Großfeld nur eine Erstlizenz haben, keine Zweitlizenz (§ 6.3.c LZO).'
+    end
+    reasons << 'In dieser Saison bestand bereits eine Kombination aus Erst- und Zweitlizenz (§ 6.5 LZO).' if
+      combination_used?(season_id, female)
+    reasons
+  end
+
+  # § 6.5: einmal je Saison; erneut nur nach nationalem Transfer (dieselbe
+  # Kombination prüft die Erteilung).
+  def combination_used?(season_id, female)
+    pairs = GfLicensePair.counted_for(player.id, season_id, female)
+    return false unless pairs.exists?
+
+    last = pairs.order(:created_at).last
+    !(last.dissolved_reason == 'transfer' &&
+      TransferRequest.where(player_id: player.id, request_type: 'transfer', status: 'approved')
+                     .where(updated_at: last.created_at..).exists?)
+  end
+
+  def end_second_license!(request, reason, free: false)
+    player.lock!
+    license = player.license_by_id(request.license_id)
+    return unless license
+
+    license.delete(GfLicenseRequest::LICENSE_KEY)
+    if player.gf_base_status(license) == License::REQUESTED
+      entry = { 'license_status_id' => License::DENIED, 'created_by' => user&.id, 'created_at' => Time.current.iso8601,
+                'reason' => "Zweitlizenz-Antrag: #{reason}" }
+      entry[License::FREE_REJECTION_KEY] = true if free && License.free_rejectable?(license)
+      waive_unsent_express!(request, license, entry)
+      (license['history'] ||= []) << entry
+    end
+    player.save!(validate: false)
+  end
+
+  # Express beim Zweitlizenz-Antrag (Festlegung 23.12.2026): Endet der Antrag,
+  # bevor die SBK benachrichtigt wurde (GfLicenseRequestNotifier.express_ready),
+  # entfällt der Zuschlag; die Lizenzgebühr bleibt. Vermerk am Schlusseintrag.
+  def waive_unsent_express!(request, license, entry)
+    return unless license['express'].present? && !request.data['express_notified']
+
+    license['express'] = false
+    entry[License::EXPRESS_WAIVED_KEY] = true
+  end
+
+  def consent_refusal(request, consent, given, reason)
+    return 'Der Antrag ist nicht mehr offen.' unless request.open?
+    # Frisch aus der Datenbank, ohne das Objekt neu zu laden (siehe oben).
+    unless GfLicenseConsent.where(id: consent.id).pick(:status) == 'pending'
+      return 'Diese Zustimmung ist bereits erteilt bzw. abgelehnt.'
+    end
+    if consent.party == 'game_operation' && !request.club_consents_complete?
+      return 'Die SBK entscheidet, sobald Person und Vereine zugestimmt haben.'
+    end
+    return 'Bitte einen Grund für die Ablehnung angeben.' if !given && consent.party == 'game_operation' && reason.blank?
+
+    nil
+  end
+end

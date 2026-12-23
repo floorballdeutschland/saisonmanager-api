@@ -15,12 +15,15 @@ class GfRoleAssignment
   attr_reader :player, :user, :ph
   # Eingangsdatum des Tauschformulars (ISO-Datum), Pflicht für die SBK.
   attr_accessor :swap_form_received_on
+  # Begründung, mit der der Admin eine weitere Ligalizenz als Ausnahme erteilt.
+  attr_accessor :exception_reason
 
-  def initialize(player, user:, ph:, swap_form_received_on: nil)
+  def initialize(player, user:, ph:, swap_form_received_on: nil, exception_reason: nil)
     @player = player
     @user = user
     @ph = ph || {}
     @swap_form_received_on = swap_form_received_on
+    @exception_reason = exception_reason
   end
 
   def admin?
@@ -45,13 +48,41 @@ class GfRoleAssignment
     pair = player.gf_active_pair(season_id, female) || adopt_legacy_pair(season_id, female)
 
     return restore_after_reset(pair, license, requested_role) if pair&.includes_license?(license_id(license))
-    return third_license_message if pair || others.size > 1
+    if pair || others.size > 1
+      return grant_exception!(license) ? nil : third_license_message
+    end
+
+    # Zweitlizenz-Antrag im SM (#1063): Die Rolle kommt aus dem Antrag und wird
+    # wirksam, sobald beide Lizenzen erteilt sind, egal in welcher Reihenfolge.
+    request = second_license_request(license)
+    # Übergeht der Admin beim Antrag die Sperren (`override_reason`), gilt das
+    # auch für die Erteilung durch die SBK (Review 23.12.2026).
+    override = request&.data.is_a?(Hash) && request.data['override_reason'].present?
+    reapproved = false
+    if request
+      blocked = second_license_request_blocked(request, license, override)
+      return blocked if blocked
+
+      requested_role = request.role_for(license_id(license))
+      reapproved = !request.open? && request.license_id.to_s == license_id(license).to_s
+      close_second_license_request(request, license)
+    end
 
     if others.empty?
+      return reapproval_quota_refusal(request, override) if reapproved
+      return nil if request
+
       return requested_role ? 'Die einzige Ligalizenz im Wettbewerb trägt keine Erst-/Zweitlizenz.' : nil
     end
 
-    create_pair(license, others.first, requested_role, season_id, female)
+    # Das Kontingent prüft die Erteilung, solange der Ablauf an ist, auch mit
+    # Antrag. Wen der Antrag schon zählt (GfQuota#granted_request_entries: neue
+    # Lizenz erteilt, bestehende beantragt), überspringt die Prüfung; lebt eine
+    # Lizenz nach Transfer oder Ablehnung wieder auf, wird neu geprüft
+    # (Review 23.12.2026). Die Prüfung liest den Stand in der Datenbank: Der
+    # Spieler wird erst danach gespeichert, die Reihenfolge ist Absicht.
+    create_pair(license, others.first, requested_role, season_id, female,
+                quota_check: GfLicenseRequest.enabled? && !override, request:)
   end
 
   # --- Tausch und Erstzuordnung über die Spielermaske ---------------------------
@@ -131,7 +162,9 @@ class GfRoleAssignment
 
   # Je Lizenz: Muss bzw. darf beim Erteilen eine Rolle gewählt werden, wie steht
   # sie in der Kombination, wer ist zuständig, darf getauscht werden?
-  def flags(license)
+  # `with_correction: false` für Listen: Korrekturstand und Verlauf (#1061)
+  # kosten je Lizenz mehrere Abfragen und braucht dort niemand.
+  def flags(license, with_correction: true)
     context = competition_context(license)
     return { gf_league_competition: false, gf_role_required: false, gf_role_allowed: false } if context.nil?
 
@@ -162,9 +195,30 @@ class GfRoleAssignment
       # entscheidet der Spielbetrieb der Lizenz (gf_role_editable).
       gf_authority_permitted: authority ? GfRoleAuthority.permitted?(ph, authority) : nil,
       gf_may_swap: in_pair && approved_self ? swap_blocked_reason(pair, season_id, female, check_form: false).nil? : false,
-      # Tausch durch die SBK nur mit Eingangsdatum des Formulars (#1062 Teil B).
-      gf_swap_form_required: !admin?
-    }.merge(correction_flags(license, in_pair ? pair : nil, season_id, female))
+      # Tausch durch die SBK nur mit Eingangsdatum des Formulars (#1062 Teil B);
+      # mit dem Tauschantrag im SM (#1063) entfällt beides.
+      gf_swap_form_required: !admin? && !GfLicenseRequest.enabled?,
+      gf_requests_enabled: GfLicenseRequest.enabled?
+    }.merge(with_correction ? correction_flags(license, (pair if in_pair), season_id, female) : {})
+      .merge(request_flags(license, pair))
+  end
+
+  # Zweitlizenz-Antrag (#1063): Rolle aus dem Antrag statt Auswahl bei der
+  # Erteilung, Stand der Zustimmungen.
+  def request_flags(license, pair)
+    request = pair.nil? && second_license_request(license)
+    return {} unless request
+
+    role = request.role_for(license_id(license))
+    { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
+      gf_request: request.as_summary_json.slice(:id, :kind, :status, :status_label, :requested_role, :consents),
+      # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent und
+      # nur die neue Lizenz des Antrags (Review 23.12.2026).
+      gf_free_rejection_allowed: if request.license_id.to_s == license_id(license).to_s
+                                   GfLicenseRequestFlow.new(player, user:, ph:).free_rejection_allowed?(request)
+                                 else
+                                   admin?
+                                 end }
   end
 
   # Korrektur (#1061): Frist, Grund einer Sperre, nächstes Spiel und der Verlauf
@@ -196,8 +250,20 @@ class GfRoleAssignment
   end
 
   def third_license_message
-    'Im Ligenwettbewerb bestehen bereits Erst- und Zweitlizenz. Eine weitere Ligalizenz ist nur mit einer ' \
-      'Ausnahme der FD-Administration möglich.'
+    text = 'Im Ligenwettbewerb bestehen bereits Erst- und Zweitlizenz. Eine weitere Ligalizenz ist nur mit einer ' \
+           'Ausnahme der FD-Administration möglich.'
+    admin? ? "#{text} Dafür beim Erteilen eine Begründung der Ausnahme angeben." : text
+  end
+
+  # Ausnahme (dritte Ligalizenz, geduldeter Fall § 6.3.c): nur der Admin, mit
+  # Begründung, für die Saison der Lizenz. Die Lizenz trägt dann keine
+  # Erst-/Zweitlizenz und zählt nicht (PlayerGfLookup#gf_exception?).
+  def grant_exception!(license)
+    return false unless admin? && exception_reason.present?
+
+    license['gf_exception'] = { 'reason' => exception_reason.to_s.strip, 'created_by' => user&.id,
+                                'created_at' => Time.current.iso8601, 'until_season_id' => license['season_id'] }
+    true
   end
 
   def pair_of(license)
@@ -226,8 +292,9 @@ class GfRoleAssignment
     return blocked if blocked
 
     form = swap_form_date
-    pair.swap!(created_by: user&.id, game_operation_id: GfRoleAuthority.for_pair(pair)&.game_operation_id,
-               data: form ? { 'form_received_on' => form.iso8601 } : {})
+    data = manual_event_data(nil)
+    data['form_received_on'] = form.iso8601 if form
+    pair.swap!(created_by: user&.id, game_operation_id: GfRoleAuthority.for_pair(pair)&.game_operation_id, data:)
     player.apply_gf_pair_roles(pair, user&.id, source: 'swap')
     nil
   end
@@ -236,6 +303,8 @@ class GfRoleAssignment
   # der Tausch selbst.
   def swap_blocked_reason(pair, season_id, female, check_form: true)
     return nil if admin?
+    # Mit dem Tauschantrag im SM (#1063) tauscht die SBK nicht mehr direkt.
+    return 'Ein Tausch läuft über den Tauschantrag des Vereins im Saisonmanager.' if GfLicenseRequest.enabled?
 
     unless authority_permitted?(pair)
       return "Den Tausch nimmt die zuständige SBK vor: #{authority_label(pair)}."
@@ -267,6 +336,57 @@ class GfRoleAssignment
 
     "Das Tauschformular ging nach der Tauschfrist ein (#{Setting.deadline_label('gf_role_swap_end')}). " \
       'Ein Tausch ist nur noch durch die FD-Administration möglich.'
+  end
+
+  # Offener oder erteilter Zweitlizenz-Antrag zu dieser Lizenz (#1063).
+  def second_license_request(license)
+    return nil if player.new_record?
+
+    GfLicenseRequest.for_license(player.id, license_id(license))
+  end
+
+  # Die neue Lizenz erst erteilen, wenn alle Zustimmungen vorliegen; das
+  # Kontingent wird nachgeprüft. Admin darf übergehen.
+  def second_license_request_blocked(request, license, override)
+    return nil if admin? || request.license_id.to_s != license_id(license).to_s || !request.open?
+    unless request.status == 'ready'
+      return "Der Zweitlizenz-Antrag ist noch nicht vollständig. Es fehlt: #{request.missing_text}."
+    end
+    return nil if override
+
+    flow = GfLicenseRequestFlow.new(player, user:, ph:)
+    flow.quota_reasons(request.team, request.existing_team, request.season_id).first
+  end
+
+  # Die neue Lizenz eines schon erteilten Antrags wird erneut erteilt (nach
+  # Zurücksetzen oder Wiedereröffnen), die bestehende ist noch beantragt: Bis
+  # jetzt zählte die Person nicht (GfQuota#awaiting_pair? liest die Datenbank),
+  # in der Zwischenzeit kann ein anderer den Platz bekommen haben
+  # (Review 23.12.2026).
+  def reapproval_quota_refusal(request, override)
+    return nil if admin? || override || !GfLicenseRequest.enabled?
+
+    GfLicenseRequestFlow.new(player, user:, ph:)
+                        .quota_reasons(request.team, request.existing_team, request.season_id).first
+  end
+
+  # Erteilung über die Lizenzliste: Der antragstellende Verein bekommt die
+  # Abschluss-Mail, nach dem Commit.
+  def close_second_license_request(request, license)
+    return unless request.open? && request.license_id.to_s == license_id(license).to_s
+
+    license.delete(GfLicenseRequest::LICENSE_KEY)
+    request.close!('approved', by: user&.id)
+    GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.closed(request.reload) }
+  end
+
+  # Herkunft am Ereignis: Antrag im SM bzw. Admin; danach korrigiert nur der
+  # Admin (GfRoleCorrection#admin_only?).
+  def manual_event_data(request)
+    data = {}
+    data['gf_license_request_id'] = request.id if request
+    data['by_admin'] = true if admin?
+    data
   end
 
   def swap_form_date
@@ -307,12 +427,34 @@ class GfRoleAssignment
       zweit_club_ids: zweit_team&.all_club_ids || []
     )
     pair.record_event!('assign', reason: 'legacy')
+    # Tausche aus dem Altbestand zählen wie im Bestandsabgleich
+    # (GfBestandsabgleich#create_pairs), sonst wäre der Tausch der Saison wieder
+    # frei (Review 23.12.2026).
+    [erst, zweit].flat_map { |l| Array(l['gf_role_history']) }
+                 .select { |h| h.is_a?(Hash) && h['source'] == 'swap' }
+                 .each do |h|
+      pair.record_event!('swap', created_by: h['created_by'], reason: 'legacy', data: { 'created_at' => h['created_at'] })
+    end
     pair
   end
 
-  # Erstzuordnung oder Wiederherstellung nach Transfer.
-  def create_pair(license, other, requested_role, season_id, female)
-    restored = transfer_restore_roles(license, other, season_id, female)
+  # Erstzuordnung oder Wiederherstellung nach Transfer. `quota_check`: Mit dem
+  # Zweitlizenz-Ablauf (#1063) sperrt das Kontingent (§ 6.6) samt U19-Regel
+  # auch hier, etwa nach einem Transfer. Wird die bestehende Lizenz eines
+  # erteilten Antrags erteilt, zählt die Person schon und die Prüfung lässt sie
+  # durch (GfQuota#blocked_reasons). Admin ausgenommen.
+  def create_pair(license, other, requested_role, season_id, female, quota_check: GfLicenseRequest.enabled?,
+                  request: nil)
+    if quota_check && !admin?
+      quota = GfLicenseRequestFlow.new(player, user:, ph:)
+                                  .quota_reasons(player.gf_team_of(license), player.gf_team_of(other), season_id)
+      return quota.first if quota.any?
+    end
+
+    restored = transfer_restore_roles(license, other, season_id, female) ||
+               reclassified_restore_roles(license, other, season_id, female, requested_role)
+    return restored if restored.is_a?(String)
+
     if restored
       erst, zweit = restored
       if requested_role && requested_role != (erst.equal?(license) ? 'erstlizenz' : 'zweitlizenz')
@@ -320,7 +462,7 @@ class GfRoleAssignment
                'Ein Tausch geht erst danach über die Spielermaske.'
       end
       pair = build_pair(erst, zweit, season_id, female, license)
-      pair.record_event!('restore', created_by: user&.id, reason: 'transfer')
+      pair.record_event!('restore', created_by: user&.id, reason: @restore_reason || 'transfer')
     else
       if requested_role.nil?
         return 'Mit dieser Lizenz bestehen zwei Ligalizenzen im Wettbewerb. ' \
@@ -337,7 +479,8 @@ class GfRoleAssignment
 
       erst, zweit = requested_role == 'erstlizenz' ? [license, other] : [other, license]
       pair = build_pair(erst, zweit, season_id, female, license)
-      pair.record_event!('assign', created_by: user&.id, game_operation_id: pair.assigned_by_game_operation_id)
+      pair.record_event!('assign', created_by: user&.id, game_operation_id: pair.assigned_by_game_operation_id,
+                                   data: manual_event_data(request))
     end
 
     player.assign_gf_role(license, pair.role_for(license_id(license)), user&.id,
@@ -370,13 +513,45 @@ class GfRoleAssignment
     return nil unless last && last.dissolved_reason == 'transfer'
     return nil unless transfer_executed_since?(last.created_at)
 
-    clubs_l = player.gf_team_of(license)&.all_club_ids || []
-    clubs_o = player.gf_team_of(other)&.all_club_ids || []
+    team_l = player.gf_team_of(license)
+    team_o = player.gf_team_of(other)
+    # Dieselben Mannschaften zuerst: Liegen beide Lizenzen bei denselben
+    # Vereinen, entschiede sonst die Reihenfolge der Erteilung (Review
+    # 23.12.2026).
+    return [license, other] if team_l&.id == last.erst_team_id && team_o&.id == last.zweit_team_id
+    return [other, license] if team_o&.id == last.erst_team_id && team_l&.id == last.zweit_team_id
+
+    clubs_l = team_l&.all_club_ids || []
+    clubs_o = team_o&.all_club_ids || []
     if clubs_l.intersect?(last.erst_club_ids) && clubs_o.intersect?(last.zweit_club_ids)
       [license, other]
     elsif clubs_o.intersect?(last.erst_club_ids) && clubs_l.intersect?(last.zweit_club_ids)
       [other, license]
     end
+  end
+
+  # Dieselben zwei Lizenzen bildeten schon ein Paar, das sich ohne Zählung
+  # auflöste, weil eine Liga umgestuft wurde (not_league/not_adult): Die Rollen
+  # gelten wieder wie vorher, sonst wäre die Umstufung ein Tausch ohne Zählung
+  # (Review 23.12.2026). Admin frei. [erst, zweit], ein Absagetext oder nil.
+  def reclassified_restore_roles(license, other, season_id, female, requested_role)
+    return nil if admin?
+
+    ids = [license_id(license).to_s, license_id(other).to_s].sort
+    prior = GfLicensePair.for_competition(player.id, season_id, female)
+                         .where(dissolved_reason: GfLicensePair::UNCOUNTED_DISSOLVE_REASONS - ['unmerge'])
+                         .order(:dissolved_at).to_a
+                         .reverse.find { |p| p.license_ids.map(&:to_s).sort == ids }
+    return nil unless prior
+
+    roles = prior.erst_license_id.to_s == license_id(license).to_s ? [license, other] : [other, license]
+    if requested_role && requested_role != (roles.first.equal?(license) ? 'erstlizenz' : 'zweitlizenz')
+      return 'Diese Kombination bestand schon mit anderen Rollen; sie gelten wieder. Ein Tausch geht über den ' \
+             'Tauschantrag.'
+    end
+
+    @restore_reason = 'reclassified'
+    roles
   end
 
   def transfer_executed_since?(time)

@@ -1,0 +1,32 @@
+<h2><%= @kind_label %>: Zustimmung benötigt</h2>
+
+<p>Hallo,</p>
+
+<p>
+  für <strong><%= @player.first_name %> <%= @player.last_name %></strong> wurde im Saisonmanager ein
+  <%= @kind_label %> gestellt (Großfeld <%= @request.female ? 'Damen' : 'Herren' %>):
+</p>
+
+<ul>
+  <% if @request.second_license? %>
+    <li>Neue Lizenz: <%= @request.team&.name %> (<%= @request.team&.league&.name %>) als <%= @request.requested_role == 'erstlizenz' ? 'Erstlizenz' : 'Zweitlizenz' %></li>
+    <li>Bestehende Lizenz: <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
+  <% else %>
+    <li>Tausch von Erst- und Zweitlizenz zwischen <%= @request.team&.name %> und <%= @request.existing_team&.name %></li>
+  <% end %>
+</ul>
+
+<p>Bitte bestätige auf der folgenden Seite, ob du zustimmst (bei Minderjährigen: die Erziehungsberechtigten):</p>
+
+<p>
+  <a href="<%= @url %>" style="display:inline-block;padding:8px 16px;background:#1a56db;color:#fff;text-decoration:none;border-radius:4px;">Antrag ansehen und entscheiden</a>
+</p>
+
+<p style="font-size:0.85em;color:#666;">
+  Wenn du diesen Antrag nicht kennst, wende dich bitte an deinen Verein. Ohne Zustimmung wird der Antrag nicht weiterbearbeitet.
+</p>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

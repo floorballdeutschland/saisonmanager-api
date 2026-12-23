@@ -134,4 +134,23 @@ class LicenseCopiesTest < ActionDispatch::IntegrationTest
     assert suspension.covers_license_in?(@relegation, @team_r)
     assert_not suspension.covers_team?(create(:team, league: @playoff, club: @club))
   end
+  # Review 23.12.2026: Zurücksetzen der Quelle setzt die Kopie zurück, die
+  # erneute Erteilung erteilt sie wieder.
+  test 'Kopie folgt dem Zurücksetzen und der erneuten Erteilung der Quelle' do
+    player = member(with_licenses: [{ team: @team_h }])
+    login_as(@admin)
+    copy_button(@playoff)
+    source_id = lic(player, @team_h)['id']
+
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: source_id, license_status_id: License::REQUESTED, reason: 'Prüfung' }, as: :json
+    assert_response :success
+    assert_equal License::REQUESTED, License.current_status_id(lic(player, @team_p))
+
+    travel 1.second
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: source_id, license_status_id: License::APPROVED }, as: :json
+    assert_response :success
+    assert_equal License::APPROVED, License.current_status_id(lic(player, @team_p))
+  end
 end

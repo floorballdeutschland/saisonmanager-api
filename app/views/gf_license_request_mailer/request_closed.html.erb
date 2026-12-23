@@ -1,0 +1,15 @@
+<h2><%= @kind_label %>: <%= @status_label %></h2>
+
+<p>
+  Der <%= @kind_label %> für <strong><%= @player.first_name %> <%= @player.last_name %></strong>
+  (<%= @request.team&.name %> / <%= @request.existing_team&.name %>) ist beendet: <strong><%= @status_label %></strong>.
+</p>
+
+<% if @request.decision_reason.present? %>
+  <p>Grund: <%= @request.decision_reason %></p>
+<% end %>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

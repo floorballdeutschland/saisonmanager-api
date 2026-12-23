@@ -18,7 +18,7 @@ class GfLicensePair < ApplicationRecord
   ROLES = %w[erstlizenz zweitlizenz].freeze
 
   # Ein Paar, das so endet, zählt nicht als Kombination der Saison.
-  UNCOUNTED_DISSOLVE_REASONS = %w[not_league not_adult].freeze
+  UNCOUNTED_DISSOLVE_REASONS = %w[not_league not_adult unmerge].freeze
 
   has_many :events, -> { order(:created_at, :id) }, class_name: 'GfLicensePairEvent', dependent: :destroy
 
@@ -59,6 +59,18 @@ class GfLicensePair < ApplicationRecord
   # auflösen (keine Umwandlung, Rollen an den Lizenzen bleiben als Verlauf).
   def self.dissolve_season_end!(before_season_id:, by: nil)
     active.where('season_id < ?', before_season_id.to_i).find_each { |p| p.dissolve!('season_end', by:) }
+  end
+
+  # Rückwärtswechsel (Korrektur eines versehentlichen Wechsels): Paare, die der
+  # Wechsel nach vorn aufgelöst hat, gelten wieder, sofern im Wettbewerb kein
+  # neues entstanden ist (Review 23.12.2026).
+  def self.restore_season_end!(season_id:, by: nil)
+    where(dissolved_reason: 'season_end').where('season_id >= ?', season_id.to_i).find_each do |pair|
+      next if active.exists?(player_id: pair.player_id, season_id: pair.season_id, female: pair.female)
+
+      pair.update!(dissolved_at: nil, dissolved_reason: nil, dissolved_by: nil)
+      pair.record_event!('restore', created_by: by, reason: 'season_switch_reverted')
+    end
   end
 
   def license_ids
@@ -105,9 +117,12 @@ class GfLicensePair < ApplicationRecord
 
   # Korrektur einer Fehleingabe (#1061): Rollen vertauschen wie beim Tausch,
   # Ereignis `correction` mit Begründung, zählt nicht als Tausch.
+  # Ein offener Tauschantrag hätte danach das Gegenteil zum Ziel und endet.
   def correct!(created_by:, reason:, game_operation_id: nil)
     flip_roles!
-    record_event!('correction', created_by:, game_operation_id:, reason:)
+    event = record_event!('correction', created_by:, game_operation_id:, reason:)
+    close_open_swaps!(created_by, 'Die Zuordnung wurde korrigiert; der Tausch entfällt.')
+    event
   end
 
   # Jüngste manuelle Zuordnung (Erstzuordnung, Tausch oder Korrektur): Bezugspunkt
@@ -121,6 +136,18 @@ class GfLicensePair < ApplicationRecord
 
     update!(dissolved_at: Time.current, dissolved_reason: reason, dissolved_by: by,
             not_counted: UNCOUNTED_DISSOLVE_REASONS.include?(reason.to_s) || not_counted)
-    record_event!('dissolve', created_by: by, reason:)
+    event = record_event!('dissolve', created_by: by, reason:)
+    close_open_swaps!(by, 'Die Kombination besteht nicht mehr.')
+    event
+  end
+
+  # Ein offener Tauschantrag endet mit dem Paar (Ablehnung, Transfer, Lösen
+  # durch den Admin …), sonst sperrte er jeden neuen (Review 23.12.2026). Der
+  # Verein bekommt die Abschluss-Mail nach dem Commit.
+  def close_open_swaps!(by, reason)
+    GfLicenseRequest.swaps.open.where(gf_license_pair_id: id).find_each do |request|
+      request.close!('rejected', by:, reason:)
+      GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.closed(request.reload) }
+    end
   end
 end

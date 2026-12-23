@@ -921,6 +921,61 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'action', description: '„korrigiert“ oder „Tausch als Korrektur gekennzeichnet“' }
       ]
     },
+    'GfLicenseRequestMailer#person_consent' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'person_consent',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): Link zur Zustimmung an die Person, bei ' \
+                   'Minderjährigen an die Erziehungsberechtigten.',
+      default_subject: '{{kind}}: Deine Zustimmung wird benötigt – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'url', description: 'Link zur Bestätigungsseite (persönlich, gilt bis zur Entscheidung)' }
+      ]
+    },
+    'GfLicenseRequestMailer#club_consent' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'club_consent',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): Bitte um Zustimmung an Stammverein bzw. Verein der ' \
+                   'anderen Lizenz.',
+      default_subject: '{{kind}}: Zustimmung des Vereins benötigt – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'club_name', description: 'Name des Vereins, der zustimmen soll' }
+      ]
+    },
+    'GfLicenseRequestMailer#sbk_consent' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'sbk_consent',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): Bitte um Entscheidung an die SBK eines beteiligten ' \
+                   'Spielbetriebs, sobald Person und Vereine zugestimmt haben.',
+      default_subject: '{{kind}}: Entscheidung der SBK benötigt – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' }
+      ]
+    },
+    'GfLicenseRequestMailer#request_closed' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'request_closed',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): An den antragstellenden Verein, wenn der Antrag ' \
+                   'endet (erteilt, abgelehnt, zurückgezogen, getauscht).',
+      default_subject: '{{kind}} {{status}}: {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'status', description: 'Ergebnis des Antrags' }
+      ]
+    },
     'PlayerMailer#express_license_requested' => {
       mailer_class: 'PlayerMailer',
       action_name: 'express_license_requested',

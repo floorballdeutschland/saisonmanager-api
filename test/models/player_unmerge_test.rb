@@ -244,4 +244,27 @@ class PlayerUnmergeTest < ActiveSupport::TestCase
       'history' => [{ 'license_status_id' => License::APPROVED,
                       'created_at' => 1.day.ago.iso8601, 'created_by' => nil }] }
   end
+
+  # Review 23.12.2026: Ein Zweitlizenz-Antrag, der Lizenzen beider Profile
+  # verbindet, endet beim Trennen; die neue Lizenz der Dublette wird zurückgezogen.
+  test 'Trennen beendet einen Antrag über beide Profile und zieht die Lizenz der Dublette zurück' do
+    lic = @dublette.licenses.first
+    lic['history'] = [{ 'license_status_id' => License::REQUESTED, 'created_at' => 1.day.ago.iso8601 }]
+    @dublette.save!(validate: false)
+    @dublette.merge_into!(@master, @user.id)
+    master_lic = @master.reload.licenses.find { |l| l['team_id'].to_i == @team_master.id }
+    request = GfLicenseRequest.create!(kind: 'second_license', player_id: @master.id, season_id: 18,
+                                       requested_role: 'zweitlizenz', license_id: lic['id'].to_s,
+                                       existing_license_id: master_lic['id'].to_s)
+    @master.licenses.find { |l| l['id'] == lic['id'] }[GfLicenseRequest::LICENSE_KEY] = request.id
+    @master.save!(validate: false)
+
+    @dublette.reload.unmerge_from!(@user.id)
+
+    assert_equal 'withdrawn', request.reload.status
+    own = @dublette.reload.licenses.find { |l| l['id'] == lic['id'] }
+    assert_includes [License::WITHDRAWN, License::DENIED], License.current_status_id(own)
+    assert_not_equal License::REQUESTED, License.current_status_id(own)
+    assert_nil own[GfLicenseRequest::LICENSE_KEY]
+  end
 end

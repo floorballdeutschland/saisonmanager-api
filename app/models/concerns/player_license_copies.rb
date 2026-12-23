@@ -64,17 +64,23 @@ module PlayerLicenseCopies
   private
 
   # Kopien folgen dem Status ihrer Quelle (Abschnitt 7): Wird die Quelle
-  # endgültig ungültig, wird die Kopie es auch; wird sie wieder erteilt, gilt
-  # die so beendete Kopie wieder. Der Eintrag trägt `source_follow`, damit nur
-  # dieser Weg zurückgenommen wird.
+  # endgültig ungültig, wird die Kopie es auch; wird sie zurückgesetzt, ist die
+  # Kopie wieder beantragt; wird sie wieder erteilt, gilt die so beendete bzw.
+  # zurückgesetzte Kopie wieder. Der Eintrag trägt `source_follow`, damit nur
+  # dieser Weg zurückgenommen wird. Ein Transfer entwertet Quelle und Kopie
+  # einzeln; lebt die Quelle per Reaktivierung wieder auf, folgt die Kopie
+  # auch dann. Fehlt die Quelle (gelöscht), endet die Kopie (Review
+  # 23.12.2026).
   def reconcile_gf_copies(relevant, user_id)
     relevant.each do |copy|
       next unless gf_copy?(copy)
 
       source = license_by_id(copy[License::COPIED_FROM_KEY])
-      next unless source
-
-      follow_source_status(copy, gf_base_status(source), user_id)
+      if source
+        follow_source_status(copy, gf_base_status(source), user_id)
+      elsif License::ACTIVE_STATUSES.include?(gf_base_status(copy))
+        append_follow_entry(copy, License::DELETED, 'Quelllizenz entfernt (Fortführung)', user_id)
+      end
     end
   end
 
@@ -83,10 +89,17 @@ module PlayerLicenseCopies
     copy_status = copy_entry&.dig('license_status_id').to_i
     if PlayerGfRoles::TERMINAL_REASONS.key?(source_status) && License::ACTIVE_STATUSES.include?(copy_status)
       append_follow_entry(copy, source_status, 'Quelllizenz ungültig (Fortführung)', user_id)
-    elsif source_status == License::APPROVED && copy_entry&.dig('source_follow') &&
-          PlayerGfRoles::TERMINAL_REASONS.key?(copy_status)
+    elsif source_status == License::REQUESTED && copy_status == License::APPROVED
+      append_follow_entry(copy, License::REQUESTED, 'Quelllizenz zurückgesetzt (Fortführung)', user_id)
+    elsif source_status == License::APPROVED && copy_follows_back?(copy_entry, copy_status)
       append_follow_entry(copy, License::APPROVED, 'Quelllizenz wieder gültig (Fortführung)', user_id)
     end
+  end
+
+  def copy_follows_back?(copy_entry, copy_status)
+    return false unless copy_status == License::REQUESTED || PlayerGfRoles::TERMINAL_REASONS.key?(copy_status)
+
+    copy_entry&.dig('source_follow').present? || copy_status == License::TRANSFER
   end
 
   def append_follow_entry(copy, status_id, reason, user_id)

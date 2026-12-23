@@ -29,10 +29,16 @@ module LicenseDeadlineChecks
   #
   # `license`: die wieder eingestellte Lizenz (mit `_licenses` für Kopien). Ihr
   # erster Antrag entscheidet über das Ende der Lizenzierung.
+  #
+  # Das Ende der Lizenzierung misst die Liga, an der der Antrag entsteht (bei
+  # einer Fortführung die Hauptrunde), den Express-Schluss das nächste Spiel
+  # der Mannschaft, für die der Verein beantragt (bei einer Fortführung die
+  # Fortführung). Das Antragsformular rechnet genauso (license_deadline_hints,
+  # Review 23.12.2026).
   def license_request_closed?(team, ph, express: false, license: nil)
-    target = team && license_request_target(team).first
+    target = team&.stored_main_round_team
     closed = license_period_closed_message(target, ph, license) ||
-             (express && express_cutoff_message(target, ph))
+             (express && express_cutoff_message(team, ph))
     return false unless closed
 
     render json: { message: closed }, status: :unprocessable_entity
@@ -86,7 +92,7 @@ module LicenseDeadlineChecks
   # Lizenzierung und Fristen vor dem nächsten Spiel. Nur Hinweise; die Absage
   # kommt aus request_license.
   def license_deadline_hints(team)
-    period_end, label = license_period_end(team&.league)
+    period_end, label = license_period_end(team&.stored_main_round_team&.league)
     {
       license_period_end: period_end && { date: period_end.iso8601, label:,
                                           closed: Setting.berlin_today > period_end },
@@ -143,5 +149,46 @@ module LicenseDeadlineChecks
     [date, "#{label} (#{state_association.short_name.presence || state_association.name})"]
   rescue Date::Error
     nil
+  end
+
+  # Setting.season_start_year statt eines eigenen Parsers: Vorher stand hier
+  # `seasons[...]['name'].split('/').first.to_i`, und das war doppelt anfällig.
+  # Bei einem blanken String unter der Saison liefert String#[]('name') still nil.
+  # Und `split('/').first` verlangt, dass der Name mit den Ziffern BEGINNT — bei
+  # „Saison 2026/27" ergibt `'Saison 2026'.to_i` eine 0. Genau diese Schreibweise
+  # kommt im Bestand vor (Setting.season_start_year nennt beide). In beiden Fällen
+  # fiel die Gültigkeit still auf das Kalenderjahr, die Lizenz war also ein Jahr zu
+  # kurz gültig und konnte im Genehmigungsmoment schon abgelaufen sein.
+  #
+  # Ohne lesbares Jahr bleibt es beim Kalenderjahr, aber nicht mehr stumm: Hier
+  # entstehen geschriebene Daten (`licenses[..]['valid_until']`), und ohne Signal
+  # erfährt niemand davon. Bewusst kein 422: Eine Fehlkonfiguration im Saisonnamen
+  # darf die Lizenzerteilung nicht blockieren, das wäre ein Betriebsausfall als
+  # Antwort auf einen Tippfehler.
+  def default_license_valid_until(season_id)
+    date = Setting.deadline_in_season('license_valid_until', season_id)
+    return date if date
+
+    if defined?(Sentry)
+      Sentry.capture_message("Lizenz-Gueltigkeit ohne Saisonjahr (season_id=#{season_id}), " \
+                             'faellt auf das Kalenderjahr zurueck')
+    end
+    Setting.deadline_date('license_valid_until', Date.current.year)
+  end
+
+  # Wiedereinstellen nur in der laufenden oder einer kommenden Saison, Admin
+  # ausgenommen: Einen Antrag in einer vergangenen Saison schlösse kein
+  # Saisonwechsel mehr (Review 23.12.2026). Rendert die Absage.
+  def past_season_reenable_refused?(license, ph)
+    return false if ph[:admin].present?
+
+    season = Setting.season_start_year(license['season_id'])
+    current = Setting.season_start_year(Setting.current_season_id)
+    past = season && current ? season < current : license['season_id'].to_i < Setting.current_season_id.to_i
+    return false unless past
+
+    render json: { message: 'Lizenzen vergangener Saisons stellt nur der Admin wieder ein.' },
+           status: :unprocessable_entity
+    true
   end
 end

@@ -1,0 +1,155 @@
+# Zweitlizenz-Antrag und Tauschantrag im SM (#1063).
+#
+# Zweitlizenz-Antrag (`second_license`): entsteht mit dem Lizenzantrag, wenn die
+# Person im selben Wettbewerb (GF Herren bzw. GF Damen) schon eine GF-Ligalizenz
+# hat, erteilt oder beantragt. Er hält die Rolle der neuen Lizenz
+# (`requested_role`) und sammelt die Zustimmungen. Ins Kontingent zählt erst die
+# erteilte Kombination. Die SBK erteilt die Lizenz erst, wenn alle Zustimmungen
+# vorliegen; die Rolle wird wirksam, sobald beide Lizenzen erteilt sind. Wie
+# jeder Lizenzantrag bleibt er bis zur Entscheidung stehen und verfällt nicht.
+#
+# Tauschantrag (`swap`): VM oder TM eines der beiden Vereine; Zustimmungen wie
+# oben, entschieden von den SBKs beider Spielbetriebe. Liegen alle vor, wird
+# getauscht.
+#
+# Status: offen sind `pending_consents` (es fehlen Zustimmungen) und `ready`
+# (alle da, die Lizenz wartet auf die SBK). Danach `approved` (Lizenz erteilt
+# bzw. getauscht), `rejected`, `withdrawn` oder `converted` (die
+# bestehende Lizenz endete, der Antrag ist ein normaler Lizenzantrag).
+class GfLicenseRequest < ApplicationRecord
+  KINDS = %w[second_license swap].freeze
+  OPEN_STATUSES = %w[pending_consents ready].freeze
+  STATUSES = (OPEN_STATUSES + %w[approved rejected withdrawn converted]).freeze
+  STATUS_LABELS = {
+    'pending_consents' => 'Zustimmungen ausstehend', 'ready' => 'bereit zur Entscheidung',
+    'approved' => 'erteilt', 'rejected' => 'abgelehnt',
+    'withdrawn' => 'zurückgezogen', 'converted' => 'normaler Lizenzantrag'
+  }.freeze
+  # Markierung an der Lizenz, solange der Zweitlizenz-Antrag offen ist: nicht
+  # spielberechtigt, auch wenn der Verband beantragte Lizenzen zulässt.
+  LICENSE_KEY = 'gf_request_id'.freeze
+
+  belongs_to :player
+  belongs_to :gf_license_pair, optional: true
+  has_many :consents, class_name: 'GfLicenseConsent', dependent: :destroy
+
+  validates :kind, inclusion: { in: KINDS }
+  validates :status, inclusion: { in: STATUSES }
+  validates :requested_role, inclusion: { in: PlayerGfRoles::GF_ROLES }, if: :second_license?
+
+  scope :open, -> { where(status: OPEN_STATUSES) }
+  scope :second_licenses, -> { where(kind: 'second_license') }
+  scope :swaps, -> { where(kind: 'swap') }
+
+  # Alle beteiligten Vereine: antragstellende und bestehende Mannschaft (mit
+  # SG-Partnern) sowie die Vereine der Zustimmungen (GfClubAddresses).
+  def involved_club_ids
+    teams = Team.where(id: [team_id, existing_team_id].compact)
+    ([requesting_club_id] + teams.flat_map(&:all_club_ids) + consents.map(&:club_id)).compact.uniq
+  end
+
+  def self.enabled?
+    Setting.current&.gf_license_requests_enabled ? true : false
+  end
+
+  # Offene Anträge älterer Saisons als `to_season_id` (Saisonwechsel nach vorn).
+  def self.open_before(to_season_id)
+    open.select { |r| ReleaseSeasonSwitch.forward?(r.season_id, to_season_id) }
+  end
+
+  # Beim Saisonwechsel nach vorn enden offene Anträge der alten Saison
+  # (Festlegung 23.12.2026): abgelehnt, die neue Lizenz eines
+  # Zweitlizenz-Antrags kostenpflichtig wie jede Ablehnung. Gibt die
+  # geschlossenen Anträge zurück; die Mails verschickt der Aufrufer nach dem
+  # Commit.
+  def self.close_season_end!(to_season_id, user:)
+    open_before(to_season_id).each do |request|
+      GfLicenseRequestFlow.new(request.player, user:, ph: {})
+                          .refuse!(request, 'Saisonwechsel: Der Antrag wurde in seiner Saison nicht abgeschlossen.')
+    end
+  end
+
+  # Offener oder erteilter Zweitlizenz-Antrag, an dem die Lizenz beteiligt ist.
+  def self.for_license(player_id, license_id)
+    second_licenses.where(player_id:, status: OPEN_STATUSES + ['approved'])
+                   .where('license_id = :id OR existing_license_id = :id', id: license_id.to_s)
+                   .order(created_at: :desc).first
+  end
+
+  def second_license?
+    kind == 'second_license'
+  end
+
+  def swap?
+    kind == 'swap'
+  end
+
+  def open?
+    OPEN_STATUSES.include?(status)
+  end
+
+  # Rolle einer der beiden Lizenzen nach dem Antrag.
+  def role_for(lid)
+    return nil unless second_license?
+    return requested_role if lid.to_s == license_id.to_s
+
+    requested_role == 'erstlizenz' ? 'zweitlizenz' : 'erstlizenz'
+  end
+
+  def pending_consents
+    consents.select { |c| c.status == 'pending' }
+  end
+
+  # Zustimmungen der Person und der Vereine; die der SBKs kommen danach.
+  def club_consents_complete?
+    consents.reject { |c| c.party == 'game_operation' }.all? { |c| c.status == 'given' }
+  end
+
+  def consents_complete?
+    consents.all? { |c| c.status == 'given' }
+  end
+
+  # Nach jeder Zustimmung: offen → bereit, wenn nichts mehr fehlt.
+  def refresh_status!
+    return unless open?
+
+    # Frisch lesen: Die Zustimmung wurde über ein anderes Objekt entschieden.
+    consents.reset
+    update!(status: consents_complete? ? 'ready' : 'pending_consents')
+  end
+
+  def close!(status, by: nil, reason: nil)
+    update!(status:, decided_at: Time.current, decided_by: by, decision_reason: reason)
+    void_links!
+  end
+
+  # Links an die Person gelten nach dem Ende des Antrags nicht mehr.
+  def void_links!
+    consents.where.not(token_digest: nil).update_all(token_digest: nil)
+  end
+
+  def team
+    Team.find_by(id: team_id)
+  end
+
+  def existing_team
+    Team.find_by(id: existing_team_id)
+  end
+
+  def missing_text
+    pending_consents.map(&:label).join(', ')
+  end
+
+  def as_summary_json
+    {
+      id:, kind:, status:, status_label: STATUS_LABELS[status], player_id:, season_id: season_id.to_s, female:,
+      player_name: [player&.first_name, player&.last_name].compact.join(' '),
+      license_id:, team_id:, team_name: team&.name, league_name: team&.league&.name,
+      existing_license_id:, existing_team_id:, existing_team_name: existing_team&.name,
+      existing_league_name: existing_team&.league&.name,
+      requested_role:, requesting_club_id:, created_at: created_at&.iso8601,
+      decided_at: decided_at&.iso8601, decision_reason:,
+      consents: consents.sort_by(&:id).map(&:as_summary_json)
+    }
+  end
+end

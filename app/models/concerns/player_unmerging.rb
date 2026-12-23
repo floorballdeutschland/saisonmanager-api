@@ -121,6 +121,7 @@ module PlayerUnmerging
         master.updated_by = user_id
         master.save!(validate: false)
 
+        ended_gf_requests = _unmerge_gf_records!(master, own_license_ids, user_id)
         bilanz[:documents], bilanz[:documents_manual] = _restore_license_documents(master, own_license_ids)
         bilanz[:manual] = _associations_needing_review(master)
         bilanz[:fields] = _fields_possibly_copied_to(master)
@@ -135,6 +136,11 @@ module PlayerUnmerging
         # reactivate! oeffnet die vom Merge geschlossene Zugehoerigkeit der Dublette. Die
         # Lizenzeintraege des Merges popt es nicht, das ist eine Zeile darueber passiert.
         reactivate!
+        # Erst nach dem Zurücknehmen der Merge-Einträge: Die Lizenz eines beim
+        # Trennen beendeten Antrags endet wie beim Rückzug.
+        ended_gf_requests.each do |request, marker|
+          gf_end_request_license!(request, user_id, require_marker: marker)
+        end
 
         offen_nachher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
         bilanz[:reopened_self] = offen_vorher.size - offen_nachher.size
@@ -710,5 +716,47 @@ module PlayerUnmerging
 
     refuse_unmerge "Profil(e) #{ketten.join(', ')} zeigen weiter auf den alten Master " \
                    "##{alt.id}, der selbst zusammengeführt ist"
+  end
+
+  # Paare und Zweitlizenz-/Tauschanträge (#1063) gehen mit den Lizenzen zurück
+  # (Review 23.12.2026). Gehören beide Lizenzen der Dublette, wandern sie
+  # zurück; verbindet ein Paar oder Antrag Lizenzen beider Profile, war es ein
+  # Irrtum des Merges: Das Paar löst sich ohne Zählung auf, der Antrag endet.
+  # Gibt die beendeten Anträge zurück, deren neue Lizenz bei der Dublette liegt
+  # ([Antrag, Verweis prüfen?]).
+  def _unmerge_gf_records!(master, own_license_ids, user_id)
+    ended = []
+    own = own_license_ids.map(&:to_s).to_set
+    GfLicensePair.where(player_id: master.id).find_each do |pair|
+      mine = pair.license_ids.map { |lid| own.include?(lid.to_s) }
+      next if mine.none?
+
+      if mine.all?
+        pair.update!(player_id: id)
+      else
+        pair.dissolve!('unmerge', by: user_id)
+      end
+    end
+    GfLicenseRequest.where(player_id: master.id).find_each do |request|
+      ids = [request.license_id, request.existing_license_id].compact.map(&:to_s)
+      mine = ids.map { |lid| own.include?(lid) }
+      next if mine.none?
+
+      if mine.all?
+        request.update!(player_id: id)
+        # Ein beim Zusammenführen beendeter Antrag: Die Lizenz der Dublette
+        # kommt mit ihrem Stand von vorher zurück, also wieder „beantragt“
+        # mit Antragsverweis. Sie endet wie beim Zusammenführen.
+        ended << [request, true] if request.second_license? && !request.open?
+      elsif request.open?
+        request.close!('withdrawn', by: user_id, reason: 'Profile getrennt')
+        if own.include?(request.license_id.to_s)
+          ended << [request, false]
+        else
+          master.gf_end_request_license!(request, user_id)
+        end
+      end
+    end
+    ended
   end
 end

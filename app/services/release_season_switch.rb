@@ -22,9 +22,15 @@
 # (Status „expired“, wie der Fristablauf). Für die neue Saison beantragt der
 # Verein neu.
 #
+# Lizenzen an Mannschaften der neuen Saison, die auf einer so beendeten
+# Freigabe beruhen (etwa im August vor dem Wechsel beantragt), entwertet der
+# Wechsel wie der Widerruf einer Freigabe (TransferRequest#revoke_release!):
+# „zurückgezogen“, außer die Mannschaft ist eine SG mit dem Stammverein
+# (Festlegung 23.12.2026). Die Vorschau zählt sie.
+#
 # Nur beim Wechsel nach vorn. Ein Rückwärtswechsel (Korrektur) beendet nichts.
 class ReleaseSeasonSwitch
-  Result = Struct.new(:closed, :players, :expired_requests, keyword_init: true)
+  Result = Struct.new(:closed, :players, :expired_requests, :withdrawn_licenses, keyword_init: true)
 
   def self.forward?(from_season_id, to_season_id)
     from_year = Setting.season_start_year(from_season_id)
@@ -71,7 +77,8 @@ class ReleaseSeasonSwitch
   end
 
   def self.call(from_season_id:, to_season_id:, user_id:, now: Time.current)
-    return Result.new(closed: 0, players: 0, expired_requests: 0) unless forward?(from_season_id, to_season_id)
+    return Result.new(closed: 0, players: 0, expired_requests: 0, withdrawn_licenses: 0) unless
+      forward?(from_season_id, to_season_id)
 
     expired_requests = 0
     open_release_requests(to_season_id).find_each do |request|
@@ -81,23 +88,44 @@ class ReleaseSeasonSwitch
 
     closed = 0
     players = 0
+    withdrawn = 0
     candidates(to_season_id).map(&:first).each do |player|
       player.with_lock do
-        count = 0
-        player.clubs.each do |c|
-          next unless closable?(c, to_season_id)
+        entries = player.clubs.select { |c| closable?(c, to_season_id) }
+        next if entries.empty?
 
+        dependent_licenses(player, entries, to_season_id).each do |license|
+          (license['history'] ||= []) << { 'license_status_id' => License::WITHDRAWN, 'created_by' => user_id,
+                                  'reason' => 'Freigabe mit dem Saisonwechsel beendet', 'created_at' => now.iso8601 }
+          withdrawn += 1
+        end
+        entries.each do |c|
           c['valid_until'] = now
           c['valid_set_by'] = user_id
-          count += 1
         end
-        next if count.zero?
-
         player.save!(validate: false)
-        closed += count
+        closed += entries.size
         players += 1
       end
     end
-    Result.new(closed:, players:, expired_requests:)
+    Result.new(closed:, players:, expired_requests:, withdrawn_licenses: withdrawn)
+  end
+
+  # Aktive Lizenzen (erteilt oder beantragt) an Mannschaften ab der neuen
+  # Saison, deren Verein eine der beendeten Freigaben ist; nicht bei einer SG,
+  # an der der Stammverein beteiligt ist.
+  def self.dependent_licenses(player, entries, to_season_id)
+    club_ids = entries.filter_map { |c| c['club_id']&.to_i }.to_set
+    return [] if club_ids.empty?
+
+    home_id = player.home_club_entry&.dig('club_id')&.to_i
+    teams = Team.where(id: Array(player.licenses).filter_map { |l| l.is_a?(Hash) && l['team_id'] }).index_by(&:id)
+    Array(player.licenses).select do |license|
+      next false unless license.is_a?(Hash) && license['season_id'].to_i >= to_season_id.to_i
+      next false unless License::ACTIVE_STATUSES.include?(LicenseEffectiveStatus.base_status_id(license))
+
+      team = teams[license['team_id'].to_i]
+      team && club_ids.include?(team.club_id) && !(home_id && team.all_club_ids.include?(home_id))
+    end
   end
 end
