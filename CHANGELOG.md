@@ -27,7 +27,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Termine: Transferperiode (01.05.–15.01.), Transfer zum Saisonbeginn (Anträge 01.05.–31.07., Vollzug ab 01.08.), Tausch Erst-/Zweitlizenz (28.02., wird erst mit #891 erzwungen), Gültigkeit Spielerlizenz und Zweitverein/Freigabe (31.07.).
   - Dauern: Karenzzeit Lizenzantrag (1 Stunde), Expressfenster (3 Tage), Korrekturfrist Erst-/Zweitlizenz (14 Tage, für #1061), Verfall Zweitlizenz-Antrag (14 Tage, für #1063), Transfersperrfrist (4 Wochen), Wunschdatum Transfer (mindestens 7 Tage), Verfall offener Transferanträge (14 Tage).
   - Alle Termine werden in deutscher Zeit ausgewertet, das Jahr kommt aus der Saison der Lizenz.
-- Antragszeitpunkt einer Lizenz zentral als `License.application_time` (#1062). Zurücksetzen und Widerruf einer Ablehnung behalten den ursprünglichen Antrag. „Erneut beantragen“, Reaktivierung und „gelöscht → beantragt“ setzen einen neuen; dafür gibt es die neue Markierung `reapplied`. Eine Kopie aus einer Fortführung übernimmt den Antrag ihrer Quelllizenz.
+- Antragszeitpunkt einer Lizenz zentral als `License.application_time` (#1062). Zurücksetzen und Widerruf einer Ablehnung behalten den ursprünglichen Antrag. Für alle Fristen zählt die erste Beantragung: „Erneut beantragen“ und „gelöscht → beantragt“ (Markierung `reapplied`) verschieben den Zeitpunkt nicht. Nur die Reaktivierung einer Lizenz „ungültig wg. Transfer“ setzt einen neuen Antrag. Eine Kopie aus einer Fortführung übernimmt den Antrag ihrer Quelllizenz.
 - Transferanträge sind nur noch in der Transferperiode möglich (SPO § 2, #1062): vom 16.01. bis 30.04. werden sie abgewiesen, die Suche meldet den Grund. Freigaben sind ausgenommen, der Admin darf übergehen, die Direktzuweisung bleibt unberührt.
 
 - Erst-/Zweitlizenz als festes Paar je Saison und Wettbewerb (#891, Tabellen `gf_license_pairs` und `gf_license_pair_events`).
@@ -45,7 +45,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Prüfungen nach § 6.2 / § 6.3 / § 4.2 LZO beim Antrag und bei der Erteilung (#891), Admin darf übergehen:
   - höchstens zwei erteilte GF-Erwachsenenlizenzen (Herren und Damen zusammen, Ligenwettbewerb und reine Pokal-Mannschaften; ohne Kopien, DM, Trophy und Lizenzen mit Ausnahme),
   - höchstens eine reine Pokal-Mannschaft je Pokal,
-  - Erst- und Zweitlizenz nicht in derselben Liga: neue Liga-Kennung `leagues.division_key` für Staffeln derselben Liga (auch über Spielbetriebe), gepflegt von Admin und SBK FD, wandert beim Kopieren mit; ohne Kennung ist jeder Liga-Datensatz eine eigene Liga,
+  - Erst- und Zweitlizenz nicht in derselben Liga: neue Liga-Kennung `leagues.division_key` für Staffeln derselben Liga (gilt innerhalb des Spielbetriebs der Liga, FD wie LV), gepflegt von Admin und der SBK des Spielbetriebs, wandert beim Kopieren mit; ohne Kennung ist jeder Liga-Datensatz eine eigene Liga,
   - eine Spielerin hat im Herren-Großfeld keine Zweitlizenz (§ 6.3.c).
 - Spielberechtigung je Liga (#892, #891 Abschnitt 9). Der gespeicherte Status bleibt, die Zeile trägt `playability` mit Kennung und Hinweis. Das gilt in Lizenzlisten der Ligen, im öffentlichen Lizenzlink, im Spielsekretariat, im Kader mit `game_id` und als Warnung bei der Aufstellung:
   - FD-Pokal: genau ein Team, die reine Pokal-Mannschaft vor der Erstlizenz bzw. der einzigen Ligalizenz, nie mit Zweitlizenz.
@@ -57,7 +57,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - `rake gf:bestandsabgleich SEASON=… USER_ID=… [APPLY=1]` gleicht den Bestand nach dem Deployment ab, ohne Mails. Es bildet Paare aus Erst- und Zweitlizenz und übernimmt dabei die Tausche, korrigiert Schein-Tausche, entfernt Rollen außerhalb des Ligenwettbewerbs und wandelt um, auch für die Fälle im FD-Pokal Damen. Danach meldet es Auffälliges. Der Probelauf wird zurückgerollt.
   - `rake leagues:suggest_division_keys` schlägt Liga-Kennungen für Staffeln vor.
   - `scripts/gf_vorab_pruefung.rb` ist der Prüflauf vor dem Deployment.
-- Neues Recht `league_division_key` (Admin und SBK FD) blendet in der Ligamaske die Liga-Kennung ein (#891).
+- Neues Recht `league_division_key` (Admin und SBK) blendet in der Ligamaske die Liga-Kennung ein (#891).
 - Die Erteilung sperrt den Spieler (`lock!`), damit sich zwei gleichzeitige Entscheidungen nicht überschreiben (#891).
 - Ändern sich Altersklasse, Feldgröße, Modus oder Fortführung einer Liga bzw. Hauptliga oder Pokalligen einer Mannschaft, werden die Rollen der betroffenen Lizenzen ohne Mails neu abgeglichen (#891).
 - Kopien in Fortführungen (#891 Abschnitt 7):
@@ -74,14 +74,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Kopier-Knopf „Lizenzen aus Vorrunde übernehmen“ (#1065): kopiert nur noch an Mannschaften mit gespeichertem Vorrundenteam und nennt die übrigen in der Antwort (`unmapped`), statt über Verein und Namen zu raten. Mannschaften, die selbst weiterspielen, werden gezählt (`same_team`). Die Kopie merkt sich ihre Quelllizenz (`copied_from_license_id`), damit Fristen am ursprünglichen Antrag hängen (#1062).
 - Zusammenführen und Trennen von Profilen (#1065): beide Profile werden gesperrt, und der Lauf hat einen eigenen Modus (`LicenseMergeMode`), den der Abgleich der Erst-/Zweitlizenz (#891) auslässt. Bei gleichem Team und gleicher Saison gehen Rolle, Rollenverlauf, Gültigkeit und Express-Kennzeichen der Dublette nicht mehr verloren. Stehen dieselbe Lizenz-ID an beiden Profilen in verschiedenen Teams, verweigert der Merge.
 - Lizenz-IDs je Profil eindeutig (#1065): Eine neue doppelte ID im selben Profil lässt die Validierung nicht mehr zu. Profile aus dem Altbestand bleiben bearbeitbar.
-- Freigaben und Zweitvereine gelten bis zum Saisonwechsel, formal bis 31.07. statt 15.07. (#1062). Eine Freigabe trägt dafür ihre Saison und das formale Ende (`release_season_id`, `formal_valid_until`), gespeichert und angezeigt bleibt der 31.07.
+- Freigaben und Zweitvereine gelten bis zum Saisonwechsel, formal bis 31.07. statt 15.07. (#1062). Eine Freigabe trägt dafür ihre Saison und das formale Ende (`release_season_id`, `formal_valid_until`), gespeichert und angezeigt bleibt der 31.07. Eine Freigabe aus einem Antrag gehört zur Saison des Antrags, auch wenn sie erst nach dem 31.07. erteilt wird.
   - Wechsel nach dem 31.07.: Die Freigabe gilt bis zum Wechsel weiter, für alle Prüfungen über `Player.effective_valid_until`. Ein vorzeitiges Ende (Widerruf, Transfer, Deaktivierung) beendet sie wie bisher.
   - Der Saisonwechsel nach vorn beendet die laufenden Freigaben der alten Saison mit dem Zeitpunkt des Wechsels, auch vor dem 31.07. Ein Rückwärtswechsel beendet nichts und stellt nichts wieder her. Die neue Vorschau `GET admin/settings/season_switch_preview` nennt vorher die Zahl.
-  - Zwischen 01.08. und Wechsel erteilte Freigaben gehören schon zur kommenden Saison.
+  - Zwischen 01.08. und Wechsel erteilte Freigaben gehören zur Saison ihres Antrags: im Juli beantragt zur alten, ab 01.08. beantragt zur kommenden.
   - Bestehende Freigaben (Ende 15.07.) stellt `transfers:attach_release_seasons` um, Probelauf ist Standard.
   - `transfers:backfill_profile_releases` erkennt beide Enden als regulär.
 - Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
 - Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
+- Lizenzantrag (#891): Mitgliedschaft und Antragssperre werden vor den GF-Grenzen und der Kopie in einer Fortführung geprüft; die Absage nennt so keine Lizenzen fremder Personen mehr. Die für eine Kombination zuständige SBK bearbeitet die Erst-/Zweitlizenz auch an der Partnerlizenz im anderen Spielbetrieb.
 
 ## [2.15.0] - 2026-12-14
 

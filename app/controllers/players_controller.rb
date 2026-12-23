@@ -527,7 +527,7 @@ class PlayersController < ApplicationController
     license = player.license_by_id(params[:license_id])
     return render json: { message: 'Lizenz nicht gefunden.' }, status: :not_found unless license
 
-    unless ph[:admin].present? || sbk_can_access_license?(ph, license)
+    unless ph[:admin].present? || gf_role_license_access?(ph, player, license)
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
