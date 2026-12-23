@@ -691,6 +691,7 @@ class LeaguesController < ApplicationController
 
     new_league = League.new(attrs)
     warnings = []
+    drop_continuation_type_without_sources!(new_league, warnings)
 
     begin
       ActiveRecord::Base.transaction do
@@ -731,6 +732,20 @@ class LeaguesController < ApplicationController
   # ganze Liga-Kopie zurückgerollt. Solche Kürzel bleiben leer und werden als
   # Hinweis gemeldet. Bewusst nicht abgeschnitten: Aus "BW96 III" würde sonst
   # "BW96 II", also scheinbar die zweite Mannschaft.
+  # Die Quellligen (Vorrunden) einer Fortführung liegen in der Vorsaison und
+  # werden nicht mitkopiert. Eine Art, die Quellligen verlangt, ließe das
+  # Speichern der Kopie scheitern (api#1065). Sie bleibt leer und wird als
+  # Hinweis gemeldet, bis die SBK die Vorrunden der neuen Saison einträgt.
+  def drop_continuation_type_without_sources!(league, warnings)
+    return unless LeagueContinuation::CONTINUATION_TYPES_WITH_SOURCES.include?(league.continuation_type)
+    return if league.preround_league_ids.any?
+
+    league.continuation_type = nil
+    warnings << 'Die Art der Fortführung wurde nicht übernommen. Bitte nach dem Eintragen der Vorrunden ' \
+                '(Quellligen) in der Ligamaske setzen.'
+  end
+  private :drop_continuation_type_without_sources!
+
   def copyable_team_short_name(team, warnings)
     return team.short_name if team.short_name.to_s.length <= Team::SHORT_NAME_MAX
 
