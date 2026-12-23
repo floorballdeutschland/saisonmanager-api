@@ -100,7 +100,7 @@ class LeaguesController < ApplicationController
       if create_modus && GameOperation.find(params[:game_operation_id])&.user_permissions(current_user)&.include?(:create_league) # create
 
         lp = league_params
-        drop_license_fee_exempt_unless_permitted!(lp)
+        drop_license_fee_exempt_unless_permitted!(lp, params[:game_operation_id])
         if BUNDESLIGA_CLASSES.include?(lp[:league_class_id]) && !buli_permitted?(current_user)
           return render json: { message: 'Keine Berechtigung für diese Ligaklasse' }, status: :forbidden
         end
@@ -121,7 +121,7 @@ class LeaguesController < ApplicationController
       elsif !create_modus && League.find(params[:id])&.user_permissions(current_user)&.include?(:update_league) # update
         league = League.find(params[:id])
         lp = league_params
-        drop_license_fee_exempt_unless_permitted!(lp)
+        drop_license_fee_exempt_unless_permitted!(lp, league.game_operation_id)
         effective_class = lp[:league_class_id] || league.league_class_id
         if BUNDESLIGA_CLASSES.include?(effective_class) && !buli_permitted?(current_user)
           return render json: { message: 'Keine Berechtigung für diese Ligaklasse' }, status: :forbidden
@@ -1330,10 +1330,11 @@ class LeaguesController < ApplicationController
   # schickt die ganze Liga, und ein SBK soll dabei nicht scheitern, nur das eine
   # Feld nicht ändern können. Sehen kann er es ohnehin nicht (League#
   # serializable_hash, League.admin_user_leagues).
-  def drop_license_fee_exempt_unless_permitted!(league_params)
+  def drop_license_fee_exempt_unless_permitted!(league_params, game_operation_id)
     league_params.delete(:license_fee_exempt) unless League.license_fee_exempt_editor?(current_user)
-    # Die Liga-Kennung pflegen SBK FD und Admin (api#891 Abschnitt 6).
-    league_params.delete(:division_key) unless League.division_key_editor?(current_user)
+    # Die Liga-Kennung pflegen Admin und die SBK des Spielbetriebs der Liga
+    # (api#891 Abschnitt 6).
+    league_params.delete(:division_key) unless League.division_key_editor?(current_user, game_operation_id)
   end
 
   # Alle Spiele der Liga als flache Zeilen in der Spaltenfolge von

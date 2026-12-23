@@ -150,6 +150,23 @@ class PlayersGfPairTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test 'die zuständige SBK tauscht auch über die Partnerlizenz im anderen Spielbetrieb' do
+    other_go = create(:game_operation)
+    fbl = create(:league, game_operation: other_go, league_modus: 'league', league_class_id: '1fbl')
+    team_fbl = create(:team, league: fbl, club: @club_b)
+    player = create(:player, with_licenses: [{ team: @team_a }, { team: team_fbl, status: License::REQUESTED }])
+    login_as(@admin)
+    approve(player, team_fbl, gf_role: 'erstlizenz')
+    assert_response :success
+
+    travel_to(Time.zone.local(2025, 12, 20, 12)) do
+      login_as(create(:user, :sbk_scoped, game_operation_id: other_go.id))
+      set_role(player, @team_a, 'erstlizenz')
+      assert_response :success
+      assert_equal 'erstlizenz', lic(player, @team_a)['gf_role']
+    end
+  end
+
   test 'neue Kombination nach Auflösung ohne Transfer nur Admin' do
     team_c = create(:team, league: @vl, club: create(:club, game_operation: @go))
     player = create(:player, with_licenses: [{ team: @team_a }, { team: @team_b, status: License::REQUESTED },
