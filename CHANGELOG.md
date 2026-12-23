@@ -69,6 +69,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
 
 ### Verbessert
+
 - Kopier-Knopf „Lizenzen aus Vorrunde übernehmen“ (#1065): kopiert nur noch an Mannschaften mit gespeichertem Vorrundenteam und nennt die übrigen in der Antwort (`unmapped`), statt über Verein und Namen zu raten. Mannschaften, die selbst weiterspielen, werden gezählt (`same_team`). Die Kopie merkt sich ihre Quelllizenz (`copied_from_license_id`), damit Fristen am ursprünglichen Antrag hängen (#1062).
 - Zusammenführen und Trennen von Profilen (#1065): beide Profile werden gesperrt, und der Lauf hat einen eigenen Modus (`LicenseMergeMode`), den der Abgleich der Erst-/Zweitlizenz (#891) auslässt. Bei gleichem Team und gleicher Saison gehen Rolle, Rollenverlauf, Gültigkeit und Express-Kennzeichen der Dublette nicht mehr verloren. Stehen dieselbe Lizenz-ID an beiden Profilen in verschiedenen Teams, verweigert der Merge.
 - Lizenz-IDs je Profil eindeutig (#1065): Eine neue doppelte ID im selben Profil lässt die Validierung nicht mehr zu. Profile aus dem Altbestand bleiben bearbeitbar.
