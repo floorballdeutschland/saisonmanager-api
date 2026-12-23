@@ -110,28 +110,45 @@ class ReleaseSeasonSwitchTest < ActiveSupport::TestCase
     end
   end
 
-  test 'zwischen 01.08. und Wechsel erteilt: gehört zur kommenden Saison' do
+  # Festlegung 23.12.2026: Maßgeblich ist der Wechsel, nicht der Kalendertag.
+  test 'zwischen 01.08. und Wechsel erteilt: gehört zur laufenden Saison und gilt bis zum Wechsel' do
     travel_to Time.zone.local(2026, 8, 5, 12) do
       keys = TransferRequest.secondary_club_validity
-      assert_equal 19, keys[Player::RELEASE_SEASON_KEY]
-      assert_equal formal_end(2027), keys['valid_until']
-    end
-  end
-
-  test 'im Juli beantragt, im August erteilt: gehört zur Saison des Antrags' do
-    travel_to Time.zone.local(2026, 8, 5, 12) do
-      keys = TransferRequest.secondary_club_validity(requested_at: Time.zone.local(2026, 7, 25, 12))
       assert_equal 18, keys[Player::RELEASE_SEASON_KEY]
       assert_equal formal_end, keys['valid_until']
       assert_nil Player.effective_valid_until(keys), 'gilt bis zum Saisonwechsel'
+      assert TransferRequest.release_ends_with_season_switch?
     end
   end
 
-  test 'kommende Saison noch nicht angelegt: nur das Datum' do
-    @setting.update!(seasons: @setting.seasons.except('19'))
-    Setting.flush_current_cache
+  test 'Freigabe aus einem Antrag gehört zur Saison des Antrags' do
     travel_to Time.zone.local(2026, 8, 5, 12) do
-      keys = TransferRequest.secondary_club_validity
+      keys = TransferRequest.secondary_club_validity(season_id: 18)
+      assert_equal 18, keys[Player::RELEASE_SEASON_KEY]
+      assert_equal formal_end, keys['valid_until']
+    end
+  end
+
+  test 'nach frühem Wechsel beantragt: gehört zur neuen Saison' do
+    travel_to Time.zone.local(2026, 7, 20, 12) do
+      keys = TransferRequest.secondary_club_validity(season_id: 19)
+      assert_equal 19, keys[Player::RELEASE_SEASON_KEY]
+      assert_equal formal_end(2027), keys['valid_until']
+      assert_not TransferRequest.release_ends_with_season_switch?
+    end
+  end
+
+  test 'offener Freigabeantrag meldet, dass die Freigabe mit dem Wechsel endet' do
+    request = TransferRequest.new(request_type: 'release', status: 'pending_lv', season_id: 18)
+    travel_to Time.zone.local(2026, 8, 5, 12) { assert request.ends_with_season_switch? }
+    travel_to Time.zone.local(2026, 7, 5, 12) { assert_not request.ends_with_season_switch? }
+    request.request_type = 'transfer'
+    travel_to Time.zone.local(2026, 8, 5, 12) { assert_not request.ends_with_season_switch? }
+  end
+
+  test 'Saison nicht lesbar: nur das Datum' do
+    travel_to Time.zone.local(2026, 8, 5, 12) do
+      keys = TransferRequest.secondary_club_validity(season_id: 99)
       assert_equal formal_end(2027), keys['valid_until']
       assert_not keys.key?(Player::RELEASE_SEASON_KEY)
     end
