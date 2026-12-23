@@ -67,12 +67,13 @@ module Admin
       end
       gf_closed.each { |request| GfLicenseRequestNotifier.closed(request.reload) }
 
-      render json: { current_season_id: new_id, closed_releases: closed.closed, closed_gf_requests: gf_closed.size }
+      render json: { current_season_id: new_id, closed_releases: closed.closed,
+                     expired_release_requests: closed.expired_requests, closed_gf_requests: gf_closed.size }
     end
 
     # Was ein Wechsel auf season_id auslösen würde, für die Rückfrage in der
-    # Oberfläche: ob es ein Wechsel nach vorn ist und wie viele Freigaben er
-    # beendet.
+    # Oberfläche: ob es ein Wechsel nach vorn ist, wie viele Freigaben er
+    # beendet und wie viele offene Freigabeanträge er schließt.
     def season_switch_preview
       new_id = params[:season_id].to_i
       unless Setting.first.seasons.key?(new_id.to_s)
@@ -82,7 +83,9 @@ module Admin
       forward = ReleaseSeasonSwitch.forward?(Setting.current_season_id, new_id)
       closing = forward ? ReleaseSeasonSwitch.candidates(new_id).sum { |_, entries| entries.size } : 0
       gf_closing = forward ? GfLicenseRequest.open_before(new_id).size : 0
-      render json: { forward:, closing_releases: closing, closing_gf_requests: gf_closing }
+      expiring = forward ? ReleaseSeasonSwitch.open_release_requests(new_id).count : 0
+      render json: { forward:, closing_releases: closing, expiring_release_requests: expiring,
+                     closing_gf_requests: gf_closing }
     end
 
     private
