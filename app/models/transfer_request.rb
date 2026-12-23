@@ -144,27 +144,11 @@ class TransferRequest < ApplicationRecord
     Time.find_zone!('Europe/Berlin').today
   end
 
-  # Ende einer Freigabe bzw. Zweitvereins-Zugehörigkeit (api#1062): 31.07. am Ende
-  # der laufenden Saison (SPO § 2), statt früher fest 15.07.
-  #
-  # Liegt dieser Tag schon zurück, gilt der nächste 31.07.: Der Saisonwechsel wird
-  # von Hand ausgeführt, zwischen dem 01.08. und dem Umstellen ist die laufende
-  # Saison noch die alte. Eine dann erteilte Freigabe wäre sonst bei Erteilung
-  # schon abgelaufen. Ohne lesbares Saisonjahr ebenso der nächste 31.07.
-  #
-  # Mit `requested_at` (Freigabe aus einem Antrag) gilt die Saison des Antrags
-  # (Festlegung 23.12.2026): der 31.07. am Ende der Saison, in der beantragt
-  # wurde, nach Kalendertag in deutscher Zeit. Eine im Juli beantragte und im
-  # August vor dem Umstellen erteilte Freigabe gehört so zur alten Saison und
-  # gilt bis zum Saisonwechsel (Player.runs_until_season_switch?).
-  def self.secondary_club_valid_until(requested_at: nil)
-    if requested_at
-      requested_on = Setting.berlin_date(requested_at)
-      date = Setting.deadline_date('secondary_club_valid_until', requested_on.year)
-      date = date.next_year if date < requested_on
-      return Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
-    end
-
+  # Formales Ende einer Freigabe ohne Saisonbezug: der 31.07. (Fristen, #1062)
+  # der laufenden Saison; liegt er schon zurück oder fehlt das Saisonjahr, der
+  # nächste. Nur noch Rückfall, wenn die Saison nicht lesbar ist
+  # (secondary_club_validity).
+  def self.secondary_club_valid_until
     heute = today
     date = Setting.deadline_in_season('secondary_club_valid_until', Setting.current_season_id)
     if date.nil? || date < heute
@@ -174,21 +158,32 @@ class TransferRequest < ApplicationRecord
     Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
   end
 
-  # Die Schlüssel, die eine neue Freigabe trägt: das formale Ende als
-  # `valid_until` und zusätzlich Saison und formales Ende, damit sie bis zum
-  # Saisonwechsel gilt (siehe Player::RELEASE_SEASON_KEY).
+  # Die Schlüssel, die eine neue Freigabe trägt: Saison, formales Ende
+  # (31.07. dieser Saison) und `valid_until`. Sie gilt bis zum Saisonwechsel
+  # (siehe Player::RELEASE_SEASON_KEY, ReleaseSeasonSwitch).
   #
-  # Die Saison ist die, deren formales Ende `valid_until` ist (31.07.2027 →
-  # Saison 2026/2027). Zwischen dem 01.08. und dem Saisonwechsel ist das schon
-  # die kommende. Ist diese Saison noch nicht angelegt, bleibt es beim reinen
-  # Datum; dann gilt die Freigabe wie bisher bis zum 31.07.
-  def self.secondary_club_validity(requested_at: nil)
-    valid_until = secondary_club_valid_until(requested_at:)
-    season_id = Setting.season_id_starting_in(valid_until.to_date.year - 1)
-    keys = { 'valid_until' => valid_until }
-    return keys if season_id.nil?
+  # Die Saison ist die beim Antrag laufende (`season_id` des Antrags), bei der
+  # direkten Zuweisung die laufende (Festlegung 23.12.2026). Maßgeblich ist der
+  # von Hand ausgeführte Wechsel, nicht der Kalendertag: Eine im August vor dem
+  # Wechsel beantragte Freigabe gehört zur alten Saison und endet mit dem
+  # Wechsel, auch wenn ihr formales Ende schon zurückliegt. Ist die Saison
+  # nicht lesbar, bleibt es beim reinen Datum (secondary_club_valid_until).
+  def self.secondary_club_validity(season_id: Setting.current_season_id)
+    date = season_id.present? && Setting.deadline_in_season('secondary_club_valid_until', season_id)
+    return { 'valid_until' => secondary_club_valid_until } unless date
 
-    keys.merge(Player::RELEASE_SEASON_KEY => season_id, Player::RELEASE_FORMAL_END_KEY => valid_until)
+    valid_until = Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
+    { 'valid_until' => valid_until, Player::RELEASE_SEASON_KEY => season_id.to_i,
+      Player::RELEASE_FORMAL_END_KEY => valid_until }
+  end
+
+  # Endet eine jetzt erteilte Freigabe mit dem nächsten Saisonwechsel, bevor
+  # die neue Saison begonnen hat? So, wenn das formale Ende der laufenden
+  # Saison schon zurückliegt (Wechsel nach dem 31.07.). Für den Hinweis an
+  # Verein und LV.
+  def self.release_ends_with_season_switch?
+    date = Setting.deadline_in_season('secondary_club_valid_until', Setting.current_season_id)
+    date.present? && date < today
   end
 
   # Geplante Transfers, deren Wunschdatum erreicht ist (rake
@@ -330,8 +325,17 @@ class TransferRequest < ApplicationRecord
       withdrawn_by_name: actors[withdrawn_by],
       player: player_hash,
       requesting_club: club_hash(requesting_club),
-      former_club: club_hash(former_club)
+      former_club: club_hash(former_club),
+      ends_with_season_switch: ends_with_season_switch?
     }
+  end
+
+  # Offener Freigabeantrag, dessen Freigabe mit dem nächsten Saisonwechsel
+  # endet, ohne dass die neue Saison begonnen hat (Wechsel nach dem 31.07.,
+  # Festlegung 23.12.2026). Hinweis an Verein und LV.
+  def ends_with_season_switch?
+    request_type == 'release' && status.in?(%w[pending_club pending_player pending_lv]) &&
+      season_id.to_i == Setting.current_season_id.to_i && TransferRequest.release_ends_with_season_switch?
   end
 
   def execute_transfer!(user_id = nil)
@@ -499,7 +503,7 @@ class TransferRequest < ApplicationRecord
       'created_by' => user_id,
       'valid_set_by' => user_id,
       'created_at' => Time.now
-    }.merge(TransferRequest.secondary_club_validity(requested_at: created_at))
+    }.merge(TransferRequest.secondary_club_validity(season_id: season_id || Setting.current_season_id))
     # Wer eine Freigabe erhaelt, spielt im aufnehmenden Verein – siehe
     # Player#clear_deactivation.
     player.clear_deactivation
