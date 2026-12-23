@@ -412,6 +412,22 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, Team.where(league_id: copy.id).count, 'ohne include_teams keine Teams'
   end
 
+  test 'admin_copy: Fortführung ohne Quellligen wird ohne Art kopiert, mit Hinweis (api#1065)' do
+    create(:setting)
+    go = create(:game_operation)
+    pre = create(:league, :previous_season, game_operation: go, name: 'Hauptrunde')
+    source = create(:league, :previous_season, game_operation: go, name: 'Playoffs', league_modus: 'playoff',
+                                               league_ids_preround: [pre.id], continuation_type: 'playoff')
+    login_as create(:user, :admin)
+
+    post "/api/v2/admin/leagues/#{source.id}/copy", as: :json
+    assert_response :created
+
+    body = JSON.parse(response.body)
+    assert_nil League.find(body['id']).continuation_type
+    assert(body['warnings'].any? { |w| w.include?('Art der Fortführung') })
+  end
+
   # Die Toleranz in Jahren altert nicht und wandert 1:1 mit, waehrend der
   # Stichtag um ein Jahr weiterrueckt; die Overage-Grenze rueckt so von selbst mit.
   test 'admin_copy: female_overage_years wird 1:1 kopiert' do
