@@ -26,7 +26,8 @@ namespace :data_health do
       season_min_ids_unset: season_min_ids_unset_findings,
       duplicate_active_licenses: duplicate_active_licenses_findings,
       orphan_teams: orphan_teams_findings,
-      orphan_cup_leagues: orphan_cup_leagues_findings
+      orphan_cup_leagues: orphan_cup_leagues_findings,
+      duplicate_license_ids: duplicate_license_ids_findings
     }
 
     results.each { |check, findings| report(check.to_s, findings, summary_for(check, findings)) }
@@ -79,6 +80,13 @@ namespace :data_health do
   task duplicate_active_licenses: :environment do
     findings = duplicate_active_licenses_findings
     report('duplicate_active_licenses', findings, summary_for(:duplicate_active_licenses, findings))
+    exit 1 if findings.any?
+  end
+
+  desc 'Profile mit doppelter Lizenz-ID (api#1065)'
+  task duplicate_license_ids: :environment do
+    findings = duplicate_license_ids_findings
+    report('duplicate_license_ids', findings, summary_for(:duplicate_license_ids, findings))
     exit 1 if findings.any?
   end
 
@@ -279,6 +287,18 @@ namespace :data_health do
     end
   end
 
+  # Doppelte Lizenz-ID im selben Profil (api#1065). Zwischen Profilen ist sie
+  # gewollt (Merge), deshalb nur je Profil.
+  def duplicate_license_ids_findings
+    [].tap do |findings|
+      Player.where("licenses IS NOT NULL AND licenses != '[]'").find_each do |player|
+        Player.duplicate_license_ids(player.licenses).each do |id|
+          findings << { player_id: player.id, license_id: id }
+        end
+      end
+    end
+  end
+
   def summary_for(check, findings)
     {
       stale_active_licenses: "#{findings.size} Lizenz(en) mit aktivem Status in Vorsaison-Team",
@@ -290,7 +310,8 @@ namespace :data_health do
       orphan_teams: "#{findings.size} Mannschaft(en) deren league_id auf eine gelöschte Liga zeigt " \
                     '(→ cleanup:orphan_team_leagues)',
       orphan_cup_leagues: "#{findings.size} Mannschaft(en) mit gelöschten Liga-IDs in cup_leagues " \
-                          '(→ cleanup:orphan_team_leagues)'
+                          '(→ cleanup:orphan_team_leagues)',
+      duplicate_license_ids: "#{findings.size} doppelte Lizenz-ID(s) im selben Profil (→ licenses:normalize_ids)"
     }.fetch(check.to_sym, "#{findings.size} Befunde")
   end
 

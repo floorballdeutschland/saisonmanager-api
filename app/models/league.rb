@@ -7,6 +7,7 @@ class League < ApplicationRecord
   include LeagueRefereeAssignment
   include LeagueCompetition
   include LeaguePrerounds
+  include LeagueContinuation
   include LeagueLicenseSuspensions
   include LeagueFinalStanding
 
@@ -442,6 +443,8 @@ class League < ApplicationRecord
       league_ids_preround: preround_league_ids,
       preround_point_modus:,
       preround_transfer_scope:,
+      # Art der Fortführung (api#1065); nil = keine Fortführung.
+      continuation_type:,
       # league_id_preseason: league_id_preseason,
       # preround_scorer_modus: preround_scorer_modus,
       table_modus:,

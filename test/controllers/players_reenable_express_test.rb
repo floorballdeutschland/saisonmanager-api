@@ -169,7 +169,9 @@ class PlayersReenableExpressTest < ActionDispatch::IntegrationTest
     old['season_id'] = '15'
     old['history'] = [{ 'license_status_id' => License::APPROVED, 'created_at' => 2.years.ago.iso8601,
                         'created_by' => nil }]
-    @player.update!(licenses: @player.licenses + [old])
+    # Altbestand (vor api#1065): direkt geschrieben, die Validierung ließe die
+    # neue Dublette nicht mehr zu.
+    @player.update_columns(licenses: @player.licenses + [old])
     login_as(@vm)
 
     reenable(license_id, express: true)

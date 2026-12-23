@@ -106,6 +106,8 @@ Rails.application.routes.draw do
       get 'admin/leagues/:id/licenses', to: 'players#admin_licenses'
       post 'admin/leagues/:id/copy', to: 'leagues#admin_copy'
       post 'admin/leagues/:id/copy_preround_licenses', to: 'leagues#copy_preround_licenses'
+      get 'admin/leagues/:id/continuation_teams', to: 'leagues#continuation_teams'
+      put 'admin/leagues/:id/continuation_teams', to: 'leagues#update_continuation_teams'
       post 'admin/leagues/:id/import_teams', to: 'leagues#admin_import_teams'
       post 'admin/leagues/:id/add_existing_teams', to: 'leagues#admin_add_existing_teams'
       delete 'admin/leagues/:id/existing_teams/:team_id', to: 'leagues#admin_remove_existing_team'

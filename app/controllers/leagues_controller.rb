@@ -498,6 +498,14 @@ class LeaguesController < ApplicationController
     end
   end
 
+  # Kopiert erteilte Lizenzen der Vorrundenteams an die eigenen Mannschaften einer
+  # Fortführung. Seit api#1065 die Ausnahme: In der Regel spielt dieselbe Mannschaft
+  # weiter (cup_leagues), dann gibt es nichts zu kopieren.
+  #
+  # Kopiert wird nur an Mannschaften mit gespeicherter Zuordnung zum Vorrundenteam.
+  # Die Heuristik über Verein, Name und Kürzel liefert nur noch Vorschläge
+  # (continuation_teams); ohne Zuordnung meldet die Antwort die Mannschaft unter
+  # `unmapped`, statt zu raten.
   def copy_preround_licenses
     return render json: { message: 'Nicht eingeloggt.' }, status: :unauthorized unless current_user
 
@@ -514,32 +522,36 @@ class LeaguesController < ApplicationController
       return render json: { message: }, status:
     end
 
-    matches = league.preround_team_matches
+    overview = league.continuation_team_overview
+    mapped = overview.select { |row| row[:form] == 'mapped' }
+    unmapped = overview.select { |row| row[:form] == 'unmapped' }.map { |row| row.slice(:team_id, :name) }
     current_teams = league.teams.index_by(&:id)
 
     copied_count = 0
 
     ActiveRecord::Base.transaction do
-      matches.each do |current_team_id, preround_team|
-        current_team = current_teams[current_team_id]
+      mapped.each do |row|
+        current_team = current_teams[row[:team_id]]
         next unless current_team
 
-        preround_players = Player.find_by_team_id(preround_team.id).uniq(&:id)
-
-        preround_players.each do |player|
+        Player.find_by_team_id(row[:preround_team_id]).uniq(&:id).each do |player|
           preround_license = (player.licenses || []).find do |l|
-            l['team_id'].to_i == preround_team.id &&
+            l['team_id'].to_i == row[:preround_team_id] &&
               LicenseEffectiveStatus.current_status_id(l) == License::APPROVED
           end
           next unless preround_license
           next if (player.licenses || []).any? { |l| l['team_id'].to_i == current_team.id }
 
-          fresh_player = Player.find(player.id)
+          fresh_player = Player.lock.find(player.id)
           new_license = {
             'id' => SecureRandom.uuid,
             'team_id' => current_team.id,
             'season_id' => league.season_id,
             'league_class_id' => league.league_class_id,
+            # Verweis auf die Quelllizenz im selben Profil: Die Kopie übernimmt
+            # deren Antragszeitpunkt für die Fristen (License.application_time,
+            # api#1062).
+            'copied_from_license_id' => preround_license['id'],
             'history' => [{
               'license_status_id' => License::APPROVED,
               'created_by' => current_user.id,
@@ -552,7 +564,52 @@ class LeaguesController < ApplicationController
       end
     end
 
-    render json: { copied: copied_count }
+    render json: { copied: copied_count, unmapped:,
+                   same_team: overview.count { |row| row[:form] == 'same_team' } }
+  end
+
+  # GET admin/leagues/:id/continuation_teams (api#1065)
+  # Je Mannschaft der Fortführung: dieselbe Mannschaft, zugeordnet, ohne Zuordnung
+  # (mit Vorschlag) oder Liga ohne Quellligen. Dazu die wählbaren Vorrundenteams.
+  def continuation_teams
+    league = find_league_or_not_found or return
+    return unless authorize_league_update!(league)
+
+    choices = league.all_preround_teams.sort_by { |t| [t.league_id, t.name.to_s] }.map do |t|
+      { team_id: t.id, name: t.name, club_id: t.club_id, league_id: t.league_id }
+    end
+    render json: { continuation_type: league.continuation_type, preround_league_ids: league.preround_league_ids,
+                   teams: league.continuation_team_overview, choices: }
+  end
+
+  # PUT admin/leagues/:id/continuation_teams (api#1065)
+  # mappings: { "<team_id>" => <preround_team_id oder null> }. Nur eigene
+  # Mannschaften dieser Liga, nur Teams aus den Quellligen.
+  def update_continuation_teams
+    league = find_league_or_not_found or return
+    return unless authorize_league_update!(league)
+
+    mappings = params.require(:mappings).to_unsafe_h
+    own = Team.where(league_id: league.id).index_by(&:id)
+    allowed = league.all_preround_teams.map(&:id).to_set
+    errors = []
+
+    ActiveRecord::Base.transaction do
+      mappings.each do |team_id, preround_id|
+        team = own[team_id.to_i]
+        next errors << "Mannschaft #{team_id} gehört nicht mit ihrer Hauptliga zu dieser Liga" unless team
+
+        pre = preround_id.presence&.to_i
+        next errors << "Mannschaft #{pre} ist kein Team einer Quellliga" if pre && !allowed.include?(pre)
+
+        team.update!(preround_team_id: pre)
+      end
+      raise ActiveRecord::Rollback if errors.any?
+    end
+
+    return render json: { message: errors.join('; ') }, status: :unprocessable_entity if errors.any?
+
+    render json: { teams: league.continuation_team_overview }
   end
 
   # Stammdaten-Spalten, die bei der Liga-Kopie (Saisonwechsel, #69) 1:1
@@ -574,7 +631,7 @@ class LeaguesController < ApplicationController
     periods period_length overtime_length order_key before_deadline minimum_age
     female_overage_years direct_comparison required_documents age_group parental_consent_required
     game_duration_minutes referee_feedback_enabled final_standing_tiebreak license_fee_exempt
-    league_group_id group_label
+    league_group_id group_label continuation_type
   ].freeze
 
   # POST /admin/leagues/:id/copy
@@ -634,6 +691,7 @@ class LeaguesController < ApplicationController
 
     new_league = League.new(attrs)
     warnings = []
+    drop_continuation_type_without_sources!(new_league, warnings)
 
     begin
       ActiveRecord::Base.transaction do
@@ -674,6 +732,20 @@ class LeaguesController < ApplicationController
   # ganze Liga-Kopie zurückgerollt. Solche Kürzel bleiben leer und werden als
   # Hinweis gemeldet. Bewusst nicht abgeschnitten: Aus "BW96 III" würde sonst
   # "BW96 II", also scheinbar die zweite Mannschaft.
+  # Die Quellligen (Vorrunden) einer Fortführung liegen in der Vorsaison und
+  # werden nicht mitkopiert. Eine Art, die Quellligen verlangt, ließe das
+  # Speichern der Kopie scheitern (api#1065). Sie bleibt leer und wird als
+  # Hinweis gemeldet, bis die SBK die Vorrunden der neuen Saison einträgt.
+  def drop_continuation_type_without_sources!(league, warnings)
+    return unless LeagueContinuation::CONTINUATION_TYPES_WITH_SOURCES.include?(league.continuation_type)
+    return if league.preround_league_ids.any?
+
+    league.continuation_type = nil
+    warnings << 'Die Art der Fortführung wurde nicht übernommen. Bitte nach dem Eintragen der Vorrunden ' \
+                '(Quellligen) in der Ligamaske setzen.'
+  end
+  private :drop_continuation_type_without_sources!
+
   def copyable_team_short_name(team, warnings)
     return team.short_name if team.short_name.to_s.length <= Team::SHORT_NAME_MAX
 
@@ -1169,6 +1241,20 @@ class LeaguesController < ApplicationController
   end
   private :find_league_or_not_found
 
+  # Rechte zum Bearbeiten der Liga (api#1065, Zuordnung der Fortführung). Rendert
+  # die Absage selbst und gibt false zurück.
+  def authorize_league_update!(league)
+    unless current_user
+      render json: { message: 'Nicht eingeloggt.' }, status: :unauthorized
+      return false
+    end
+    return true if league.user_permissions(current_user).include?(:update_league)
+
+    render json: { message: 'Keine Berechtigung!' }, status: :forbidden
+    false
+  end
+  private :authorize_league_update!
+
   BUNDESLIGA_CLASSES = %w[1fbl 2fbl].freeze
 
   def buli_permitted?(user)
@@ -1258,7 +1344,7 @@ class LeaguesController < ApplicationController
                                    :game_duration_minutes, :final_standing_tiebreak,
                                    :banner_link_url, :parental_consent_required,
                                    :referee_feedback_enabled, :stream_playlist, :license_fee_exempt,
-                                   :league_group_id, :group_label,
+                                   :league_group_id, :group_label, :continuation_type,
                                    required_documents: [], league_ids_preround: [])
   end
 
