@@ -1,8 +1,10 @@
 # Zweitlizenz-Antrag im Lizenzantrag (#1063). Ist der Ablauf eingeschaltet und
 # hat die Person im selben Wettbewerb schon eine GF-Ligalizenz (erteilt oder
 # beantragt), wird der Lizenzantrag ein Zweitlizenz-Antrag: Rolle Pflicht,
-# Vorabprüfung (Frist, § 6.2/6.3/6.5, U19, Kontingent mit Reservierung),
-# Zustimmungen. Der Admin darf die Prüfung mit Begründung übergehen.
+# Vorabprüfung (Frist am Antragszeitpunkt, § 6.2/6.3/6.5, U19, Kontingent der
+# erteilten Kombinationen), Zustimmungen. Express ist möglich und wirkt erst,
+# wenn der Antrag bei der SBK liegt. Der Admin darf die Prüfung mit
+# Begründung übergehen.
 module GfSecondLicenseRequests
   extend ActiveSupport::Concern
 
@@ -33,7 +35,6 @@ module GfSecondLicenseRequests
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
     existing = flow.existing_license(team, league.season_id)
     return nil unless existing
-    return 'Ein Zweitlizenz-Antrag lässt sich nicht als Expresslizenz stellen.' if new_license[:express]
 
     role = params[:gf_requested_role].presence
     unless PlayerGfRoles::GF_ROLES.include?(role)
@@ -54,5 +55,24 @@ module GfSecondLicenseRequests
     return unless @gf_created_request && response.successful?
 
     GfLicenseRequestNotifier.created(@gf_created_request)
+  end
+
+  # Express-Mail beim Antrag; beim Zweitlizenz-Antrag erst, wenn alle
+  # Zustimmungen vorliegen (GfLicenseRequestNotifier.express_ready).
+  def gf_express_mail_now?(express_league)
+    express_league.present? && @gf_created_request.nil?
+  end
+
+  # Kostenfrei ablehnen: Admin immer, eine SBK nur beim offenen
+  # Zweitlizenz-Antrag mit vollem Kontingent (#1063).
+  def gf_free_rejection_forbidden?(free_of_charge, player, license)
+    return false unless free_of_charge
+
+    ph = current_user.permission_hash
+    return false if ph[:admin].present?
+
+    request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id,
+                                                            license_id: Player.license_entry_id(license).to_s)
+    !GfLicenseRequestFlow.new(player, user: current_user, ph:).free_rejection_allowed?(request)
   end
 end

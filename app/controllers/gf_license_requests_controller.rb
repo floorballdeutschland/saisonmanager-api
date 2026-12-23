@@ -53,7 +53,7 @@ class GfLicenseRequestsController < ApplicationController
     return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless request.open?
 
     flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
-    ActiveRecord::Base.transaction { flow.refuse!(request, 'vom Verein zurückgezogen', status: 'withdrawn') }
+    ActiveRecord::Base.transaction { flow.withdraw!(request) }
     render json: request_json(request.reload)
   end
 

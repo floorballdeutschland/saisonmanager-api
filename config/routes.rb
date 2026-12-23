@@ -245,6 +245,7 @@ Rails.application.routes.draw do
       get 'admin/gf_license_requests', to: 'admin/gf_license_requests#index'
       post 'admin/gf_license_consents/:id/decide', to: 'admin/gf_license_requests#decide'
       post 'admin/gf_license_requests/:id/close', to: 'admin/gf_license_requests#close'
+      post 'admin/gf_license_consents/:id/resend', to: 'admin/gf_license_requests#resend'
       get 'public/gf_consent', to: 'public_gf_consents#show'
       post 'public/gf_consent', to: 'public_gf_consents#decide'
       post 'user/players/:id/withdraw_license', to: 'players#withdraw_license_request'

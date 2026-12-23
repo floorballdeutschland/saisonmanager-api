@@ -16,8 +16,7 @@ class PublicGfConsentsController < ApplicationController
       competition: request.female ? 'Großfeld Damen' : 'Großfeld Herren',
       team_name: request.team&.name, league_name: request.team&.league&.name,
       existing_team_name: request.existing_team&.name, existing_league_name: request.existing_team&.league&.name,
-      requested_role: request.requested_role, open: request.open?,
-      expires_at: request.expires_at&.iso8601
+      requested_role: request.requested_role, open: request.open?
     }
   end
 

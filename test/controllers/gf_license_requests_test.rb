@@ -1,8 +1,8 @@
 require 'test_helper'
 
 # Zweitlizenz- und Tauschantrag im SM (#1063): Schalter, Vorabprüfung,
-# Zustimmungen, Erteilung in beliebiger Reihenfolge, Kontingent mit
-# Reservierung, U19, zweiter Spielbetrieb, Umwandlung, Verfall, Tausch.
+# Zustimmungen, Erteilung in beliebiger Reihenfolge, Kontingent ab Erteilung,
+# Kosten, U19, zweiter Spielbetrieb, Umwandlung, Express, Erneut senden, Tausch.
 class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
   include ActionMailer::TestHelper
 
@@ -142,24 +142,64 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_equal 0, player.reload.gf_swap_count(18, false)
   end
 
-  test 'Kontingent mit Reservierung: der frühere Antrag hält den Platz' do
+  def reject(player, team, free: nil)
+    travel 1.second
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: lic(player, team)['id'], license_status_id: License::DENIED, reason: 'Kontingent',
+                   free_of_charge: free }.compact, as: :json
+  end
+
+  test 'Kontingent zählt erst die Erteilung; bei vollem Kontingent darf die SBK kostenfrei ablehnen' do
     @sa.update!(gf_quota_limit: 1)
     first = member
     second = member
     login_as(@vm_b)
     request_second(first)
     assert_response :success
+    get "/api/v2/user/players/#{second.id}/gf_second_license_check", params: { team_id: @team_b.id }
+    assert_empty response.parsed_body['blocked'], 'offene Anträge sperren nicht'
+    assert_equal 1, response.parsed_body['open_requests'].first['open']
     request_second(second)
+    assert_response :success
+    first_request, second_request = GfLicenseRequest.order(:id).to_a
+    give_all_club_and_person_consents(first_request)
+    give_all_club_and_person_consents(second_request)
+
+    login_as(@sbk)
+    reject(second, @team_b, free: true)
+    assert_response :forbidden, 'ohne volles Kontingent keine kostenfreie Ablehnung'
+    approve(first, @team_b)
+    assert_response :success
+    approve(second, @team_b)
     assert_response :unprocessable_entity
     assert_match(/Kontingent erreicht/, response.parsed_body['message'])
 
-    post "/api/v2/user/gf_license_requests/#{GfLicenseRequest.sole.id}/withdraw", as: :json
+    get '/api/v2/admin/gf_license_requests'
+    assert response.parsed_body.find { |r| r['id'] == second_request.id }['free_rejection_allowed']
+    reject(second, @team_b, free: true)
     assert_response :success
-    assert_equal License::DENIED, License.current_status_id(lic(first, @team_b))
-    assert License.free_rejection?(lic(first, @team_b))
+    assert License.free_rejection?(lic(second, @team_b))
+    assert_equal 'rejected', second_request.reload.status
+  end
 
-    request_second(second)
+  test 'Rückzug wie beim normalen Antrag: in der Karenzzeit gelöscht, danach kostenpflichtig' do
+    early = member
+    late = member
+    login_as(@vm_b)
+    request_second(early)
+    request_second(late)
+    early_request, late_request = GfLicenseRequest.order(:id).to_a
+
+    post "/api/v2/user/gf_license_requests/#{early_request.id}/withdraw", as: :json
     assert_response :success
+    assert_nil lic(early, @team_b), 'in der Karenzzeit ersatzlos gelöscht'
+    assert_equal 'withdrawn', early_request.reload.status
+
+    travel 2.hours
+    post "/api/v2/user/gf_license_requests/#{late_request.id}/withdraw", as: :json
+    assert_response :success
+    assert_equal License::WITHDRAWN, License.current_status_id(lic(late, @team_b))
+    assert_not License.free_rejection?(lic(late, @team_b))
   end
 
   test 'Kind-LV erbt das Kontingent vom Verbund' do
@@ -180,7 +220,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_match(/U19/, response.parsed_body['message'])
   end
 
-  test 'zweiter Spielbetrieb: SBK entscheidet nach den Vereinen, Ablehnung beendet den Antrag kostenfrei' do
+  test 'zweiter Spielbetrieb: SBK entscheidet nach den Vereinen, Ablehnung ist kostenpflichtig' do
     sa2 = create(:state_association, sbk_email: 'sbk-2@example.org')
     go2 = create(:game_operation, state_association: sa2)
     league = create(:league, game_operation: go2, league_modus: 'league', league_class_id: 'rl')
@@ -208,11 +248,15 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
 
     login_as(@sbk)
+    post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide",
+         params: { given: false, reason: 'Kontingent LV', free_of_charge: true }, as: :json
+    assert_response :forbidden, 'kostenfrei nur bei vollem Kontingent'
     post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide", params: { given: false, reason: 'Kontingent LV' },
                                                                       as: :json
     assert_response :success
     assert_equal 'rejected', request.reload.status
-    assert License.free_rejection?(lic(player, team_c))
+    assert_equal License::DENIED, License.current_status_id(lic(player, team_c))
+    assert_not License.free_rejection?(lic(player, team_c))
   end
 
   test 'bestehende Lizenz endet: Zweitlizenz-Antrag wird normaler Antrag' do
@@ -232,18 +276,58 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_equal License::REQUESTED, License.current_status_id(lic(player, @team_b))
   end
 
-  test 'Verfall nach der eingestellten Frist gibt den Platz frei' do
+  test 'kein Verfall; Express meldet sich bei der SBK erst, wenn alle Zustimmungen vorliegen' do
+    @sa.update!(express_license_enabled: true)
+    create(:game_day, league: @vl, date: (Date.current + 1).to_s)
+    player = member
+    login_as(@vm_b)
+    post "/api/v2/user/players/#{player.id}/request_license",
+         params: { team_id: @team_b.id, gf_requested_role: 'zweitlizenz', express: true }, as: :json
+    assert_response :success
+    express_jobs = -> { enqueued_jobs.count { |j| j[:args].to_s.include?('express_license_requested') } }
+    assert_equal 0, express_jobs.call, 'keine Express-Mail, solange Zustimmungen fehlen'
+    assert lic(player, @team_b)['express']
+    request = GfLicenseRequest.sole
+    assert_equal @vl.id, request.data['express_league_id']
+    assert_not request.data['express_notified']
+
+    travel 60.days
+    assert_equal 'pending_consents', request.reload.status, 'bleibt offen wie jeder Lizenzantrag'
+
+    give_all_club_and_person_consents(request)
+    GfLicenseRequestNotifier.after_consent(request)
+    assert_equal 'ready', request.status
+    assert request.reload.data['express_notified']
+    assert_equal 1, express_jobs.call
+  end
+
+  test 'Erneut senden: Admin und erteilende SBK, neuer Link an geänderte Adresse' do
     player = member
     login_as(@vm_b)
     request_second(player)
     request = GfLicenseRequest.sole
-    assert_in_delta 14.days.from_now, request.expires_at, 1.minute
+    person = request.consents.find_by(party: 'person')
+    assert_equal 'person@example.org', person.last_sent_to
+    old_token = person.issue_token!
 
-    travel 15.days
-    expired = GfLicenseRequestFlow.expire_due!
-    assert_equal [request.id], expired.map(&:id)
-    assert_equal 'expired', request.reload.status
-    assert_equal License::DENIED, License.current_status_id(lic(player, @team_b))
+    post "/api/v2/admin/gf_license_consents/#{person.id}/resend", params: { email: 'neu@example.org' }, as: :json
+    assert_response :forbidden
+
+    login_as(create(:user, :sbk_scoped, game_operation_id: create(:game_operation).id))
+    post "/api/v2/admin/gf_license_consents/#{person.id}/resend", params: { email: 'neu@example.org' }, as: :json
+    assert_response :forbidden
+
+    login_as(@sbk)
+    post "/api/v2/admin/gf_license_consents/#{person.id}/resend", params: { email: 'kaputt' }, as: :json
+    assert_response :unprocessable_entity
+    perform_enqueued_jobs do
+      post "/api/v2/admin/gf_license_consents/#{person.id}/resend", params: { email: 'neu@example.org' }, as: :json
+    end
+    assert_response :success
+    assert_equal 'neu@example.org', person.reload.email
+    assert_equal 'neu@example.org', person.last_sent_to
+    assert_nil GfLicenseConsent.find_by_token(old_token), 'der alte Link gilt nicht mehr'
+    assert response.parsed_body['consents'].find { |c| c['id'] == person.id }['may_resend']
   end
 
   test 'Tausch: SBK tauscht nicht mehr direkt; Antrag mit Zustimmungen und SBK, dann getauscht' do
@@ -287,8 +371,8 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :success
     body = response.parsed_body
     assert_equal 6, body['limit']
-    assert_equal 1, body['used']
-    assert(body['persons'].first['reserved'])
+    assert_equal 0, body['used'], 'ein offener Antrag zählt noch nicht'
+    assert_equal 1, body['open_requests']
 
     get "/api/v2/user/teams/#{@team_a.id}/gf_quota"
     assert_response :forbidden
@@ -334,9 +418,11 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: 'x' }, as: :json
     assert_response :forbidden
     login_as(@admin)
-    post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: 'Doppelt' }, as: :json
+    post "/api/v2/admin/gf_license_requests/#{request.id}/close",
+         params: { reason: 'Doppelt', free_of_charge: true }, as: :json
     assert_response :success
     assert_equal 'rejected', request.reload.status
+    assert License.free_rejection?(lic(player, @team_b)), 'der Admin darf immer kostenfrei ablehnen'
   end
 
   test 'Teilgrenze: Kombinationen in den gewählten Ligaklassen' do

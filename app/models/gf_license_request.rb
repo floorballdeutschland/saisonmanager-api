@@ -3,9 +3,10 @@
 # Zweitlizenz-Antrag (`second_license`): entsteht mit dem Lizenzantrag, wenn die
 # Person im selben Wettbewerb (GF Herren bzw. GF Damen) schon eine GF-Ligalizenz
 # hat, erteilt oder beantragt. Er hält die Rolle der neuen Lizenz
-# (`requested_role`), sammelt die Zustimmungen und reserviert den Platz im
-# Kontingent. Die SBK erteilt die Lizenz erst, wenn alle Zustimmungen vorliegen;
-# die Rolle wird wirksam, sobald beide Lizenzen erteilt sind.
+# (`requested_role`) und sammelt die Zustimmungen. Ins Kontingent zählt erst die
+# erteilte Kombination. Die SBK erteilt die Lizenz erst, wenn alle Zustimmungen
+# vorliegen; die Rolle wird wirksam, sobald beide Lizenzen erteilt sind. Wie
+# jeder Lizenzantrag bleibt er bis zur Entscheidung stehen und verfällt nicht.
 #
 # Tauschantrag (`swap`): VM oder TM eines der beiden Vereine; Zustimmungen wie
 # oben, entschieden von den SBKs beider Spielbetriebe. Liegen alle vor, wird
@@ -13,15 +14,15 @@
 #
 # Status: offen sind `pending_consents` (es fehlen Zustimmungen) und `ready`
 # (alle da, die Lizenz wartet auf die SBK). Danach `approved` (Lizenz erteilt
-# bzw. getauscht), `rejected`, `expired`, `withdrawn` oder `converted` (die
+# bzw. getauscht), `rejected`, `withdrawn` oder `converted` (die
 # bestehende Lizenz endete, der Antrag ist ein normaler Lizenzantrag).
 class GfLicenseRequest < ApplicationRecord
   KINDS = %w[second_license swap].freeze
   OPEN_STATUSES = %w[pending_consents ready].freeze
-  STATUSES = (OPEN_STATUSES + %w[approved rejected expired withdrawn converted]).freeze
+  STATUSES = (OPEN_STATUSES + %w[approved rejected withdrawn converted]).freeze
   STATUS_LABELS = {
     'pending_consents' => 'Zustimmungen ausstehend', 'ready' => 'bereit zur Entscheidung',
-    'approved' => 'erteilt', 'rejected' => 'abgelehnt', 'expired' => 'verfallen',
+    'approved' => 'erteilt', 'rejected' => 'abgelehnt',
     'withdrawn' => 'zurückgezogen', 'converted' => 'normaler Lizenzantrag'
   }.freeze
   # Markierung an der Lizenz, solange der Zweitlizenz-Antrag offen ist: nicht
@@ -116,7 +117,7 @@ class GfLicenseRequest < ApplicationRecord
       license_id:, team_id:, team_name: team&.name, league_name: team&.league&.name,
       existing_license_id:, existing_team_id:, existing_team_name: existing_team&.name,
       existing_league_name: existing_team&.league&.name,
-      requested_role:, requesting_club_id:, expires_at: expires_at&.iso8601, created_at: created_at&.iso8601,
+      requested_role:, requesting_club_id:, created_at: created_at&.iso8601,
       decided_at: decided_at&.iso8601, decision_reason:,
       consents: consents.sort_by(&:id).map(&:as_summary_json)
     }

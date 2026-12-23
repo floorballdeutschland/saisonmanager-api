@@ -17,7 +17,7 @@ class GfQuota
                      keyword_init: true)
   CLASS_FALLBACK = { '1fbl' => '1. FBL', '2fbl' => '2. FBL', 'rl' => 'Regionalliga', 'vl' => 'Verbandsliga',
                      'll' => 'Landesliga' }.freeze
-  Entry = Struct.new(:player_id, :team_ids, :reserved, :request_id, keyword_init: true)
+  Entry = Struct.new(:player_id, :team_ids, keyword_init: true)
 
   # Regeln für das Team (Hauptrunde) oder nil ohne Spielbetrieb.
   def self.rules_for(team)
@@ -47,17 +47,18 @@ class GfQuota
     u19.eligible?(player.birthdate, season_id, player.gender)
   end
 
-  def initialize(team, season_id: nil, exclude_request_id: nil)
+  def initialize(team, season_id: nil)
     @team = self.class.main_team(team)
     @season_id = (season_id || @team&.league&.season_id).to_i
-    @exclude_request_id = exclude_request_id
     @rules = self.class.rules_for(@team)
   end
 
   attr_reader :team, :rules
 
   def entries
-    @entries ||= (pair_entries + request_entries).uniq(&:player_id).reject { |e| not_counted?(e) }
+    # Nur erteilte Kombinationen; offene Zweitlizenz-Anträge zählen erst mit der
+    # Erteilung (geprüft wird dann erneut, siehe GfRoleAssignment).
+    @entries ||= pair_entries.uniq(&:player_id).reject { |e| not_counted?(e) }
   end
 
   def used
@@ -111,6 +112,14 @@ class GfQuota
     result
   end
 
+  # Offene Zweitlizenz-Anträge mit diesem Team, nur als Hinweis.
+  def open_requests
+    return 0 unless @team
+
+    GfLicenseRequest.second_licenses.open.where(season_id: @season_id)
+                    .where('team_id = :id OR existing_team_id = :id', id: @team.id).count
+  end
+
   # Für die Teamseite: Stand und gezählte Personen des eigenen Teams.
   def summary
     return { team_id: @team&.id, rules: nil } if rules.nil?
@@ -121,12 +130,12 @@ class GfQuota
       team_id: @team.id, team_name: @team.name,
       rules: rules.to_h.except(:national).merge(source: rules.national ? 'fd' : 'lv'),
       limit: rules.limit, used:, free: rules.limit ? [rules.limit - used, 0].max : nil,
-      top_limit: rules.top_limit, top_used:, top_label:,
+      top_limit: rules.top_limit, top_used:, top_label:, open_requests:,
       persons: entries.map do |e|
         other_id = (e.team_ids - [@team.id]).first
         p = players[e.player_id]
         { player_id: e.player_id, name: [p&.first_name, p&.last_name].compact.join(' '),
-          other_team_name: teams[other_id]&.name, reserved: e.reserved, top: top?(e.team_ids) }
+          other_team_name: teams[other_id]&.name, top: top?(e.team_ids) }
       end
     }
   end
@@ -146,20 +155,7 @@ class GfQuota
 
     GfLicensePair.active.where(season_id: @season_id, not_counted: false)
                  .where('erst_team_id = :id OR zweit_team_id = :id', id: @team.id).map do |pair|
-      Entry.new(player_id: pair.player_id, team_ids: [pair.erst_team_id, pair.zweit_team_id].compact,
-                reserved: false)
-    end
-  end
-
-  def request_entries
-    return [] unless @team
-
-    scope = GfLicenseRequest.second_licenses.open.where(season_id: @season_id)
-                            .where('team_id = :id OR existing_team_id = :id', id: @team.id)
-    scope = scope.where.not(id: @exclude_request_id) if @exclude_request_id
-    scope.map do |req|
-      Entry.new(player_id: req.player_id, team_ids: [req.team_id, req.existing_team_id].compact, reserved: true,
-                request_id: req.id)
+      Entry.new(player_id: pair.player_id, team_ids: [pair.erst_team_id, pair.zweit_team_id].compact)
     end
   end
 

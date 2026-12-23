@@ -18,7 +18,6 @@ class CreateGfLicenseRequests < ActiveRecord::Migration[7.2]
       t.bigint :gf_license_pair_id
       t.integer :requesting_club_id
       t.integer :requested_by
-      t.datetime :expires_at
       t.datetime :decided_at
       t.integer :decided_by
       t.string :decision_reason
@@ -42,6 +41,8 @@ class CreateGfLicenseRequests < ActiveRecord::Migration[7.2]
       t.datetime :decided_at
       t.integer :decided_by
       t.string :reason
+      t.datetime :last_sent_at
+      t.string :last_sent_to
       t.timestamps
       t.index :token_digest, unique: true
       t.index %i[party status]
