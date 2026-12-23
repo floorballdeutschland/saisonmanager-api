@@ -13,13 +13,17 @@
 # der Wechsel zurückgedreht wird.
 #
 # Betroffen sind nur Freigaben mit Saisonbezug (Player::RELEASE_SEASON_KEY), deren
-# Saison vor der neuen liegt und die noch nicht vorzeitig beendet wurden. Eine
-# zwischen 01.08. und Wechsel erteilte Freigabe gehört schon zur neuen Saison und
-# bleibt.
+# Saison vor der neuen liegt und die noch nicht vorzeitig beendet wurden. Die
+# Saison einer Freigabe ist die ihres Antrags (Festlegung 23.12.2026).
+#
+# Offene Freigabeanträge der verlassenen Saison schließt der Wechsel ebenfalls
+# (Status „expired“, wie der Fristablauf; Festlegung 23.12.2026). Erteilt nach
+# dem Wechsel wären sie sofort abgelaufen. Für die neue Saison beantragt der
+# Verein neu.
 #
 # Nur beim Wechsel nach vorn. Ein Rückwärtswechsel (Korrektur) beendet nichts.
 class ReleaseSeasonSwitch
-  Result = Struct.new(:closed, :players, keyword_init: true)
+  Result = Struct.new(:closed, :players, :expired_requests, keyword_init: true)
 
   def self.forward?(from_season_id, to_season_id)
     from_year = Setting.season_start_year(from_season_id)
@@ -55,8 +59,26 @@ class ReleaseSeasonSwitch
     false
   end
 
+  # Offene Freigabeanträge, die zu einer Saison vor der neuen gehören: beantragt
+  # bis zum formalen Ende der Saison vor `to_season_id` (31.07., deutsche Zeit).
+  def self.open_release_requests(to_season_id)
+    to_year = Setting.season_start_year(to_season_id)
+    return TransferRequest.none if to_year.nil?
+
+    ende = Setting.deadline_date('secondary_club_valid_until', to_year)
+    cutoff = Setting.berlin_zone.local(ende.year, ende.month, ende.day).end_of_day
+    TransferRequest.where(request_type: 'release', status: %w[pending_club pending_player pending_lv])
+                   .where(created_at: ..cutoff)
+  end
+
   def self.call(from_season_id:, to_season_id:, user_id:, now: Time.current)
-    return Result.new(closed: 0, players: 0) unless forward?(from_season_id, to_season_id)
+    return Result.new(closed: 0, players: 0, expired_requests: 0) unless forward?(from_season_id, to_season_id)
+
+    expired_requests = 0
+    open_release_requests(to_season_id).find_each do |request|
+      request.expire!
+      expired_requests += 1 if request.status == 'expired'
+    end
 
     closed = 0
     players = 0
@@ -77,6 +99,6 @@ class ReleaseSeasonSwitch
         players += 1
       end
     end
-    Result.new(closed:, players:)
+    Result.new(closed:, players:, expired_requests:)
   end
 end

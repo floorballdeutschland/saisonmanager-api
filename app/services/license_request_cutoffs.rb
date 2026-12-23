@@ -39,16 +39,20 @@ class LicenseRequestCutoffs
     rules&.request && Setting.cutoff_before_value(rules.request, date)
   end
 
-  # Express-Schluss für ein Spiel am Tag `date` mit Anstoß `start` (fehlt die
-  # Uhrzeit: Beginn des Spieltags).
+  # Express-Schluss für ein Spiel am Tag `date` mit Anstoß `start`. Fehlt die
+  # Uhrzeit, gilt „bis Spielbeginn“ bis zum Ende des Spieltags (sonst wäre am
+  # Spieltag selbst schon alles zu spät), die Stundenregel ab Beginn des
+  # Spieltags.
   #
   # Nie vor dem Antragsschluss (Festlegung 23.12.2026): Bei einem Spiel am
   # Donnerstag oder Freitag fiele „Freitag 12:00 vor dem Spieltag“ sonst in die
   # Vorwoche, vor den normalen Antragsschluss.
   def self.express_cutoff(rules, date, start)
-    start ||= date && Setting.berlin_zone.local(date.year, date.month, date.day)
     value = rules&.express
-    return start if value.blank?
+    day = date && Setting.berlin_zone.local(date.year, date.month, date.day)
+    return start || day&.end_of_day if value.blank?
+
+    start ||= day
 
     hours = value[HOURS, 1]
     cutoff = hours ? start && (start - hours.to_i.hours) : Setting.cutoff_before_value(value, date)
