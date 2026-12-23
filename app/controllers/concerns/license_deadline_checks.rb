@@ -104,7 +104,10 @@ module LicenseDeadlineChecks
       cutoff: info[:cutoff]&.iso8601, express_cutoff: info[:express_cutoff]&.iso8601,
       express_text: info[:express_text],
       after_cutoff: info[:cutoff].present? && now > info[:cutoff],
-      after_express_cutoff: info[:express_cutoff].present? && now > info[:express_cutoff]
+      after_express_cutoff: info[:express_cutoff].present? && now > info[:express_cutoff],
+      # Haken gesperrt? Der Admin ist von der Absage ausgenommen (Review 23.12.).
+      express_locked: info[:express_cutoff].present? && now > info[:express_cutoff] &&
+        current_user&.permission_hash&.dig(:admin).blank?
     }
   end
 

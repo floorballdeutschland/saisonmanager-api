@@ -284,7 +284,12 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
       assert_equal '2026-02-14', cutoff['game_date']
       assert cutoff['after_cutoff']
       assert cutoff['after_express_cutoff']
+      assert cutoff['express_locked']
       assert_equal '2026-02-28', response.parsed_body['license_period_end']['date']
+
+      login_as(@admin)
+      get "/api/v2/user/team/#{@team_fd.id}/licenses"
+      assert_not response.parsed_body['license_request_cutoff']['express_locked'], 'Admin darf Express'
     end
   end
 
