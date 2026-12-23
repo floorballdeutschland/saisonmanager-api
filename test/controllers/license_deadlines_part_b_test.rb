@@ -313,6 +313,8 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
     assert_equal 'bis Spielbeginn', LicenseRequestCutoffs.express_text(rules)
     start = Time.find_zone('Europe/Berlin').local(2026, 3, 14, 15)
     assert_equal start, LicenseRequestCutoffs.express_cutoff(rules, start.to_date, start)
+    ohne_uhrzeit = LicenseRequestCutoffs.express_cutoff(rules, start.to_date, nil)
+    assert_equal start.end_of_day.to_i, ohne_uhrzeit.to_i, 'ohne Anstoßzeit bis Ende des Spieltags'
   end
 
   test 'Neues Team in einer FD-Fortführung: nach dem 28.02. keine Absage, Spielberechtigung durch SBK FD' do
@@ -327,6 +329,16 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
     end
     late = create(:player, with_licenses: [{ team: team_new, created_at: '2026-03-10T10:00:00+01:00' }])
     assert_equal 'fd_round_late', GfPlayability.check(late, lic(late, team_new), relegation, team_new).code
+  end
+
+  test 'Neues Team in mehrstufiger FD-Fortführung: Hinweis auch in der nächsten Stufe' do
+    stufe1 = create(:league, game_operation: @fd, league_modus: 'league', league_class_id: '1fbl',
+                             continuation_type: 'relegation', league_ids_preround: [@fbl.id])
+    stufe2 = create(:league, game_operation: @fd, league_modus: 'league', league_class_id: '1fbl',
+                             continuation_type: 'relegation', league_ids_preround: [stufe1.id])
+    team_new = create(:team, league: stufe1, club: @club)
+    late = create(:player, with_licenses: [{ team: team_new, created_at: '2026-03-10T10:00:00+01:00' }])
+    assert_equal 'fd_round_late', GfPlayability.check(late, lic(late, team_new), stufe2, team_new).code
   end
 
   test 'Wieder einstellen: erste Beantragung vor dem 28.02. zählt, Express-Schluss gilt' do
