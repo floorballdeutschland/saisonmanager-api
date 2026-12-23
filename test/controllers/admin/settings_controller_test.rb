@@ -54,10 +54,12 @@ module Admin
 
       get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 18 }
       assert_response :ok
-      assert_equal({ 'forward' => true, 'closing_releases' => 1 }, JSON.parse(response.body))
+      assert_equal({ 'forward' => true, 'closing_releases' => 1, 'expiring_release_requests' => 0 },
+                   JSON.parse(response.body))
 
       get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 17 }
-      assert_equal({ 'forward' => false, 'closing_releases' => 0 }, JSON.parse(response.body))
+      assert_equal({ 'forward' => false, 'closing_releases' => 0, 'expiring_release_requests' => 0 },
+                   JSON.parse(response.body))
 
       patch '/api/v2/admin/settings/current_season', params: { season_id: 18 }
       assert_response :ok
@@ -65,6 +67,32 @@ module Admin
       entry = player.reload.clubs.last
       assert_in_delta Time.current.to_i, Time.zone.parse(entry['valid_until'].to_s).to_i, 5
       assert_not Player.membership_running?(entry)
+    end
+
+    # Festlegung 23.12.2026: Ein offener Freigabeantrag der alten Saison wäre
+    # nach dem Wechsel bei Erteilung sofort abgelaufen. Der Wechsel schließt ihn.
+    test 'Saisonwechsel schließt offene Freigabeanträge der alten Saison' do
+      go = create(:game_operation, state_association_id: create(:state_association).id)
+      home = create(:club, game_operation: go)
+      target = create(:club, game_operation: go)
+      antrag = lambda do |am|
+        player = create(:player, clubs: [{ 'club_id' => home.id, 'home_club' => true }])
+        TransferRequest.create!(player_id: player.id, requesting_club_id: target.id, former_club_id: home.id,
+                                status: 'pending_lv', request_type: 'release', created_by: @admin.id,
+                                created_at: am, season_id: 18)
+      end
+      alt = antrag.call(Setting.berlin_zone.local(2025, 7, 31, 22))
+      neu = antrag.call(Setting.berlin_zone.local(2025, 8, 1, 0, 30))
+      login(@admin)
+
+      get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 18 }
+      assert_equal 1, JSON.parse(response.body)['expiring_release_requests']
+
+      patch '/api/v2/admin/settings/current_season', params: { season_id: 18 }
+      assert_response :ok
+      assert_equal 1, JSON.parse(response.body)['expired_release_requests']
+      assert_equal 'expired', alt.reload.status
+      assert_equal 'pending_lv', neu.reload.status
     end
 
     test 'VM bekommt keine Saisonwechsel-Vorschau → 403' do
