@@ -210,6 +210,11 @@ class Setting < ApplicationRecord
   # mehreren Schreibweisen vor („2026/2027", „Saison 2026/27"), deshalb die erste
   # vierstellige Zahl statt `split('/').first`: Letzteres verlangt, dass der Name
   # mit den Ziffern beginnt, und ergibt bei „Saison 2026/27" eine 0.
+  # Ab dieser Saison übernehmen Ligen die Grenzen ihrer Altersklasse (#1064).
+  def self.age_classes_from_season
+    current&.age_classes_from_season.presence
+  end
+
   def self.season_start_year(season_id)
     season_name(season_id).to_s[/\d{4}/]&.to_i
   end

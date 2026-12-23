@@ -9,11 +9,14 @@ class League < ApplicationRecord
   include LeaguePrerounds
   include LeagueContinuation
   include LeagueGfCompetition
+  include LeagueAgeClass
 
   # Änderungen an Wettbewerbsfeldern sind nachvollziehbar (api#891): Sie
   # entscheiden, ob Lizenzen eine Erst-/Zweitlizenz-Rolle tragen.
   has_paper_trail only: %w[name age_group field_size female league_modus league_class_id continuation_type
-                           league_ids_preround league_id_preround game_operation_id season_id gf_6_8_league_ids]
+                           league_ids_preround league_id_preround game_operation_id season_id gf_6_8_league_ids
+                           deadline before_deadline female_overage_years age_limit_override
+                           age_limit_override_reason]
   include LeagueLicenseSuspensions
   include LeagueFinalStanding
 
@@ -442,6 +445,8 @@ class League < ApplicationRecord
       before_deadline:,
       minimum_age:,
       female_overage_years:,
+      # Altersklasse (#1064): berechnete Grenzen, Ausnahme, Abweichung.
+      **age_class_hash,
       parental_consent_required:,
       referee_feedback_enabled:,
       # Name der YouTube-Playlist der Übertragungen dieser Liga. Kein Geheimnis --
