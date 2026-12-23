@@ -13,6 +13,11 @@ module LicenseRequestContinuation
   #     Kopie nach der Erteilung vormerken.
   def license_request_answered?(ph, team)
     player = Player.find(params[:id])
+    # Mitgliedschaft und Antragssperre vor den Grenzen: Die Absage nennt Teams
+    # und Ligen der bestehenden Lizenzen, und die Kopie in einer Fortführung
+    # entstünde sonst ohne diese Prüfungen (Review 23.12.2026).
+    return true if license_request_person_refused?(ph, team, player)
+
     main = team.stored_main_round_team
     if ph[:admin].blank? && (message = GfLicenseLimits.new(player).request_blocked_reason(main))
       render json: { message: }, status: :unprocessable_entity
@@ -25,6 +30,20 @@ module LicenseRequestContinuation
     return false unless License::ACTIVE_STATUSES.include?(status)
 
     continuation_copy!(player.id, team, main)
+    true
+  end
+
+  def license_request_person_refused?(ph, team, player)
+    message =
+      if ph[:admin].blank? && !player_in_team_clubs?(player, team)
+        'Der Spieler hat keine laufende Mitgliedschaft im Verein dieses Teams. ' \
+          'Eine Lizenz kann nur für Vereinsmitglieder beantragt werden.'
+      elsif player.application_blocked?
+        'Für diesen Spieler besteht eine aktive Sperre. Es können keine Lizenzen beantragt werden.'
+      end
+    return false unless message
+
+    render json: { message: }, status: :unprocessable_entity
     true
   end
 

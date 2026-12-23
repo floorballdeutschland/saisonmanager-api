@@ -95,6 +95,18 @@ class LicenseCopiesTest < ActionDispatch::IntegrationTest
     assert_equal 1, player.reload.billable_licenses('18').size
   end
 
+  test 'Antrag für eine Person ohne Mitgliedschaft: Absage vor Kopie und Grenzen' do
+    fremd = create(:club, game_operation: @go)
+    player = create(:player, clubs: [{ 'club_id' => fremd.id, 'home_club' => true,
+                                       'created_at' => 1.year.ago.iso8601 }],
+                             with_licenses: [{ team: @team_h }])
+    login_as(@vm)
+    post "/api/v2/user/players/#{player.id}/request_license", params: { team_id: @team_r.id }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/keine laufende Mitgliedschaft/, response.parsed_body['message'])
+    assert_nil lic(player, @team_r), 'keine Kopie'
+  end
+
   test 'Kopie folgt der Quelle: ungültig und wieder gültig' do
     player = member(with_licenses: [{ team: @team_h }])
     login_as(@admin)
