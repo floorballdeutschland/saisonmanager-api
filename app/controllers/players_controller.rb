@@ -528,7 +528,7 @@ class PlayersController < ApplicationController
     license = player.license_by_id(params[:license_id])
     return render json: { message: 'Lizenz nicht gefunden.' }, status: :not_found unless license
 
-    unless ph[:admin].present? || sbk_can_access_license?(ph, license)
+    unless ph[:admin].present? || gf_role_license_access?(ph, player, license)
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
@@ -691,7 +691,7 @@ class PlayersController < ApplicationController
     # Dublette, die Maske führt den Spieler nicht mehr unter „Neue Lizenz“).
     # Wer beim ersten Antrag den Express-Haken vergessen und deshalb
     # zurückgezogen hat, kam ohne diesen Weg nicht mehr zur Expresslizenz.
-    return if license && license_request_closed?(Team.find_by(id: license['team_id']), current_user.permission_hash)
+    return if license && license_request_closed?(Team.find_by(id: license['team_id']), current_user.permission_hash, express: ActiveModel::Type::Boolean.new.cast(params[:express]), license: license.merge('_licenses' => player.licenses))
 
     express_league = (reenable_express_league(player, license) if ActiveModel::Type::Boolean.new.cast(params[:express]))
     return if performed?

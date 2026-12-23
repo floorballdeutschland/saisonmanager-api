@@ -50,6 +50,7 @@ module SettingDeadlines
     'license_request_cutoff' => { kind: :weekday_time, default: '3-23:59', source: 'LZO § 4.8',
                                   label: 'Antragsschluss vor dem Spieltag (FD-Spielbetrieb; LV in der Verbandsmaske)' },
     'express_request_cutoff' => { kind: :weekday_time, default: '5-12:00', source: 'LZO § 4.8, GBO',
+                                  until_game_start: true,
                                   label: 'Express-Antrag bis vor dem Spieltag (FD-Spielbetrieb; LV in der Verbandsmaske)' },
     # --- Dauern ----------------------------------------------------------
     'license_grace_period_hours' => { kind: :duration, unit: :hours, default: 1, source: 'GBO',
@@ -78,6 +79,9 @@ module SettingDeadlines
   }.freeze
 
   BERLIN = 'Europe/Berlin'.freeze
+  # Wert einer Frist mit `until_game_start`: keine Frist, bis Spielbeginn
+  # (leer heißt dagegen Vorgabe).
+  UNTIL_GAME_START = 'until_game_start'.freeze
 
   included do
     validate :deadlines_valid
@@ -173,7 +177,8 @@ module SettingDeadlines
       stored = stored_deadlines
       DEADLINE_DEFINITIONS.map do |key, d|
         { key:, kind: d[:kind].to_s, unit: d[:unit]&.to_s, label: d[:label], source: d[:source],
-          default: d[:default], value: deadline(key), customized: stored[key].present? }
+          default: d[:default], value: deadline(key), customized: stored[key].present?,
+          until_game_start: d[:until_game_start] || false }
       end
     end
 
@@ -202,6 +207,8 @@ module SettingDeadlines
       if definition[:kind] == :date
         errors.add(:deadlines, "#{definition[:label]}: Datum als MM-TT, kein 29.02.") unless valid_month_day?(value)
       elsif definition[:kind] == :weekday_time
+        next if definition[:until_game_start] && value.to_s == UNTIL_GAME_START
+
         unless valid_weekday_time?(value)
           errors.add(:deadlines, "#{definition[:label]}: Wochentag (1–7) und Uhrzeit als W-HH:MM")
         end
