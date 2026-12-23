@@ -32,7 +32,8 @@ class PlayersGfPairTest < ActionDispatch::IntegrationTest
   def approve(player, team, gf_role: nil)
     travel 1.second
     post "/api/v2/admin/players/#{player.id}/handle_license_request",
-         params: { license_id: lic(player, team)['id'], license_status_id: License::APPROVED, gf_role: }.compact,
+         params: { license_id: lic(player, team)['id'], license_status_id: License::APPROVED, gf_role:,
+                   swap_form_received_on: Setting.berlin_today.iso8601 }.compact,
          as: :json
   end
 
@@ -46,7 +47,8 @@ class PlayersGfPairTest < ActionDispatch::IntegrationTest
   def set_role(player, team, role)
     travel 1.second
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic(player, team)['id'], gf_role: role }, as: :json
+         params: { license_id: lic(player, team)['id'], gf_role: role,
+                   swap_form_received_on: Setting.berlin_today.iso8601 }, as: :json
   end
 
   def two_licenses(status_b: License::REQUESTED)

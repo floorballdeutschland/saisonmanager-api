@@ -3,7 +3,10 @@ require 'test_helper'
 # Für welches Team ist die Person in dieser Liga spielberechtigt? (api#892,
 # api#891 Abschnitt 9)
 class GfPlayabilityTest < ActiveSupport::TestCase
+  # Saison 18 = 2025/26: Lizenzen „von gestern“ sollen in dieser Saison
+  # beantragt sein, sonst greift die Frist für FD-Runden (#1062 Teil B).
   setup do
+    travel_to Time.zone.local(2025, 12, 1, 12)
     create(:setting, current_season_id: '18')
     @fd = create(:game_operation, :national)
     @lv = create(:game_operation)
@@ -16,6 +19,8 @@ class GfPlayabilityTest < ActiveSupport::TestCase
     @team_a = create(:team, league: @rl_a, club: @club_a, cup_leagues: [@pokal.id])
     @team_b = create(:team, league: @rl_b, club: @club_b, cup_leagues: [@pokal.id])
   end
+
+  teardown { travel_back }
 
   def player_with(*specs)
     GfRoleReconciliation.without_reconciliation { create(:player, with_licenses: specs) }

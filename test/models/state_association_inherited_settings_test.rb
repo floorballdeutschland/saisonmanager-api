@@ -32,7 +32,10 @@ class StateAssociationInheritedSettingsTest < ActiveSupport::TestCase
                      report_form_email_enabled: true,
                      manual_proceeding_creation: true,
                      requested_license_playable: true,
-                     course_club_confirmation_required: true)
+                     course_club_confirmation_required: true,
+                     license_deadline: '03-31',
+                     license_request_cutoff: '3-23:59',
+                     express_request_cutoff: '5-12:00')
     child = create(:state_association, parent: verbund)
 
     assert_equal verbund, child.settings_source

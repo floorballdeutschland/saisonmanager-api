@@ -1,5 +1,6 @@
 class Setting < ApplicationRecord
   include SettingDeadlines
+  include SettingDeadlineCutoffs
 
   # Nachvollziehbarkeit der Fristen (api#1062): wer hat wann was geändert. Nur
   # diese Spalte, die übrigen werden teils per update_column gepflegt.

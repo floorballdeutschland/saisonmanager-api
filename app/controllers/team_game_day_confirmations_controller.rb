@@ -260,6 +260,8 @@ class TeamGameDayConfirmationsController < ApplicationController
       auto_confirmed: auto_confirmed?(game_day),
       confirmable_from: last_game_start(game_day)&.iso8601,
       confirmable_until: confirmable_until(game_day)&.iso8601,
+      # Für den Erklärtext der Maske (Fristen, #1062 Teil B).
+      auto_confirm_hours: (GameDay.team_auto_confirm_duration / 1.hour).round,
       # Bestätigung nur nötig, wenn der LV der Liga eine Checkliste hinterlegt hat.
       checklist_required: items.any?,
       checklist_items: items.map { |i| { id: i.id, question: i.question } },

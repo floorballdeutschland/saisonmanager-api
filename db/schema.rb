@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_20_160000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_20_171000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -1261,6 +1261,17 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_160000) do
     t.index ["lizenznummer"], name: "index_referees_on_lizenznummer", unique: true, where: "(lizenznummer IS NOT NULL)"
   end
 
+  create_table "round_eligibility_grants", force: :cascade do |t|
+    t.bigint "league_id", null: false
+    t.bigint "player_id", null: false
+    t.string "reason", null: false
+    t.integer "created_by"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["league_id", "player_id"], name: "index_round_eligibility_grants_on_league_id_and_player_id", unique: true
+    t.index ["player_id"], name: "index_round_eligibility_grants_on_player_id"
+  end
+
   create_table "settings", force: :cascade do |t|
     t.jsonb "nations", default: {}
     t.jsonb "league_categories", default: {}
@@ -1326,6 +1337,9 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_20_160000) do
     t.boolean "team_info_editable_during_season", default: true, null: false, comment: "Wenn true: Vereine duerfen Name, Kuerzel und Logo ihrer Mannschaften auch nach dem ersten Spieltag aendern"
     t.boolean "coach_assignment_enabled", default: false, null: false, comment: "Reduzierter Ansetzungsmodus: die RSK setzt zusätzlich Schiedsrichtercoaches an. Wirkt nur bei Hauptschalter an und Personenebene aus."
     t.boolean "course_club_confirmation_required", default: false, null: false, comment: "Schiri-Kurse: Selbstanmeldungen (Portal, oeffentlich) mit Verein als Zahler muss der Verein bestaetigen, bevor sie einen Platz bekommen."
+    t.string "license_deadline"
+    t.string "license_request_cutoff"
+    t.string "express_request_cutoff"
     t.index ["parent_id"], name: "index_state_associations_on_parent_id"
   end
 

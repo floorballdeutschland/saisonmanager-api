@@ -47,7 +47,8 @@ class GfRoleCorrectionTest < ActionDispatch::IntegrationTest
   def swap(player, team, role)
     travel 1.second
     post "/api/v2/admin/players/#{player.id}/set_gf_license_role",
-         params: { license_id: lic(player, team)['id'], gf_role: role }, as: :json
+         params: { license_id: lic(player, team)['id'], gf_role: role,
+                   swap_form_received_on: Setting.berlin_today.iso8601 }, as: :json
   end
 
   def correct(player, team, role, reason: 'bei der Erteilung vertauscht')

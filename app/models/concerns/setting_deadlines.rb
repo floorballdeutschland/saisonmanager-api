@@ -7,6 +7,8 @@
 #   Termine (kind :date)      Tag und Monat als "MM-DD", jedes Jahr gleich.
 #                             "02-29" ist nicht zulässig: Ende Februar = "02-28".
 #   Dauern  (kind :duration)  ganze Zahl > 0 in der festen Einheit des Schlüssels.
+#   Wochentag (kind :weekday_time) "W-HH:MM", W = ISO-Wochentag (1 = Montag),
+#                             z. B. "3-23:59" für Mittwoch 23:59 Uhr vor dem Spieltag.
 #
 # Zeit: Die App läuft in UTC (kein config.time_zone). Alle Termine werden in
 # deutscher Zeit ausgewertet (`berlin_today`, `berlin_date`), sonst gälte ein
@@ -38,6 +40,18 @@ module SettingDeadlines
                                label: 'Spielerlizenz gültig bis (Saisonende)' },
     'secondary_club_valid_until' => { kind: :date, default: '07-31', source: 'SPO § 2',
                                       label: 'Zweitverein / Freigabe gültig bis' },
+    'license_end_fd' => { kind: :date, default: '02-28', source: 'SPO § 2',
+                          label: 'Ende der Lizenzierung FD-Spielbetrieb (Antrag bis)' },
+    'fd_rounds_license_end' => { kind: :date, default: '02-28', source: 'SPO § 23.16, LZO § 4.13/4.14',
+                                 label: 'FD-Runden mit LV-Lizenzen: Antrag bis' },
+    'fd_release_end' => { kind: :date, default: '01-15', source: 'LZO § 7',
+                          label: 'Freigabe für den FD-Spielbetrieb: Antrag bis' },
+    # --- Wochentag und Uhrzeit vor dem Spieltag ---------------------------
+    'license_request_cutoff' => { kind: :weekday_time, default: '3-23:59', source: 'LZO § 4.8',
+                                  label: 'Antragsschluss vor dem Spieltag (FD-Spielbetrieb; LV in der Verbandsmaske)' },
+    'express_request_cutoff' => { kind: :weekday_time, default: '5-12:00', source: 'LZO § 4.8, GBO',
+                                  until_game_start: true,
+                                  label: 'Express-Antrag bis vor dem Spieltag (FD-Spielbetrieb; LV in der Verbandsmaske)' },
     # --- Dauern ----------------------------------------------------------
     'license_grace_period_hours' => { kind: :duration, unit: :hours, default: 1, source: 'GBO',
                                       label: 'Karenzzeit Lizenzantrag (kostenfrei zurückziehen)' },
@@ -53,10 +67,21 @@ module SettingDeadlines
     'transfer_min_desired_days' => { kind: :duration, unit: :days, default: 7, source: 'Festlegung',
                                      label: 'Wunschdatum Transfer mindestens in' },
     'transfer_request_expiry_days' => { kind: :duration, unit: :days, default: 14, source: 'Festlegung',
-                                        label: 'Verfall offener Transferanträge' }
+                                        label: 'Verfall offener Transferanträge' },
+    'team_auto_confirm_hours' => { kind: :duration, unit: :hours, default: 48, source: 'Festlegung',
+                                   label: 'Automatische Bestätigung des Spieltags durch die Gastmannschaft' },
+    'referee_auto_confirm_hours' => { kind: :duration, unit: :hours, default: 48, source: 'Festlegung',
+                                      label: 'Automatische Bestätigung des Spieltags durch die Schiris' },
+    'referee_incident_report_hours' => { kind: :duration, unit: :hours, default: 24, source: 'SRO',
+                                         label: 'Frist für den Vorfallbericht der Schiris' },
+    'game_day_scan_hours' => { kind: :duration, unit: :hours, default: 24, source: 'SPO',
+                               label: 'Scan der Spieltagsdokumente (nur Hinweis)' }
   }.freeze
 
   BERLIN = 'Europe/Berlin'.freeze
+  # Wert einer Frist mit `until_game_start`: keine Frist, bis Spielbeginn
+  # (leer heißt dagegen Vorgabe).
+  UNTIL_GAME_START = 'until_game_start'.freeze
 
   included do
     validate :deadlines_valid
@@ -137,10 +162,14 @@ module SettingDeadlines
       !date_in_window?(date, 'transfer_period_start', 'transfer_period_end')
     end
 
-    # Text einer Frist für Meldungen, z. B. "15.01. (SPO § 2)".
+    # Text einer Frist für Meldungen, z. B. "15.01. (SPO § 2)" oder
+    # "Mi 23:59 Uhr (LZO § 4.8)".
     def deadline_label(key)
+      source = DEADLINE_DEFINITIONS.fetch(key.to_s)[:source]
+      return "#{weekday_time_text(key)} (#{source})" if DEADLINE_DEFINITIONS[key.to_s][:kind] == :weekday_time
+
       month, day = deadline(key).split('-')
-      "#{day}.#{month}. (#{DEADLINE_DEFINITIONS.fetch(key.to_s)[:source]})"
+      "#{day}.#{month}. (#{source})"
     end
 
     # Alle Werte für Maske und Frontend.
@@ -148,7 +177,8 @@ module SettingDeadlines
       stored = stored_deadlines
       DEADLINE_DEFINITIONS.map do |key, d|
         { key:, kind: d[:kind].to_s, unit: d[:unit]&.to_s, label: d[:label], source: d[:source],
-          default: d[:default], value: deadline(key), customized: stored[key].present? }
+          default: d[:default], value: deadline(key), customized: stored[key].present?,
+          until_game_start: d[:until_game_start] || false }
       end
     end
 
@@ -176,10 +206,21 @@ module SettingDeadlines
 
       if definition[:kind] == :date
         errors.add(:deadlines, "#{definition[:label]}: Datum als MM-TT, kein 29.02.") unless valid_month_day?(value)
+      elsif definition[:kind] == :weekday_time
+        next if definition[:until_game_start] && value.to_s == UNTIL_GAME_START
+
+        unless valid_weekday_time?(value)
+          errors.add(:deadlines, "#{definition[:label]}: Wochentag (1–7) und Uhrzeit als W-HH:MM")
+        end
       elsif !(value.is_a?(Integer) || value.to_s.match?(/\A\d+\z/)) || value.to_i <= 0
         errors.add(:deadlines, "#{definition[:label]}: ganze Zahl größer 0")
       end
     end
+  end
+
+  def valid_weekday_time?(value)
+    match = value.to_s.match(/\A([1-7])-(\d{2}):(\d{2})\z/)
+    match.present? && match[2].to_i < 24 && match[3].to_i < 60
   end
 
   def valid_month_day?(value)

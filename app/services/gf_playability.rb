@@ -46,7 +46,8 @@ class GfPlayability
   def check(license, league, team)
     return nil unless license.is_a?(Hash) && league && team
 
-    cup_result(license, league, team) || pairing_result(license, league, team)
+    cup_result(license, league, team) || pairing_result(license, league, team) ||
+      deadline_result(license, league, team)
   end
 
   private
@@ -83,6 +84,103 @@ class GfPlayability
 
     Result.new(code: 'section_6_8', team_id: erst_team.id,
                message: "nicht spielberechtigt (§ 6.8) – Erstlizenz bei #{erst_team.name}")
+  end
+
+  # --- Fristen (#1062 Teil B) ---------------------------------------------------
+
+  def deadline_result(license, league, team)
+    fd_round_result(license, league) || release_result(license, league, team) ||
+      cutoff_result(license, league, team)
+  end
+
+  # FD-Runde mit LV-Lizenzen (SPO § 23.16, LZO § 4.13/4.14): Antrag nach
+  # `fd_rounds_license_end`, über die Spielberechtigung entscheidet die SBK FD.
+  # Eine Kopie zählt mit dem Antrag ihrer Quelllizenz.
+  #
+  # Ebenso eine neue Lizenz direkt in einer Fortführung des FD-Spielbetriebs
+  # (neues Team ohne Vorrunde, z. B. Relegation): Die Lizenzierung endet dort
+  # nicht, die SBK FD entscheidet (Festlegung 23.12.2026).
+  def fd_round_result(license, league)
+    return nil unless league.game_operation&.national?
+    return nil unless lv_license?(license) || fd_continuation_license?(license, league)
+
+    deadline = Setting.deadline_in_season('fd_rounds_license_end', league.season_id)
+    applied = Setting.berlin_date(License.application_time(license, licenses: @player.licenses))
+    return nil unless deadline && applied && applied > deadline
+    return nil if RoundEligibilityGrant.exists?(league_id: league.id, player_id: @player.id)
+
+    date = deadline.strftime('%d.%m.')
+    Result.new(code: 'fd_round_late', message: "nach dem #{date} beantragt – Spielberechtigung durch SBK FD")
+  end
+
+  # Freigabe für den FD-Spielbetrieb (LZO § 7): Eine nach `fd_release_end`
+  # beantragte Freigabe macht in Ligen des FD-Spielbetriebs einschließlich
+  # FD-Pokal nicht spielberechtigt.
+  def release_result(license, league, team)
+    return nil unless league.game_operation&.national?
+
+    season_id = original(license)['season_id'].presence || league.season_id
+    deadline = Setting.deadline_in_season('fd_release_end', season_id)
+    return nil unless deadline
+
+    clubs = team.all_club_ids
+    late = late_releases(season_id, deadline).any? { |r| clubs.include?(r.requesting_club_id) }
+    return nil unless late
+
+    Result.new(code: 'release_late',
+               message: "nicht spielberechtigt im FD-Spielbetrieb – Freigabe nach dem #{deadline.strftime('%d.%m.')} " \
+                        'beantragt')
+  end
+
+  # Antragsschluss vor dem Spieltag (LZO § 4.8, LicenseRequestCutoffs): Ein
+  # Antrag nach dem Antragsschluss ist für diesen Spieltag nicht rechtzeitig,
+  # ein Expressantrag bis zum Express-Schluss schon. Nur mit Spieltag und nur,
+  # wo ein Antragsschluss gilt (FD-Spielbetrieb; Landesverband mit Wert). Nur
+  # Hinweis.
+  def cutoff_result(license, league, team)
+    return nil if @at.nil?
+
+    rules = LicenseRequestCutoffs.rules(league)
+    return nil unless rules&.request
+
+    applied = License.application_time(license, licenses: @player.licenses)
+    return nil if applied.nil? || applied > @at
+
+    game_date = @at.in_time_zone(SettingDeadlines::BERLIN).to_date
+    return nil if applied <= LicenseRequestCutoffs.request_cutoff(rules, game_date)
+    return nil if original(license)['express'].present? && applied <= express_cutoff_for(rules, team, game_date)
+
+    Result.new(code: 'request_after_cutoff',
+               message: "Antrag nach Antragsschluss (#{Setting.weekday_time_value_text(rules.request)}) – " \
+                        'für diesen Spieltag nicht rechtzeitig')
+  end
+
+  def express_cutoff_for(rules, team, game_date)
+    start = LicenseRequestCutoffs.first_start_on(team, game_date)
+    LicenseRequestCutoffs.express_cutoff(rules, game_date, start)
+  end
+
+  # Festlegung C7 (23.12.2026): Lizenz eines Teams, das selbst in einer
+  # FD-Fortführung spielt (ohne Vorrunde). Auch für weitere Stufen, in die das
+  # Team über cup_leagues oder eine Kopie weiterkommt.
+  def fd_continuation_license?(license, league)
+    return false if league.continuation_type.blank?
+
+    own = team_of(original(license))&.league
+    own.present? && own.continuation_type.present? && own.game_operation&.national?
+  end
+
+  def lv_license?(license)
+    own_league = team_of(original(license))&.league
+    own_league.present? && !own_league.game_operation&.national?
+  end
+
+  def late_releases(season_id, deadline)
+    @late_releases ||= {}
+    @late_releases[[season_id, deadline]] ||=
+      TransferRequest.where(player_id: @player.id, request_type: 'release', status: 'approved',
+                            season_id: season_id.to_i)
+                     .select { |r| (d = Setting.berlin_date(r.created_at)) && d > deadline }
   end
 
   def fd_cup?(league)
