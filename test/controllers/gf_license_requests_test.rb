@@ -302,7 +302,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_equal 1, express_jobs.call
   end
 
-  test 'Erneut senden: Admin und erteilende SBK, neuer Link an geänderte Adresse' do
+  test 'Erneut senden: Admin und erteilende SBK; andere Adresse nur Admin, neuer Link' do
     player = member
     login_as(@vm_b)
     request_second(player)
@@ -319,6 +319,13 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
 
     login_as(@sbk)
+    post "/api/v2/admin/gf_license_consents/#{person.id}/resend", params: { email: 'sbk@example.org' }, as: :json
+    assert_response :forbidden, 'die SBK sendet nur an die hinterlegte Adresse'
+    post "/api/v2/admin/gf_license_consents/#{person.id}/resend", as: :json
+    assert_response :success
+    assert_equal 'person@example.org', person.reload.last_sent_to
+
+    login_as(@admin)
     post "/api/v2/admin/gf_license_consents/#{person.id}/resend", params: { email: 'kaputt' }, as: :json
     assert_response :unprocessable_entity
     perform_enqueued_jobs do
@@ -376,12 +383,17 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_equal 1, body['open_requests']
 
     get "/api/v2/user/teams/#{@team_a.id}/gf_quota"
-    assert_response :forbidden
+    assert_response :success, 'ohne Recht leer statt 403 (sonst Startseite)'
+    assert_nil response.parsed_body['rules']
 
     # Der Schalter steuert die Maske im Team-Lizenzwesen.
     get "/api/v2/user/team/#{@team_b.id}/licenses"
     assert_response :success
     assert response.parsed_body['gf_requests_enabled']
+    assert response.parsed_body['gf_may_request_swap']
+    login_as(@sbk)
+    get "/api/v2/user/team/#{@team_b.id}/licenses"
+    assert_not response.parsed_body['gf_may_request_swap'], 'kein Tauschantrag durch die SBK'
   end
 
   test 'Einstellungen: Schalter und FD-Kontingent nur durch den Admin' do
@@ -623,5 +635,145 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     @sa.update!(gf_quota_top_classes: %w[rl])
     request_second(player)
     assert_response :success
+  end
+
+  # --- Zweiter Review 23.12.2026 ---------------------------------------------
+
+  test 'SBK erteilt eine abgelehnte zweite Ligalizenz nicht direkt, erst über „beantragt“' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    login_as(@sbk)
+    reject(player, @team_b)
+    travel 1.second
+    approve(player, @team_b)
+    assert_response :unprocessable_entity
+    assert_match(/zuerst wieder auf „beantragt“/, response.parsed_body['message'])
+    assert_equal License::DENIED, License.current_status_id(lic(player, @team_b))
+
+    login_as(@admin)
+    travel 1.second
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: lic(player, @team_b)['id'], license_status_id: License::APPROVED,
+                   gf_role: 'zweitlizenz' }, as: :json
+    assert_response :success, 'Admin ausgenommen'
+  end
+
+  test 'Kontingent: erteilter Antrag belegt den Platz, die bestehende Lizenz bleibt erteilbar' do
+    @sa.update!(gf_quota_limit: 1)
+    first = member(status_a: License::REQUESTED)
+    other = member
+    login_as(@vm_b)
+    request_second(first)
+    give_all_club_and_person_consents(GfLicenseRequest.sole)
+    login_as(@sbk)
+    approve(first, @team_b)
+    assert_response :success
+
+    login_as(@vm_b)
+    get "/api/v2/user/players/#{other.id}/gf_second_license_check", params: { team_id: @team_b.id }
+    assert_match(/Kontingent erreicht/, response.parsed_body['blocked'].join, 'Platz ist vergeben')
+
+    login_as(@sbk)
+    approve(first, @team_a)
+    assert_response :success
+    assert lic(first, @team_a)['gf_role'].present?
+  end
+
+  test 'Rückzug über die Lizenzliste bei offenem Antrag: wie Antragsrückzug, nicht durch die SBK' do
+    early = member
+    late = member
+    login_as(@vm_b)
+    request_second(early)
+    request_second(late)
+    early_request, late_request = GfLicenseRequest.order(:id).to_a
+
+    login_as(@sbk)
+    post "/api/v2/user/players/#{early.id}/withdraw_license",
+         params: { license_id: lic(early, @team_b)['id'] }, as: :json
+    assert_response :forbidden
+
+    login_as(@vm_b)
+    post "/api/v2/user/players/#{early.id}/withdraw_license",
+         params: { license_id: lic(early, @team_b)['id'] }, as: :json
+    assert_response :success
+    assert_nil lic(early, @team_b)
+    assert_equal 'withdrawn', early_request.reload.status
+
+    travel 2.hours
+    post "/api/v2/user/players/#{late.id}/withdraw_license",
+         params: { license_id: lic(late, @team_b)['id'] }, as: :json
+    assert_response :success
+    assert_equal License::WITHDRAWN, License.current_status_id(lic(late, @team_b))
+    assert_equal 'withdrawn', late_request.reload.status
+  end
+
+  test 'Rolle beim Wiedereröffnen auch aus dem Antrag, in dem die Lizenz die bestehende war' do
+    player = member(status_a: License::REQUESTED)
+    login_as(@vm_b)
+    request_second(player, role: 'zweitlizenz')
+    first = GfLicenseRequest.sole
+    login_as(@sbk)
+    reject(player, @team_a)
+    assert_equal 'converted', first.reload.status
+
+    travel 1.second
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: lic(player, @team_a)['id'], license_status_id: License::REQUESTED }, as: :json
+    assert_response :success
+    second = GfLicenseRequest.where.not(id: first.id).sole
+    assert_equal lic(player, @team_a)['id'].to_s, second.license_id.to_s
+    assert_equal 'erstlizenz', second.requested_role, 'Team A war die Erstlizenz'
+  end
+
+  test 'Verein sendet die Anfrage an die Person an eine neue Adresse; dann kein Upload' do
+    player = member(email: nil)
+    login_as(@vm_b)
+    request_second(player)
+    person = GfLicenseRequest.sole.consents.find_by(party: 'person')
+    get '/api/v2/user/gf_license_requests'
+    row = response.parsed_body.first['consents'].find { |c| c['id'] == person.id }
+    assert row['may_upload']
+    assert row['may_resend']
+
+    login_as(@vm_a)
+    post "/api/v2/user/gf_license_consents/#{person.id}/resend", params: { email: 'eltern@example.org' }, as: :json
+    assert_response :forbidden, 'nur der antragstellende Verein'
+    login_as(@vm_b)
+    post "/api/v2/user/gf_license_consents/#{person.id}/resend", params: { email: 'kaputt' }, as: :json
+    assert_response :unprocessable_entity
+    post "/api/v2/user/gf_license_consents/#{person.id}/resend", params: { email: 'eltern@example.org' }, as: :json
+    assert_response :success
+    assert_equal 'eltern@example.org', person.reload.email
+    row = response.parsed_body['consents'].find { |c| c['id'] == person.id }
+    assert_not row['may_upload'], 'mit Adresse stimmt die Person über den Link zu'
+    assert_not row['may_download']
+  end
+
+  test 'Link der Person gilt nicht mehr, wenn der Antrag endet, auch aus der Warteschlange' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    person = request.consents.find_by(party: 'person')
+    token = person.issue_token!
+    post "/api/v2/user/gf_license_requests/#{request.id}/withdraw", as: :json
+    assert_response :success
+    get '/api/v2/public/gf_consent', params: { token: }
+    assert_response :not_found
+    assert_nil GfLicenseRequestMailer.person_consent(person.reload).message.to,
+               'keine Mail mehr mit neuem Link'
+  end
+
+  test 'Wiedereinstellen: vergangene Saison nur durch den Admin' do
+    old_league = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'vl', season_id: 17)
+    old_team = create(:team, league: old_league, club: @club_b)
+    player = create(:player, clubs: [{ 'club_id' => @club_b.id, 'home_club' => true, 'created_at' => 2.years.ago.iso8601 }],
+                             with_licenses: [{ team: old_team, status: License::WITHDRAWN }])
+    login_as(@vm_b)
+    post "/api/v2/user/players/#{player.id}/reenable_license_request",
+         params: { license_id: lic(player, old_team)['id'] }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/vergangener Saisons/, response.parsed_body['message'])
   end
 end

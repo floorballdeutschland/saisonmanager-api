@@ -350,4 +350,32 @@ class PlayersLicenseReactivationTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_equal true, only_license['express']
   end
+
+  # Festlegung 23.12.2026 (#1063): Mit eingeschaltetem Zweitlizenz-Ablauf ist
+  # die Reaktivierung neben einer weiteren GF-Ligalizenz dieselbe Kombination,
+  # ohne neue Zustimmungen, aber mit der Frist § 6.5, gemessen an der
+  # Reaktivierung. Admin ausgenommen.
+  test 'Reaktivierung neben einer weiteren Ligalizenz: Frist für Zweitlizenzen gilt' do
+    Setting.current.update!(gf_license_requests_enabled: true)
+    Setting.flush_current_cache
+    @league.update!(league_modus: 'league', field_size: 'GF', age_group: 'Herren', league_class_id: 'rl')
+    other_league = create(:league, :current_season, game_operation: @game_operation, league_modus: 'league',
+                                                    league_class_id: 'vl')
+    other_team = create(:team, league: other_league, club: @other_club)
+    @player.update!(licenses: [transfer_license,
+                               { 'id' => 'neu', 'team_id' => other_team.id, 'season_id' => other_league.season_id,
+                                 'league_class_id' => other_league.league_class_id,
+                                 'history' => [{ 'license_status_id' => License::APPROVED,
+                                                 'created_at' => 3.days.ago.iso8601 }] }])
+    deadline = Setting.deadline_in_season('second_license_request_end', @league.season_id)
+    skip 'ohne Frist für Zweitlizenzen' unless deadline
+
+    login_as(@vm)
+    travel_to(Setting.berlin_zone.local(deadline.year, deadline.month, deadline.day).end_of_day + 1.hour) do
+      request_license
+      assert_response :unprocessable_entity
+      assert_match(/Frist für Zweitlizenz-Anträge/, error_message)
+      assert_equal 0, GfLicenseRequest.count, 'kein Zweitlizenz-Antrag'
+    end
+  end
 end

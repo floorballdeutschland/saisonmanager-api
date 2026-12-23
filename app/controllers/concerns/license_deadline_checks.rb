@@ -169,4 +169,20 @@ module LicenseDeadlineChecks
     end
     Setting.deadline_date('license_valid_until', Date.current.year)
   end
+
+  # Wiedereinstellen nur in der laufenden oder einer kommenden Saison, Admin
+  # ausgenommen: Einen Antrag in einer vergangenen Saison schlösse kein
+  # Saisonwechsel mehr (Review 23.12.2026). Rendert die Absage.
+  def past_season_reenable_refused?(license, ph)
+    return false if ph[:admin].present?
+
+    season = Setting.season_start_year(license['season_id'])
+    current = Setting.season_start_year(Setting.current_season_id)
+    past = season && current ? season < current : license['season_id'].to_i < Setting.current_season_id.to_i
+    return false unless past
+
+    render json: { message: 'Lizenzen vergangener Saisons stellt nur der Admin wieder ein.' },
+           status: :unprocessable_entity
+    true
+  end
 end

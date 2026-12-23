@@ -61,18 +61,23 @@ class GfLicenseRequestFlow
   def blocked_reasons(team, existing, season_id, exclude_request_id: nil, measured_on: nil)
     season_id, female = self.class.competition_key(team, season_id)
     existing_team = player.gf_team_of(existing)
-    reasons = []
-    deadline = Setting.deadline_in_season('second_license_request_end', season_id)
-    if deadline && (measured_on || Setting.berlin_today) > deadline
-      reasons << "Die Frist für Zweitlizenz-Anträge ist abgelaufen (#{Setting.deadline_label('second_license_request_end')}, " \
-                 '§ 6.5 LZO).'
-    end
+    reasons = [deadline_reason(season_id, measured_on:)].compact
     open = GfLicenseRequest.second_licenses.open.where(player_id: player.id, season_id:, female:)
     open = open.where.not(id: exclude_request_id) if exclude_request_id
     reasons << 'Für diese Person ist im Wettbewerb bereits ein Zweitlizenz-Antrag offen.' if open.exists?
     reasons.concat(pair_reasons(team, existing_team, season_id, female))
     reasons.concat(quota_reasons(team, existing_team, season_id))
     reasons
+  end
+
+  # Frist für Zweitlizenz-Anträge (§ 6.5), gemessen am Tag `measured_on`
+  # (Vorgabe heute). Absagetext oder nil.
+  def deadline_reason(season_id, measured_on: nil)
+    deadline = Setting.deadline_in_season('second_license_request_end', season_id)
+    return nil unless deadline && (measured_on || Setting.berlin_today) > deadline
+
+    "Die Frist für Zweitlizenz-Anträge ist abgelaufen (#{Setting.deadline_label('second_license_request_end')}, " \
+      '§ 6.5 LZO).'
   end
 
   def quota_reasons(team, existing_team, season_id)

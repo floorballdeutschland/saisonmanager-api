@@ -33,6 +33,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
     - Liga-Lizenzliste liefert Antragsstand (`gf_request`, `gf_requested_role`) und `gf_free_rejection_allowed` für das angemeldete Konto; „kostenfrei ablehnen“ nur an der neuen Lizenz des Antrags.
     - Links an die Person verfallen mit dem Ende des Antrags; `public/gf_consent` gedrosselt (30/h je IP); Empfängeradressen (`last_sent_to`) nur für Admin und SBK; Platzhalter `url` in der Mail an die Person; Adresse der Erziehungsberechtigten im Tauschantrag geprüft.
     - Neues Menürecht `menu_item_gf_requests` (Admin, SBK, VM, TM), solange der Ablauf eingeschaltet ist oder Anträge offen sind.
+  - Zweiter Review (23.12.2026):
+    - Eine abgelehnte, zurückgezogene oder gelöschte zweite Ligalizenz erteilt die SBK nicht direkt, sondern setzt sie erst wieder auf „beantragt“; dabei entsteht der Zweitlizenz-Antrag. Admin ausgenommen.
+    - Kontingent: Ein erteilter Zweitlizenz-Antrag belegt seinen Platz, bis die bestehende Lizenz erteilt ist; deren Erteilung prüft das Kontingent nicht erneut.
+    - Rückzug über die Lizenzliste (`withdraw_license`) bei offenem Zweitlizenz-Antrag läuft über den Antrag (Status „zurückgezogen“, Karenzzeit wie beim normalen Antrag), nur durch Verein und Admin.
+    - Die Rolle beim Wiedereröffnen kommt auch aus einem Antrag, in dem die Lizenz die bestehende war.
+    - Reaktivierung nach Transfer neben einer weiteren GF-Ligalizenz: keine neuen Zustimmungen, aber die Frist für Zweitlizenzen, gemessen an der Reaktivierung (Admin ausgenommen).
+    - Wiedereinstellen in einer Transaktion mit Sperre; Lizenzen vergangener Saisons stellt nur der Admin wieder ein.
+    - „Erneut senden“: eine andere Adresse nur durch den Admin; die SBK sendet an die hinterlegte. Neu `POST user/gf_license_consents/:id/resend { email }`: Der antragstellende Verein schickt die Anfrage an die Person an eine neue Adresse.
+    - Ein Link an die Person entsteht und gilt nur, solange der Antrag offen ist (auch für Mails in der Warteschlange). Scheitert die Entscheidung nach einem Upload, wird die Datei entfernt.
+    - Neue Flags `may_upload` (mit der Adressregel), `may_resend`, `may_download` an den Zustimmungen, `gf_may_request_swap` im Team-Lizenzwesen. `gf_quota` und `gf_second_license_check` antworten ohne Recht am Team mit einem leeren Ergebnis statt 403.
 - **Altersgrenzen je Altersklasse (#1064)**:
   - Neue Tabelle `age_classes` (versioniert): je Altersklasse (erstes Wort von `leagues.age_group`, z. B. U19, Herren, Ü30) Art (Höchstalter „geboren ab“, Mindestalter „geboren bis“, keine), Jahre, Bezugstag und Overage für Spielerinnen. Vorgabe: U-Klassen Höchstalter mit (n − 1) Jahren (U19 2026/27 → geboren ab 01.01.2008), Herren/Damen/Ü30 ohne Grenze.
   - Ab der Saison `settings.age_classes_from_season` (leer = noch nicht) übernehmen Ligen Stichtag, Richtung und Overage aus der Altersklasse; ältere Saisons behalten ihre Werte. `age_eligible?` liest weiter die Werte an der Liga.
