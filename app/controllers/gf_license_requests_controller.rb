@@ -140,8 +140,15 @@ class GfLicenseRequestsController < ApplicationController
     # sonst Deadlock mit einer gleichzeitigen Entscheidung über den Link.
     error = nil
     ActiveRecord::Base.transaction do
-      Player.lock.where(id: request.player_id).pick(:id)
+      player_id = GfLicenseRequest.where(id: request.id).pick(:player_id)
+      Player.lock.where(id: player_id).pick(:id)
       consent.with_lock do
+        # Inzwischen zusammengeführt: dann neu laden lassen statt mit der
+        # falschen Person zu sperren.
+        if request.reload.player_id != player_id
+          error = 'Der Antrag wurde inzwischen geändert. Bitte die Seite neu laden.'
+          next
+        end
         error = upload_error(consent, request.reload, params[:file])
         next if error
 

@@ -1177,17 +1177,44 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     request_second(dup)
     master_request, dup_request = GfLicenseRequest.order(:id).to_a
     dup_lic_id = lic(dup, @team_b)['id']
-    # Unterschiedliche Teams, damit die Lizenz der Dublette eigenständig bleibt.
+    # Andere Teams als beim Master: Die Lizenzen der Dublette bleiben
+    # eigenständig, und das Trennen ist eindeutig.
     team_c = create(:team, league: @vl, club: @club_b, name: 'Team C')
+    team_d = create(:team, league: @rl, club: @club_a, name: 'Team D')
     dup.licenses.find { |l| l['id'] == dup_lic_id }['team_id'] = team_c.id
+    dup.licenses.find { |l| l['team_id'].to_i == @team_a.id }['team_id'] = team_d.id
     dup.save!(validate: false)
 
     dup.reload.merge_into!(master.reload, @admin.id)
     assert_equal 'withdrawn', dup_request.reload.status
     assert_equal 'pending_consents', master_request.reload.status
     moved = master.reload.licenses.find { |l| l['id'] == dup_lic_id }
-    assert_equal License::WITHDRAWN, License.current_status_id(moved)
+    assert License.free_rejection?(moved), 'kostenfrei beendet, die Bereinigung kostet den Verein nichts'
     assert_nil moved[GfLicenseRequest::LICENSE_KEY]
+
+    dup.reload.unmerge_from!(@admin.id)
+    back = dup.reload.licenses.find { |l| l['id'] == dup_lic_id }
+    assert License.free_rejection?(back), 'nach dem Trennen nicht wieder „beantragt“'
+    assert_nil back[GfLicenseRequest::LICENSE_KEY]
+  end
+
+  test 'Zusammenführen: Antrag der Dublette für ein Team des Masters zieht dessen Lizenz nicht zurück' do
+    master = member
+    dup = member
+    login_as(@vm_b)
+    request_second(dup)
+    master_b = { 'id' => SecureRandom.uuid, 'team_id' => @team_b.id, 'season_id' => '18',
+                 'history' => [{ 'license_status_id' => License::APPROVED, 'created_at' => 1.month.ago.iso8601 }] }
+    master.update_columns(licenses: master.licenses + [master_b])
+    team_c = create(:team, league: @vl, club: @club_a, name: 'Team C')
+    GfLicenseRequest.create!(kind: 'second_license', player_id: master.id, season_id: 18, female: false,
+                             requested_role: 'zweitlizenz', team_id: team_c.id, license_id: 'mx')
+
+    dup.reload.merge_into!(master.reload, @admin.id)
+    merged = master.reload.licenses.find { |l| l['id'] == master_b['id'] }
+    assert_not_equal License::WITHDRAWN, License.current_status_id(merged)
+    assert_not License.free_rejection?(merged)
+    assert_nil merged[GfLicenseRequest::LICENSE_KEY], 'kein Verweis auf den beendeten Antrag'
   end
 
   test 'Zusammenführen: Kopie folgt der Hauptrundenlizenz des Masters' do

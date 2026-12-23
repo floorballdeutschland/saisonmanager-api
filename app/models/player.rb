@@ -2076,10 +2076,17 @@ class Player < ApplicationRecord
         request.close!('withdrawn', by: user_id, reason: 'Profile zusammengeführt')
         closed = true
       end
+      # Geht die neue Lizenz in einer Lizenz des Masters auf, gehört deren
+      # Verlauf beiden Profilen: dann nicht zurückziehen.
+      own_license = !id_map.key?(request.license_id.to_s)
       request.update!(player_id: master.id,
                       license_id: id_map.fetch(request.license_id, request.license_id),
                       existing_license_id: id_map.fetch(request.existing_license_id, request.existing_license_id))
-      master.gf_end_request_license!(request, user_id) if closed
+      if closed && own_license
+        master.gf_end_request_license!(request, user_id)
+      elsif closed
+        master.gf_drop_request_marker!(request)
+      end
     end
   end
 
@@ -2094,22 +2101,48 @@ class Player < ApplicationRecord
   end
 
   # Ein Zweitlizenz-Antrag endet ohne Entscheidung (Merge, Unmerge): Die neue
-  # Lizenz endet wie beim Rückzug (zurückgezogen, ohne Antragsverweis), sonst
-  # bliebe sie „beantragt“ und ließe sich ohne Zustimmungen erteilen. Nicht,
-  # wenn noch ein anderer offener Antrag an ihr hängt.
-  def gf_end_request_license!(request, user_id)
+  # Lizenz endet, sonst bliebe sie „beantragt“ und ließe sich ohne
+  # Zustimmungen erteilen. Kostenfrei (Festlegung 23.12.2026): Die Bereinigung
+  # durch den Admin löst keine Gebühr aus. Eine nie erteilte Lizenz der
+  # laufenden Saison wird kostenfrei abgelehnt, ein nicht versandter
+  # Express-Zuschlag entfällt. Nur, wenn die Lizenz noch auf diesen Antrag
+  # verweist und kein anderer offener Antrag an ihr hängt.
+  #
+  # `require_marker: false` beim Trennen eines Antrags über beide Profile: Der
+  # Verweis stand an der Kopie im Master, die Lizenz der Dublette kommt ohne
+  # ihn zurück.
+  def gf_end_request_license!(request, user_id, require_marker: true)
     return unless request.second_license?
     return if GfLicenseRequest.open.where(player_id: id, license_id: request.license_id.to_s).exists?
 
     license = license_by_id(request.license_id)
     return unless license && gf_base_status(license) == License::REQUESTED
+    return if require_marker && license[GfLicenseRequest::LICENSE_KEY].to_s != request.id.to_s
 
     license.delete(GfLicenseRequest::LICENSE_KEY)
-    (license['history'] ||= []) << { 'license_status_id' => License::WITHDRAWN, 'created_by' => user_id,
-                                     'created_at' => Time.current.iso8601, 'reason' => request.decision_reason }
+    free = License.free_rejectable?(license)
+    entry = { 'license_status_id' => free ? License::DENIED : License::WITHDRAWN, 'created_by' => user_id,
+              'created_at' => Time.current.iso8601, 'reason' => request.decision_reason }
+    entry[License::FREE_REJECTION_KEY] = true if free
+    if license['express'].present? && !request.data['express_notified']
+      license['express'] = false
+      entry[License::EXPRESS_WAIVED_KEY] = true
+    end
+    (license['history'] ||= []) << entry
     save!(validate: false)
   end
   public :gf_end_request_license!
+
+  # Verweis auf einen beendeten Antrag entfernen (die Lizenz der Dublette ging
+  # in einer Lizenz des Masters auf, _merge_license_extras! hat ihn übernommen).
+  def gf_drop_request_marker!(request)
+    license = license_by_id(request.license_id)
+    return unless license && license[GfLicenseRequest::LICENSE_KEY].to_s == request.id.to_s
+
+    license.delete(GfLicenseRequest::LICENSE_KEY)
+    save!(validate: false)
+  end
+  public :gf_drop_request_marker!
 
   def _merge_licenses(secondary_licenses, master_licenses)
     result = (master_licenses || []).map(&:deep_dup)
@@ -2162,6 +2195,10 @@ class Player < ApplicationRecord
       existing['valid_until'] = lic['valid_until']
     end
     existing['express'] = lic['express'] if existing['express'].blank? && lic['express'].present?
+    # Antragsverweis (#1063): Ein mitgezogener offener Antrag zeigt nach dem
+    # Umschreiben auf diese Lizenz; ohne Verweis gälte sie als spielberechtigt.
+    key = GfLicenseRequest::LICENSE_KEY
+    existing[key] = lic[key] if existing[key].blank? && lic[key].present?
   end
 
   # Referenzen in Spielen (players, starting_players, awards – Hash- und

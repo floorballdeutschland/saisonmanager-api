@@ -263,7 +263,8 @@ class PlayerUnmergeTest < ActiveSupport::TestCase
 
     assert_equal 'withdrawn', request.reload.status
     own = @dublette.reload.licenses.find { |l| l['id'] == lic['id'] }
-    assert_equal License::WITHDRAWN, License.current_status_id(own)
+    assert_includes [License::WITHDRAWN, License::DENIED], License.current_status_id(own)
+    assert_not_equal License::REQUESTED, License.current_status_id(own)
     assert_nil own[GfLicenseRequest::LICENSE_KEY]
   end
 end
