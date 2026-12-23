@@ -53,6 +53,13 @@ module Staging
     # Tabellen, die auf Staging leer sein sollen.
     PURGE = %w[versions email_logs stream_credentials].freeze
 
+    # Feste Gründe der Erst-/Zweitlizenz-Ereignisse und des Rollenverlaufs.
+    # Eine Liste statt eines Musters: Ein einzelnes kleingeschriebenes Wort als
+    # Freitext (etwa ein Nachname) käme sonst durch.
+    GF_FIXED_REASONS = (%w[legacy season_end season_switch_reverted reapproved reclassified transfer merge unmerge
+                           admin_release not_league not_adult license_removed] +
+                        PlayerGfRoles::TERMINAL_REASONS.values).freeze
+
     # JSON-Schlüssel mit Nachnamen bzw. mit Namen in Freitextform.
     LAST_NAME_KEY = /\A(player_name|nachname|last_name|.+_last_name)\z/
     NAME_STRING_KEY = /\A(ausbilder|coach\d*_string)\z/
@@ -306,7 +313,7 @@ module Staging
     end
 
     def gf_reason(value)
-      return value if value.blank? || value.match?(/\A[a-z_]+\z/)
+      return value if value.blank? || GF_FIXED_REASONS.include?(value)
 
       PLACEHOLDER
     end

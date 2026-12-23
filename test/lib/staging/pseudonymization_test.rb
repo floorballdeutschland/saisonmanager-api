@@ -143,12 +143,14 @@ class StagingPseudonymizationTest < ActiveSupport::TestCase
     free = pair.events.create!(kind: 'correction', entry_id: 'e1', reason: 'Fehler von Herrn Weber',
                                reclassified_reason: 'laut Frau Weber')
     fixed = pair.events.create!(kind: 'dissolve', entry_id: 'e2', reason: 'season_end')
+    word = pair.events.create!(kind: 'correction', entry_id: 'e3', reason: 'weber')
 
     run_pseudonymization
 
     assert_equal Staging::Pseudonymization::PLACEHOLDER, free.reload.reason
     assert_equal Staging::Pseudonymization::PLACEHOLDER, free.reclassified_reason
     assert_equal 'season_end', fixed.reload.reason
+    assert_equal Staging::Pseudonymization::PLACEHOLDER, word.reload.reason, 'ein Wort ist Freitext'
   end
 
   test 'Kursanmeldung: Trefferhinweise und Freitextantworten' do
