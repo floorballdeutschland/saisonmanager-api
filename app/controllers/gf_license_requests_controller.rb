@@ -35,7 +35,13 @@ class GfLicenseRequestsController < ApplicationController
     end
 
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
-    render json: flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
+    result = flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
+    # Erneut beantragen (`license_id`): Hängt schon ein Antrag an der Lizenz,
+    # entsteht kein neuer; die Seite fragt dann nicht nach.
+    if params[:license_id].present? && GfLicenseRequest.for_license(player.id, params[:license_id].to_s)
+      result = result.merge(request_exists: true)
+    end
+    render json: result
   end
 
   # POST user/gf_license_requests/swap { player_id, license_id, team_id }
@@ -87,21 +93,20 @@ class GfLicenseRequestsController < ApplicationController
   end
 
   # POST user/gf_license_consents/:id/resend { email }
-  # Der antragstellende Verein schickt die Anfrage an die Person neu, an eine
-  # neue Adresse (etwa eine falsch eingegebene Adresse der
-  # Erziehungsberechtigten). Nur für die Zustimmung der Person; der alte Link
-  # gilt danach nicht mehr (Festlegung 23.12.2026).
+  # Der antragstellende Verein schickt die Anfrage an die Person erneut, an die
+  # hinterlegte oder an eine neue Adresse (etwa eine falsch eingegebene Adresse
+  # der Erziehungsberechtigten): Die Adresse der Person pflegt ohnehin der
+  # Verein. Nur für die Zustimmung der Person; der alte Link gilt danach nicht
+  # mehr. Wartezeit und Adressprüfung in GfConsentResend (Festlegung
+  # 23.12.2026).
   def resend_person_consent
     consent = GfLicenseConsent.find(params[:id])
     request = consent.gf_license_request
     return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_resend?(consent, request)
 
-    email = params[:email].to_s.strip
-    unless email.match?(URI::MailTo::EMAIL_REGEXP)
-      return render json: { message: 'Bitte eine gültige E-Mail-Adresse angeben.' }, status: :unprocessable_entity
-    end
+    error = GfConsentResend.new(consent, user: current_user, ph:).call(params[:email])
+    return render json: { message: error.message }, status: error.status if error
 
-    GfLicenseRequestNotifier.ask(consent, to: email)
     render json: request_json(request.reload)
   end
 
@@ -117,14 +122,20 @@ class GfLicenseRequestsController < ApplicationController
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
-    error = upload_error(consent, request, params[:file])
-    return render json: { message: error }, status: :unprocessable_entity if error
+    # Unter Sperre der Zustimmung: Ein zweiter, gleichzeitiger Upload sieht sie
+    # danach entschieden und ersetzt den Beleg nicht. Scheitert die
+    # Entscheidung (Text oder Exception), rollt auch das Anhängen zurück; die
+    # Datei lädt Active Storage erst nach dem Commit hoch, eine Datei mit
+    # Personendaten bleibt so nicht liegen (Review 23.12.2026).
+    error = nil
+    consent.with_lock do
+      error = upload_error(consent, request.reload, params[:file])
+      next if error
 
-    consent.document.attach(params[:file])
-    error = decide_error(consent, true, via: 'upload')
-    # Scheitert die Entscheidung, bleibt die Zustimmung offen; die Datei mit
-    # Personendaten soll dann nicht an ihr hängen bleiben.
-    consent.document.purge if error
+      consent.document.attach(params[:file])
+      error = decide_error(consent, true, via: 'upload')
+      raise ActiveRecord::Rollback if error
+    end
     return render json: { message: error }, status: :unprocessable_entity if error
 
     render json: request_json(request.reload)

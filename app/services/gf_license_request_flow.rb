@@ -241,8 +241,8 @@ class GfLicenseRequestFlow
 
   # Aktuelle Adresse aus dem Profil (bei Minderjährigen die zuletzt angegebene
   # der Erziehungsberechtigten), für „Erneut senden“.
-  def person_email_on_file
-    person_email(nil)
+  def person_email_on_file(club_ids = [])
+    person_email(nil, club_ids)
   end
 
   # --- intern ------------------------------------------------------------------
@@ -274,8 +274,9 @@ class GfLicenseRequestFlow
   # Mannschaft, auch einer SG) stimmt mit dem Antrag zu.
   def planned_consents(team, other_team, guardian_email, sbk_for_both: false)
     done = team.all_club_ids.dup
-    list = [{ party: 'person', email: person_email(guardian_email) }]
     home = player.home_club(Date.current)
+    club_ids = done + Array(other_team&.all_club_ids) + [home&.id]
+    list = [{ party: 'person', email: person_email(guardian_email, club_ids) }]
     if home && done.exclude?(home.id)
       list << { party: 'home_club', club_id: home.id }
       done << home.id
@@ -293,10 +294,15 @@ class GfLicenseRequestFlow
     ids.compact.uniq.map { |go_id| { party: 'game_operation', game_operation_id: go_id } }
   end
 
-  def person_email(guardian_email)
+  # Die Kontaktadresse eines beteiligten Vereins gilt nicht als Adresse der
+  # Person (GfClubAddresses): Ohne Adresse lädt der Verein die unterschriebene
+  # Zustimmung hoch, die SBK sieht das Dokument.
+  def person_email(guardian_email, club_ids = [])
     minor = player.birthdate.present? && player.birthdate > 18.years.ago.to_date
-    email = minor ? guardian_email.presence || guardian_email_on_file : player.email
-    email.to_s.strip.presence
+    email = (minor ? guardian_email.presence || guardian_email_on_file : player.email).to_s.strip.presence
+    return nil if email && GfClubAddresses.new(club_ids).contact?(email)
+
+    email
   end
 
   def guardian_email_on_file

@@ -762,6 +762,14 @@ class ClubsController < ApplicationController
     # Spieler, gehoeren also VOR die Schleife. Innen waeren es bei vierzig
     # Lizenzen vierzig Abfragen -- genau das, was die Zeile darueber vermeidet.
     team_leagues = [team.league, *League.where(id: Array(team.cup_leagues))].compact.uniq
+    # Lizenzen mit offenem Zweitlizenz-Antrag zieht nur die Vereinsseite zurück
+    # (C2); für die SBK kein „zurückziehen“ (Review 23.12.2026).
+    gf_open_ids = if gf_club_side?(current_user.permission_hash, team)
+                    Set.new
+                  else
+                    GfLicenseRequest.second_licenses.open.where(player_id: all_players.map(&:id))
+                                    .pluck(:license_id).to_set
+                  end
 
     result[:current_requests] = []
     result[:other_players] = []
@@ -804,7 +812,8 @@ class ClubsController < ApplicationController
                                             games_total: suspension.games_total,
                                             remaining_games: suspension.remaining_games }
         item[:playability] = roster_playability(p, l, team)
-        item[:can_withdraw] = (cs['license_status_id'] == License::REQUESTED)
+        item[:can_withdraw] = cs['license_status_id'] == License::REQUESTED &&
+                              gf_open_ids.exclude?(Player.license_entry_id(l).to_s)
         # Der Rueckzug einer Reaktivierung kostet nichts und laesst sich
         # wiederholen (PlayersController#withdraw_license_request), der Dialog
         # soll das sagen statt vor einem kostenpflichtigen Rueckzug zu warnen.

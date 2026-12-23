@@ -322,6 +322,9 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     post "/api/v2/admin/gf_license_consents/#{person.id}/resend", params: { email: 'sbk@example.org' }, as: :json
     assert_response :forbidden, 'die SBK sendet nur an die hinterlegte Adresse'
     post "/api/v2/admin/gf_license_consents/#{person.id}/resend", as: :json
+    assert_response :too_many_requests, 'höchstens alle 10 Minuten'
+    travel 11.minutes
+    post "/api/v2/admin/gf_license_consents/#{person.id}/resend", as: :json
     assert_response :success
     assert_equal 'person@example.org', person.reload.last_sent_to
 
@@ -689,9 +692,13 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     early_request, late_request = GfLicenseRequest.order(:id).to_a
 
     login_as(@sbk)
+    get "/api/v2/user/team/#{@team_b.id}/licenses"
+    row = response.parsed_body['current_requests'].find { |r| r['id'] == early.id }
+    assert_not_nil row
+    assert_not row['can_withdraw'], 'kein „zurückziehen“ für die SBK'
     post "/api/v2/user/players/#{early.id}/withdraw_license",
          params: { license_id: lic(early, @team_b)['id'] }, as: :json
-    assert_response :forbidden
+    assert_response :unprocessable_entity, '422 statt 403: die Seite bleibt'
 
     login_as(@vm_b)
     post "/api/v2/user/players/#{early.id}/withdraw_license",
@@ -775,5 +782,167 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
          params: { license_id: lic(player, old_team)['id'] }, as: :json
     assert_response :unprocessable_entity
     assert_match(/vergangener Saisons/, response.parsed_body['message'])
+  end
+
+  # --- Dritter Review (23.12.2026) ----------------------------------------
+
+  test 'Adresse der Person: Kontaktadresse des Vereins zählt nicht, Neusenden prüft sie' do
+    @club_b.update!(contact_email: 'info@verein-b.example.org')
+    @vm_b.update!(email: 'eltern-und-vm@example.org')
+    player = member(email: 'Info@verein-b.example.org')
+    login_as(@vm_b)
+    request_second(player)
+    assert_response :success
+    person = GfLicenseRequest.sole.consents.find_by(party: 'person')
+    assert_nil person.email, 'ohne Adresse lädt der Verein die Zustimmung hoch'
+    assert_nil person.last_sent_at
+
+    post "/api/v2/user/gf_license_consents/#{person.id}/resend", params: { email: 'info@verein-b.example.org' },
+                                                                  as: :json
+    assert_response :unprocessable_entity
+    assert_match(/Kontaktadresse des Vereins/, response.parsed_body['message'])
+
+    post "/api/v2/user/gf_license_consents/#{person.id}/resend", params: { email: @vm_b.email }, as: :json
+    assert_response :success, 'Konto-Adressen sperren wir nicht (Elternteil als VM)'
+    assert_equal @vm_b.id, person.reload.email_changed_by
+    post "/api/v2/user/gf_license_consents/#{person.id}/resend", as: :json
+    assert_response :too_many_requests
+
+    login_as(@sbk)
+    get '/api/v2/admin/gf_license_requests'
+    row = response.parsed_body.first['consents'].find { |c| c['id'] == person.id }
+    assert row['club_account_address'], 'die SBK sieht: Adresse eines Vereinskontos'
+    assert row['email_changed_at'].present?
+    assert row['email_changed_by_name'].present?
+  end
+
+  test 'Kontingent: erteilter Antrag zählt nicht mehr nach Ablehnung der bestehenden; Wiedereröffnen prüft' do
+    @sa.update!(gf_quota_limit: 1)
+    first = member(status_a: License::REQUESTED)
+    other = member
+    login_as(@vm_b)
+    request_second(first)
+    give_all_club_and_person_consents(GfLicenseRequest.sole)
+    login_as(@sbk)
+    approve(first, @team_b)
+    assert_response :success
+    reject(first, @team_a)
+    assert_response :success
+
+    login_as(@vm_b)
+    get "/api/v2/user/players/#{other.id}/gf_second_license_check", params: { team_id: @team_b.id }
+    assert_empty response.parsed_body['blocked'], 'der Platz ist wieder frei'
+    request_second(other)
+    other_request = GfLicenseRequest.order(:id).last
+    give_all_club_and_person_consents(other_request)
+    login_as(@sbk)
+    approve(other, @team_b)
+    assert_response :success
+    approve(other, @team_a) if lic(other, @team_a)['license_status_id'] != License::APPROVED
+
+    travel 1.second
+    post "/api/v2/admin/players/#{first.id}/handle_license_request",
+         params: { license_id: lic(first, @team_a)['id'], license_status_id: License::REQUESTED }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/Kontingent erreicht/, response.parsed_body['message'])
+  end
+
+  test 'Wiedereröffnen in einer vergangenen Saison legt keinen Antrag an' do
+    old_rl = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'rl', season_id: 17)
+    old_vl = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'vl', season_id: 17)
+    old_a = create(:team, league: old_rl, club: @club_a)
+    old_b = create(:team, league: old_vl, club: @club_b)
+    player = create(:player, clubs: [{ 'club_id' => @club_a.id, 'home_club' => true,
+                                       'created_at' => 2.years.ago.iso8601 },
+                                     { 'club_id' => @club_b.id, 'home_club' => false,
+                                       'created_at' => 2.years.ago.iso8601 }],
+                             with_licenses: [{ team: old_a, status: License::APPROVED },
+                                             { team: old_b, status: License::DENIED }])
+    login_as(@sbk)
+    travel 1.second
+    post "/api/v2/admin/players/#{player.id}/handle_license_request",
+         params: { license_id: lic(player, old_b)['id'], license_status_id: License::REQUESTED }, as: :json
+    assert_response :success
+    assert_equal 0, GfLicenseRequest.count
+  end
+
+  test 'Reaktivierung mit offenem Antrag zurückziehen: kostenfrei zurück auf ungültig wg. Transfer' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    player.reload
+    license = player.licenses.find { |l| l['team_id'].to_i == @team_b.id }
+    license['history'].unshift({ 'license_status_id' => License::APPROVED, 'created_at' => 3.months.ago.iso8601 },
+                               { 'license_status_id' => License::TRANSFER, 'created_at' => 2.months.ago.iso8601 })
+    license['history'].last[License::REACTIVATION_KEY] = true
+    player.save!(validate: false)
+    assert License.pending_reactivation?(lic(player, @team_b))
+
+    post "/api/v2/user/players/#{player.id}/withdraw_license",
+         params: { license_id: lic(player, @team_b)['id'] }, as: :json
+    assert_response :success
+    assert_equal License::TRANSFER, License.current_status_id(lic(player, @team_b))
+    assert_equal 'withdrawn', request.reload.status
+  end
+
+  test 'Erneut beantragen einer schon beantragten Lizenz wird abgewiesen (Doppelklick)' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    post "/api/v2/user/players/#{player.id}/reenable_license_request",
+         params: { license_id: lic(player, @team_b)['id'] }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/bereits beantragt/, response.parsed_body['message'])
+  end
+
+  test 'Upload: scheitert die Entscheidung, hängt keine Datei an der Zustimmung' do
+    player = member(email: nil)
+    login_as(@vm_b)
+    request_second(player)
+    person = GfLicenseRequest.sole.consents.find_by(party: 'person')
+    file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4 test'), 'application/pdf', original_filename: 'z.pdf')
+    GfLicenseRequestFlow.class_eval do
+      alias_method :orig_decide_consent!, :decide_consent!
+      define_method(:decide_consent!) { |*| 'Entscheidung gescheitert.' }
+    end
+    begin
+      post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
+    ensure
+      GfLicenseRequestFlow.class_eval do
+        alias_method :decide_consent!, :orig_decide_consent!
+        remove_method :orig_decide_consent!
+      end
+    end
+    assert_response :unprocessable_entity
+    assert_not person.reload.document.attached?
+    assert_equal 'pending', person.status
+  end
+
+  test 'Kopie einer Lizenz: abgelehnt und wieder erteilt ohne Zweitlizenz-Antrag' do
+    player = member
+    original = lic(player, @team_a)
+    copy_team = create(:team, league: @vl, club: @club_a, name: 'Team A Fortführung')
+    player.licenses << original.except('id', 'gf_role').merge(
+      'id' => SecureRandom.uuid, 'team_id' => copy_team.id, License::COPIED_FROM_KEY => original['id'],
+      'history' => [{ 'license_status_id' => License::DENIED, 'created_at' => 1.day.ago.iso8601 }]
+    )
+    player.save!(validate: false)
+
+    login_as(@sbk)
+    approve(player, copy_team)
+    assert_response :success
+    assert_equal 0, GfLicenseRequest.count
+  end
+
+  test 'Vorabprüfung beim erneuten Beantragen nennt einen schon bestehenden Antrag' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    get "/api/v2/user/players/#{player.id}/gf_second_license_check",
+        params: { team_id: @team_b.id, license_id: lic(player, @team_b)['id'] }
+    assert response.parsed_body['request_exists']
+    get "/api/v2/user/players/#{player.id}/gf_second_license_check", params: { team_id: @team_b.id }
+    assert_nil response.parsed_body['request_exists']
   end
 end

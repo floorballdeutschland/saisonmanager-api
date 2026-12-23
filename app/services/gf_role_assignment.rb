@@ -64,11 +64,12 @@ class GfRoleAssignment
       return requested_role ? 'Die einzige Ligalizenz im Wettbewerb trägt keine Erst-/Zweitlizenz.' : nil
     end
 
-    # Mit Antrag ist das Kontingent schon bei seiner Erteilung geprüft und der
-    # Platz belegt (GfQuota#granted_request_entries); ohne Antrag prüft die
-    # Erteilung, solange der Ablauf an ist.
-    create_pair(license, others.first, requested_role, season_id, female,
-                quota_check: request.nil? && GfLicenseRequest.enabled?)
+    # Das Kontingent prüft die Erteilung, solange der Ablauf an ist, auch mit
+    # Antrag. Wen der Antrag schon zählt (GfQuota#granted_request_entries: neue
+    # Lizenz erteilt, bestehende beantragt), überspringt die Prüfung; lebt eine
+    # Lizenz nach Transfer oder Ablehnung wieder auf, wird neu geprüft
+    # (Review 23.12.2026).
+    create_pair(license, others.first, requested_role, season_id, female)
   end
 
   # --- Tausch und Erstzuordnung über die Spielermaske ---------------------------
@@ -377,9 +378,10 @@ class GfRoleAssignment
   end
 
   # Erstzuordnung oder Wiederherstellung nach Transfer. `quota_check`: Mit dem
-  # Zweitlizenz-Antrag (#1063) sperrt das Kontingent (§ 6.6) samt U19-Regel
-  # auch hier, etwa wenn die bestehende Lizenz nach der neuen erteilt wird oder
-  # nach einem Transfer (Review 23.12.2026). Admin ausgenommen.
+  # Zweitlizenz-Ablauf (#1063) sperrt das Kontingent (§ 6.6) samt U19-Regel
+  # auch hier, etwa nach einem Transfer. Wird die bestehende Lizenz eines
+  # erteilten Antrags erteilt, zählt die Person schon und die Prüfung lässt sie
+  # durch (GfQuota#blocked_reasons). Admin ausgenommen.
   def create_pair(license, other, requested_role, season_id, female, quota_check: GfLicenseRequest.enabled?)
     if quota_check && !admin?
       quota = GfLicenseRequestFlow.new(player, user:, ph:)

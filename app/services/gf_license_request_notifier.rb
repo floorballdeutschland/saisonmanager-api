@@ -50,27 +50,31 @@ class GfLicenseRequestNotifier
 
   # Anfrage an die Partei der Zustimmung; `to` ersetzt die hinterlegte Adresse
   # („Erneut senden“ mit geänderter Adresse). Vermerkt Zeitpunkt und Empfänger.
+  # true, wenn eine Mail eingereiht wurde.
   def self.ask(consent, to: nil)
     case consent.party
     when 'person'
       consent.update_columns(email: to) if to.present?
-      return if consent.email.blank?
+      return false if consent.email.blank?
 
       GfLicenseRequestMailer.person_consent(consent).deliver_later
       consent.mark_sent!(consent.email)
     when 'home_club', 'other_club'
       recipients = to.present? ? [to] : Array(consent.club&.notification_emails).compact_blank
-      return if recipients.empty?
+      return false if recipients.empty?
 
       GfLicenseRequestMailer.club_consent(consent, recipients).deliver_later
       consent.mark_sent!(recipients)
     when 'game_operation'
       recipient = to.presence || consent.game_operation&.state_association&.effective_sbk_email
-      return if recipient.blank?
+      return false if recipient.blank?
 
       GfLicenseRequestMailer.sbk_consent(consent, recipient).deliver_later
       consent.mark_sent!(recipient)
+    else
+      return false
     end
+    true
   end
 
   # Die SBKs erst fragen, wenn Person und Vereine zugestimmt haben; je
