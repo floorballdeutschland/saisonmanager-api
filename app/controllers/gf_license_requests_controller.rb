@@ -35,7 +35,13 @@ class GfLicenseRequestsController < ApplicationController
     end
 
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
-    render json: flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
+    result = flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
+    # Erneut beantragen (`license_id`): Hängt schon ein Antrag an der Lizenz,
+    # entsteht kein neuer; die Seite fragt dann nicht nach.
+    if params[:license_id].present? && GfLicenseRequest.for_license(player.id, params[:license_id].to_s)
+      result = result.merge(request_exists: true)
+    end
+    render json: result
   end
 
   # POST user/gf_license_requests/swap { player_id, license_id, team_id }

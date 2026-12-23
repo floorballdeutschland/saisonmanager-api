@@ -934,4 +934,15 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal 0, GfLicenseRequest.count
   end
+
+  test 'Vorabprüfung beim erneuten Beantragen nennt einen schon bestehenden Antrag' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    get "/api/v2/user/players/#{player.id}/gf_second_license_check",
+        params: { team_id: @team_b.id, license_id: lic(player, @team_b)['id'] }
+    assert response.parsed_body['request_exists']
+    get "/api/v2/user/players/#{player.id}/gf_second_license_check", params: { team_id: @team_b.id }
+    assert_nil response.parsed_body['request_exists']
+  end
 end

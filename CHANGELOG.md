@@ -51,6 +51,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
     - Rückzug über die Lizenzliste: Die SBK sieht bei offenem Antrag kein „zurückziehen“ (`can_withdraw`), der Versuch antwortet 422 statt 403. Eine Reaktivierung mit offenem Antrag geht wie sonst kostenfrei zurück auf „ungültig wg. Transfer“, der Antrag schließt mit.
     - Wiedereinstellen und Rückzug prüfen den Status nach der Sperre erneut (kein Rückzug einer eben erteilten Lizenz, kein zweites Wiedereinstellen per Doppelklick).
     - Upload der Zustimmung unter Sperre; scheitert die Entscheidung, rollt das Anhängen zurück, ein zweiter Upload ersetzt den Beleg nicht.
+    - `gf_second_license_check` mit `license_id` (erneut beantragen) meldet `request_exists`, wenn an der Lizenz schon ein Antrag hängt. CORS gibt `content-disposition` frei (Dateiname beim Download).
 - **Altersgrenzen je Altersklasse (#1064)**:
   - Neue Tabelle `age_classes` (versioniert): je Altersklasse (erstes Wort von `leagues.age_group`, z. B. U19, Herren, Ü30) Art (Höchstalter „geboren ab“, Mindestalter „geboren bis“, keine), Jahre, Bezugstag und Overage für Spielerinnen. Vorgabe: U-Klassen Höchstalter mit (n − 1) Jahren (U19 2026/27 → geboren ab 01.01.2008), Herren/Damen/Ü30 ohne Grenze.
   - Ab der Saison `settings.age_classes_from_season` (leer = noch nicht) übernehmen Ligen Stichtag, Richtung und Overage aus der Altersklasse; ältere Saisons behalten ihre Werte. `age_eligible?` liest weiter die Werte an der Liga.
