@@ -399,15 +399,16 @@ class License < ApplicationRecord
   # Antragszeitpunkt einer Lizenz (api#1062): Daran hängen alle Fristen, weil der
   # Antragsteller nur den Antrag beeinflusst, nicht den Zeitpunkt der Genehmigung.
   #
-  # Maßgeblich ist der jüngste `beantragt`-Eintrag, der einen neuen Antrag
-  # darstellt:
-  #   - ein unmarkierter Eintrag (neuer Antrag über request_license),
-  #   - eine Reaktivierung (REACTIVATION_KEY),
-  #   - „erneut beantragt" (REAPPLIED_KEY).
+  # Maßgeblich ist die erste Beantragung (Festlegung 23.12.2026, für alle
+  # Fristen): der früheste `beantragt`-Eintrag, der einen Antrag darstellt
+  # (unmarkiert oder „erneut beantragt", REAPPLIED_KEY). „Erneut beantragt"
+  # nach Ablehnung oder Rückzug verschiebt den Zeitpunkt also nicht.
+  # Einzige Ausnahme ist die Reaktivierung einer Lizenz „ungültig wg.
+  # Transfer" (REACTIVATION_KEY): ein neuer Antrag beim neuen Verein, dort
+  # zählt die jüngste Reaktivierung.
   # Ein Eintrag mit REVOKED_REJECTION_KEY ohne REAPPLIED_KEY ist eine Korrektur
   # (Zurücksetzen „erteilt → beantragt", Widerruf einer Ablehnung, Ende einer
-  # Sperre) und behält den ursprünglichen Antrag. Für den Bestand vor #1062 gilt
-  # damit im Zweifel der ursprüngliche Antrag.
+  # Sperre) und kein Antrag.
   #
   # Ohne solchen Eintrag (vom Admin direkt angelegte Lizenz, Altbestand) zählt
   # der früheste Verlaufseintrag, also die Anlage. Eine Kopie aus einer
@@ -423,11 +424,11 @@ class License < ApplicationRecord
     return application_time(source, licenses:, seen: (seen || []) + [license['id']]) if source
 
     history = Array(license['history']).select { |h| h.is_a?(Hash) }
-    applications = history.select do |h|
-      h['license_status_id'].to_i == REQUESTED &&
-        (!h[REVOKED_REJECTION_KEY] || h[REAPPLIED_KEY] || h[REACTIVATION_KEY])
-    end
-    entry = applications.max_by { |h| LicenseEffectiveStatus.sort_key(h) } ||
+    requested = history.select { |h| h['license_status_id'].to_i == REQUESTED }
+    reactivation = requested.select { |h| h[REACTIVATION_KEY] }.max_by { |h| LicenseEffectiveStatus.sort_key(h) }
+    applications = requested.select { |h| !h[REVOKED_REJECTION_KEY] || h[REAPPLIED_KEY] }
+    entry = reactivation ||
+            applications.min_by { |h| LicenseEffectiveStatus.sort_key(h) } ||
             history.min_by { |h| LicenseEffectiveStatus.sort_key(h) }
     entry && LicenseEffectiveStatus.parse_time(entry['created_at'])
   end

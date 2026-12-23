@@ -381,8 +381,9 @@ class League < ApplicationRecord
   end
 
   # Wer die Liga-Kennung (division_key, api#891) pflegen darf: Admin und die
-  # SBK des FD-Spielbetriebs (`national`) bzw. eine globale SBK.
-  def self.division_key_editor?(user)
+  # SBK des Spielbetriebs der Liga (FD wie LV), eine globale SBK für alle.
+  # Ohne Spielbetrieb (Recht für die Maske): jede SBK.
+  def self.division_key_editor?(user, game_operation_id = nil)
     return false if user.blank?
 
     ph = user.permission_hash
@@ -390,8 +391,9 @@ class League < ApplicationRecord
 
     sbk = Array(ph[:sbk]).flatten.map(&:to_i)
     return false if sbk.empty?
+    return true if sbk.include?(0) || game_operation_id.nil?
 
-    sbk.include?(0) || GameOperation.where(id: sbk, national: true).exists?
+    sbk.include?(game_operation_id.to_i)
   end
 
   # Mannschaften kostenfreier Ligen der Saison mit dem Namen der Liga, für die
