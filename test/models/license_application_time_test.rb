@@ -1,7 +1,8 @@
 require 'test_helper'
 
 # Antragszeitpunkt einer Lizenz (api#1062): Korrekturen behalten den
-# ursprünglichen Antrag, neue Anträge setzen einen neuen.
+# ursprünglichen Antrag; es zählt die erste Beantragung, nur die Reaktivierung
+# nach Transfer setzt einen neuen Antrag.
 class LicenseApplicationTimeTest < ActiveSupport::TestCase
   def entry(status, at, **flags)
     { 'license_status_id' => status, 'created_at' => at }.merge(flags.transform_keys(&:to_s))
@@ -25,10 +26,15 @@ class LicenseApplicationTimeTest < ActiveSupport::TestCase
     assert_equal Time.zone.parse(A), License.application_time(lic)
   end
 
-  test 'erneut beantragt und Reaktivierung setzen einen neuen Antragszeitpunkt' do
+  # Festlegung 23.12.2026: Für alle Fristen zählt die erste Beantragung.
+  test 'erneut beantragt behält die erste Beantragung, die Reaktivierung nach Transfer setzt einen neuen Antrag' do
     erneut = license(entry(License::REQUESTED, A), entry(License::WITHDRAWN, '2027-02-01T10:00:00Z'),
                      entry(License::REQUESTED, B, revoked_rejection: true, reapplied: true))
-    assert_equal Time.zone.parse(B), License.application_time(erneut)
+    assert_equal Time.zone.parse(A), License.application_time(erneut)
+
+    nur_erneut = license(entry(License::APPROVED, A), entry(License::DELETED, '2027-02-01T10:00:00Z'),
+                         entry(License::REQUESTED, B, revoked_rejection: true, reapplied: true))
+    assert_equal Time.zone.parse(B), License.application_time(nur_erneut), 'Admin-Anlage ohne Antrag: erneuter Antrag zählt'
 
     reaktiviert = license(entry(License::REQUESTED, A), entry(License::APPROVED, '2027-01-11T10:00:00Z'),
                           entry(License::REQUESTED, B, reactivation: true))

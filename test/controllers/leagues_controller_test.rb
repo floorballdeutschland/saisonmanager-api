@@ -431,6 +431,21 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     assert_equal Date.new(2013, 1, 1), copy.female_overage_deadline
   end
 
+  test 'admin_copy: Ausnahme von der Altersklasse wandert mit Begründung mit (#1064)' do
+    create(:setting)
+    source = create(:league, :previous_season, game_operation: create(:game_operation), age_group: 'U19 Junioren',
+                                               deadline: Date.new(2006, 9, 1), age_limit_override: true,
+                                               age_limit_override_reason: 'Sonderregel des LV')
+    login_as create(:user, :admin)
+
+    post "/api/v2/admin/leagues/#{source.id}/copy", as: :json
+    assert_response :created
+    copy = League.find(response.parsed_body['id'])
+    assert copy.age_limit_override
+    assert_equal 'Sonderregel des LV', copy.age_limit_override_reason
+    assert_equal Date.new(2007, 9, 1), copy.deadline
+  end
+
   test 'admin_copy: include_teams kopiert Teams mit approved=false; nil-deadline bleibt nil' do
     create(:setting)
     go = create(:game_operation)

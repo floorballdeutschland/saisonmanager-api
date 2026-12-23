@@ -118,6 +118,15 @@ class ReleaseSeasonSwitchTest < ActiveSupport::TestCase
     end
   end
 
+  test 'im Juli beantragt, im August erteilt: gehört zur Saison des Antrags' do
+    travel_to Time.zone.local(2026, 8, 5, 12) do
+      keys = TransferRequest.secondary_club_validity(requested_at: Time.zone.local(2026, 7, 25, 12))
+      assert_equal 18, keys[Player::RELEASE_SEASON_KEY]
+      assert_equal formal_end, keys['valid_until']
+      assert_nil Player.effective_valid_until(keys), 'gilt bis zum Saisonwechsel'
+    end
+  end
+
   test 'kommende Saison noch nicht angelegt: nur das Datum' do
     @setting.update!(seasons: @setting.seasons.except('19'))
     Setting.flush_current_cache

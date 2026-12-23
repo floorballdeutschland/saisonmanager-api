@@ -14,6 +14,8 @@ module SettingDeadlineCutoffs
 
     # "3-23:59" → "Mi 23:59 Uhr"
     def weekday_time_value_text(value)
+      return 'bis Spielbeginn' if value.to_s == Setting::UNTIL_GAME_START
+
       weekday, time = value.to_s.split('-')
       "#{WEEKDAY_NAMES[weekday.to_i - 1]} #{time} Uhr"
     end
