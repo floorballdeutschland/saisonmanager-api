@@ -95,19 +95,30 @@ class PlayersGfLimitsTest < ActionDispatch::IntegrationTest
   test 'Erst- und Zweitlizenz nicht in derselben Liga, Staffeln über die Liga-Kennung' do
     staffel_a = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'vl',
                                 division_key: 'VL Nord')
-    staffel_b = create(:league, game_operation: create(:game_operation), league_modus: 'league',
+    staffel_b = create(:league, game_operation: @go, league_modus: 'league',
                                 league_class_id: 'vl', division_key: 'vl nord')
     t_a = create(:team, league: staffel_a, club: @club)
     t_b = create(:team, league: staffel_b, club: @club)
     player = member(with_licenses: [{ team: t_a }, { team: t_b, status: License::REQUESTED }])
 
-    login_as(@admin)
-    # Admin übergeht die Prüfung; die SBK nicht.
-    sbk_b = create(:user, :sbk_scoped, game_operation_id: staffel_b.game_operation_id)
-    login_as(sbk_b)
+    login_as(@sbk)
     approve(player, t_b, gf_role: 'zweitlizenz')
     assert_response :unprocessable_entity
     assert_match(/derselben Liga/, response.parsed_body['message'])
+  end
+
+  test 'dieselbe Kennung in zwei Spielbetrieben sind zwei Ligen' do
+    go_b = create(:game_operation)
+    vl_a = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'vl', division_key: 'vl-herren')
+    vl_b = create(:league, game_operation: go_b, league_modus: 'league', league_class_id: 'vl', division_key: 'vl-herren')
+    assert_not_equal vl_a.division_identity, vl_b.division_identity
+    t_a = create(:team, league: vl_a, club: @club)
+    t_b = create(:team, league: vl_b, club: @club)
+    player = member(with_licenses: [{ team: t_a }, { team: t_b, status: License::REQUESTED }])
+
+    login_as(create(:user, :sbk_scoped, game_operation_id: go_b.id))
+    approve(player, t_b, gf_role: 'zweitlizenz')
+    assert_no_match(/derselben Liga/, response.parsed_body['message'].to_s)
   end
 
   test 'zwei Mannschaften derselben Liga ohne Kennung sind dieselbe Liga' do
@@ -127,13 +138,18 @@ class PlayersGfLimitsTest < ActionDispatch::IntegrationTest
     assert_match(/§ 6.3.c/, response.parsed_body['message'])
   end
 
-  test 'Liga-Kennung pflegen nur Admin und SBK FD' do
+  test 'Liga-Kennung pflegen Admin und die SBK des Spielbetriebs der Liga' do
+    other_sbk = create(:user, :sbk_scoped, game_operation_id: create(:game_operation).id)
+    assert_not League.division_key_editor?(other_sbk, @vl.game_operation_id)
+    assert League.division_key_editor?(other_sbk)
+    assert_not League.division_key_editor?(@vm)
+
     login_as(@sbk)
     post '/api/v2/admin/leagues', params: { id: @vl.id, league: { division_key: 'X' } }, as: :json
-    assert_nil @vl.reload.division_key
+    assert_equal 'X', @vl.reload.division_key
 
     login_as(@admin)
-    post '/api/v2/admin/leagues', params: { id: @vl.id, league: { division_key: 'X' } }, as: :json
-    assert_equal 'X', @vl.reload.division_key
+    post '/api/v2/admin/leagues', params: { id: @vl.id, league: { division_key: 'Y' } }, as: :json
+    assert_equal 'Y', @vl.reload.division_key
   end
 end

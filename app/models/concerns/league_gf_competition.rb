@@ -49,7 +49,9 @@ module LeagueGfCompetition
   # Liga im Sinne der SPO: Staffeln derselben Liga tragen dieselbe Kennung,
   # ohne Kennung ist der Datensatz eine eigene Liga (api#891 Abschnitt 6).
   def division_identity
-    division_key.present? ? "key:#{season_id}:#{division_key.strip.downcase}" : "league:#{id}"
+    # Staffeln einer Liga liegen immer im selben Spielbetrieb: Dieselbe Kennung
+    # in zwei Spielbetrieben (z. B. „vl-herren-gf“ in zwei LV) sind zwei Ligen.
+    division_key.present? ? "key:#{season_id}:#{game_operation_id}:#{division_key.strip.downcase}" : "league:#{id}"
   end
 
   # Reine Pokalliga im GF-Erwachsenenbereich (FD-Pokal Herren/Damen).

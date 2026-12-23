@@ -61,7 +61,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Prüfungen nach § 6.2 / § 6.3 / § 4.2 LZO beim Antrag und bei der Erteilung (#891), Admin darf übergehen:
   - höchstens zwei erteilte GF-Erwachsenenlizenzen (Herren und Damen zusammen, Ligenwettbewerb und reine Pokal-Mannschaften; ohne Kopien, DM, Trophy und Lizenzen mit Ausnahme),
   - höchstens eine reine Pokal-Mannschaft je Pokal,
-  - Erst- und Zweitlizenz nicht in derselben Liga: neue Liga-Kennung `leagues.division_key` für Staffeln derselben Liga (auch über Spielbetriebe), gepflegt von Admin und SBK FD, wandert beim Kopieren mit; ohne Kennung ist jeder Liga-Datensatz eine eigene Liga,
+  - Erst- und Zweitlizenz nicht in derselben Liga: neue Liga-Kennung `leagues.division_key` für Staffeln derselben Liga (gilt innerhalb des Spielbetriebs der Liga, FD wie LV), gepflegt von Admin und der SBK des Spielbetriebs, wandert beim Kopieren mit; ohne Kennung ist jeder Liga-Datensatz eine eigene Liga,
   - eine Spielerin hat im Herren-Großfeld keine Zweitlizenz (§ 6.3.c).
 - Spielberechtigung je Liga (#892, #891 Abschnitt 9). Der gespeicherte Status bleibt, die Zeile trägt `playability` mit Kennung und Hinweis. Das gilt in Lizenzlisten der Ligen, im öffentlichen Lizenzlink, im Spielsekretariat, im Kader mit `game_id` und als Warnung bei der Aufstellung:
   - FD-Pokal: genau ein Team, die reine Pokal-Mannschaft vor der Erstlizenz bzw. der einzigen Ligalizenz, nie mit Zweitlizenz.
@@ -73,7 +73,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - `rake gf:bestandsabgleich SEASON=… USER_ID=… [APPLY=1]` gleicht den Bestand nach dem Deployment ab, ohne Mails. Es bildet Paare aus Erst- und Zweitlizenz und übernimmt dabei die Tausche, korrigiert Schein-Tausche, entfernt Rollen außerhalb des Ligenwettbewerbs und wandelt um, auch für die Fälle im FD-Pokal Damen. Danach meldet es Auffälliges. Der Probelauf wird zurückgerollt.
   - `rake leagues:suggest_division_keys` schlägt Liga-Kennungen für Staffeln vor.
   - `scripts/gf_vorab_pruefung.rb` ist der Prüflauf vor dem Deployment.
-- Neues Recht `league_division_key` (Admin und SBK FD) blendet in der Ligamaske die Liga-Kennung ein (#891).
+- Neues Recht `league_division_key` (Admin und SBK) blendet in der Ligamaske die Liga-Kennung ein (#891).
 - Die Erteilung sperrt den Spieler (`lock!`), damit sich zwei gleichzeitige Entscheidungen nicht überschreiben (#891).
 - Ändern sich Altersklasse, Feldgröße, Modus oder Fortführung einer Liga bzw. Hauptliga oder Pokalligen einer Mannschaft, werden die Rollen der betroffenen Lizenzen ohne Mails neu abgeglichen (#891).
 - Kopien in Fortführungen (#891 Abschnitt 7):
