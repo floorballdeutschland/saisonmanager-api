@@ -13,20 +13,25 @@ module Admin
       render json: visible.map { |r| request_json(r) }
     end
 
-    # POST admin/gf_license_consents/:id/decide { given, reason }
+    # POST admin/gf_license_consents/:id/decide { given, reason, free_of_charge }
+    # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent.
     def decide
       consent = GfLicenseConsent.find(params[:id])
       return forbidden unless consent.party == 'game_operation' && go_permitted?(consent.game_operation_id)
 
-      error = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: current_user, ph:)
-                                  .decide_consent!(consent, ActiveModel::Type::Boolean.new.cast(params[:given]),
-                                                   reason: params[:reason])
+      request = consent.gf_license_request
+      flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
+      free = free_of_charge?
+      return forbidden_free if free && !flow.free_rejection_allowed?(request)
+
+      error = flow.decide_consent!(consent, ActiveModel::Type::Boolean.new.cast(params[:given]),
+                                   reason: params[:reason], free:)
       return render json: { message: error }, status: :unprocessable_entity if error
 
-      render json: request_json(consent.gf_license_request.reload)
+      render json: request_json(request.reload)
     end
 
-    # POST admin/gf_license_requests/:id/close { reason } – nur Admin.
+    # POST admin/gf_license_requests/:id/close { reason, free_of_charge } – nur Admin.
     def close
       return forbidden if ph[:admin].blank?
 
@@ -35,9 +40,38 @@ module Admin
       return render json: { message: 'Bitte einen Grund angeben.' }, status: :unprocessable_entity if params[:reason].blank?
 
       flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
-      ActiveRecord::Base.transaction { flow.refuse!(request, "FD-Administration: #{params[:reason]}") }
+      ActiveRecord::Base.transaction do
+        flow.refuse!(request, "FD-Administration: #{params[:reason]}", free: free_of_charge?)
+      end
       GfLicenseRequestNotifier.closed(request.reload)
       render json: request_json(request)
+    end
+
+    # POST admin/gf_license_consents/:id/resend { email } – Anfrage erneut
+    # senden, wahlweise an eine andere Adresse. Admin und die SBK, die die
+    # Lizenz erteilt (beim Tausch: eine der beiden). Bei der Person wird ein
+    # neuer Link erzeugt, der alte gilt nicht mehr; ohne Adresse gilt die
+    # aktuelle aus dem Profil.
+    def resend
+      consent = GfLicenseConsent.find(params[:id])
+      request = consent.gf_license_request
+      return forbidden unless may_resend?(request)
+      unless request.open? && consent.status == 'pending'
+        return render json: { message: 'Diese Zustimmung ist nicht mehr offen.' }, status: :unprocessable_entity
+      end
+
+      email = params[:email].to_s.strip.presence
+      if email && !email.match?(URI::MailTo::EMAIL_REGEXP)
+        return render json: { message: 'Bitte eine gültige E-Mail-Adresse angeben.' }, status: :unprocessable_entity
+      end
+
+      email ||= GfLicenseRequestFlow.new(request.player, user: current_user, ph:).person_email_on_file if
+        consent.party == 'person'
+      GfLicenseRequestNotifier.ask(consent, to: email)
+      return render json: { message: 'Keine Empfängeradresse vorhanden.' }, status: :unprocessable_entity if
+        consent.reload.last_sent_at.nil?
+
+      render json: request_json(request.reload)
     end
 
     private
@@ -48,6 +82,23 @@ module Admin
 
     def forbidden
       render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+
+    def forbidden_free
+      render json: { message: 'Kostenfrei ablehnen darf die SBK nur bei vollem Kontingent.' }, status: :forbidden
+    end
+
+    def free_of_charge?
+      [true, 'true'].include?(params[:free_of_charge])
+    end
+
+    # Erteilende SBK: Spielbetrieb der neuen Lizenz, beim Tausch einer der
+    # beiden Mannschaften.
+    def may_resend?(request)
+      return true if ph[:admin].present?
+
+      team_ids = request.swap? ? [request.team_id, request.existing_team_id] : [request.team_id]
+      Team.includes(:league).where(id: team_ids.compact).any? { |t| go_permitted?(t.league&.game_operation_id) }
     end
 
     def go_permitted?(go_id)
@@ -68,11 +119,15 @@ module Admin
     end
 
     def request_json(request)
+      resend_allowed = may_resend?(request)
       request.as_summary_json.merge(
+        free_rejection_allowed: request.open? &&
+          GfLicenseRequestFlow.new(request.player, user: current_user, ph:).free_rejection_allowed?(request),
         consents: request.consents.sort_by(&:id).map do |c|
           c.as_summary_json.merge(
             may_decide: c.status == 'pending' && c.party == 'game_operation' && go_permitted?(c.game_operation_id) &&
-                        request.club_consents_complete?
+                        request.club_consents_complete?,
+            may_resend: c.status == 'pending' && request.open? && resend_allowed
           )
         end,
         may_close: ph[:admin].present? && request.open?

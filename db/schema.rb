@@ -500,6 +500,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_120000) do
     t.datetime "decided_at"
     t.integer "decided_by"
     t.string "reason"
+    t.datetime "last_sent_at"
+    t.string "last_sent_to"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["gf_license_request_id"], name: "index_gf_license_consents_on_gf_license_request_id"
@@ -563,7 +565,6 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_120000) do
     t.bigint "gf_license_pair_id"
     t.integer "requesting_club_id"
     t.integer "requested_by"
-    t.datetime "expires_at"
     t.datetime "decided_at"
     t.integer "decided_by"
     t.string "decision_reason"

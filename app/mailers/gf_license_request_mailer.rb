@@ -29,7 +29,7 @@ class GfLicenseRequestMailer < ApplicationMailer
   end
 
   # An den antragstellenden Verein: Antrag beendet (erteilt, abgelehnt,
-  # verfallen, getauscht).
+  # zurückgezogen, getauscht).
   def request_closed(request, recipients)
     setup(request)
     templated_mail(to: recipients, placeholders: placeholders.merge(status: @status_label))

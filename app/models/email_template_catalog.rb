@@ -965,7 +965,7 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
       mailer_class: 'GfLicenseRequestMailer',
       action_name: 'request_closed',
       description: 'Zweitlizenz-/Tauschantrag (#1063): An den antragstellenden Verein, wenn der Antrag ' \
-                   'endet (erteilt, abgelehnt, verfallen, getauscht).',
+                   'endet (erteilt, abgelehnt, zurückgezogen, getauscht).',
       default_subject: '{{kind}} {{status}}: {{player_name}}',
       default_from: nil,
       default_reply_to: nil,

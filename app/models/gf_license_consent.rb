@@ -57,8 +57,14 @@ class GfLicenseConsent < ApplicationRecord
             reason: reason.presence, token_digest: nil)
   end
 
+  # Versand der Anfrage vermerken (#1063, „Erneut senden“).
+  def mark_sent!(to)
+    update_columns(last_sent_at: Time.current, last_sent_to: Array(to).compact_blank.join(', ').presence)
+  end
+
   def as_summary_json
     { id:, party:, label:, club_id:, game_operation_id:, status:, via:, decided_at: decided_at&.iso8601, reason:,
-      email_present: email.present?, document: document.attached? }
+      email_present: email.present?, document: document.attached?, last_sent_at: last_sent_at&.iso8601,
+      last_sent_to: }
   end
 end

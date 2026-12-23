@@ -2,16 +2,45 @@
 # den antragstellenden Verein über das Ende informieren.
 class GfLicenseRequestNotifier
   def self.created(request)
+    remember_express(request)
     request.consents.each { |consent| ask(consent) unless consent.party == 'game_operation' }
     ask_sbks(request)
+    express_ready(request)
   end
 
   def self.after_consent(request)
     if request.open?
       ask_sbks(request)
+      express_ready(request)
     else
       closed(request)
     end
+  end
+
+  # Expresslizenz beim Zweitlizenz-Antrag: Die Liga, deren Verband die
+  # Eilbearbeitung leistet, beim Antrag merken (das Expressfenster kann sich
+  # bis zu den Zustimmungen schließen) ...
+  def self.remember_express(request)
+    # Frisch laden: Die Zuordnung hält den Spieler von vor dem Speichern.
+    license = Player.find_by(id: request.player_id)&.license_by_id(request.license_id)
+    return unless request.second_license? && license && license['express'].present?
+
+    league = Team.find_by(id: license['team_id'])&.express_license_league
+    request.update_columns(data: request.data.merge('express_league_id' => league.id)) if league
+  end
+
+  # ... und die SBK erst benachrichtigen, wenn der Antrag bei ihr liegt (alle
+  # Zustimmungen da), einmal.
+  def self.express_ready(request)
+    league_id = request.data['express_league_id']
+    return unless league_id && request.status == 'ready' && !request.data['express_notified']
+
+    player = Player.find_by(id: request.player_id)
+    license = player&.license_by_id(request.license_id)
+    team = Team.find_by(id: license&.dig('team_id'))
+    league = League.find_by(id: league_id)
+    PlayerMailer.express_license_requested(player, team, league).deliver_later if team && league
+    request.update_columns(data: request.data.merge('express_notified' => true))
   end
 
   def self.closed(request)
@@ -19,16 +48,28 @@ class GfLicenseRequestNotifier
     GfLicenseRequestMailer.request_closed(request, to).deliver_later if to.any?
   end
 
-  def self.ask(consent)
+  # Anfrage an die Partei der Zustimmung; `to` ersetzt die hinterlegte Adresse
+  # („Erneut senden“ mit geänderter Adresse). Vermerkt Zeitpunkt und Empfänger.
+  def self.ask(consent, to: nil)
     case consent.party
     when 'person'
-      GfLicenseRequestMailer.person_consent(consent).deliver_later if consent.email.present?
+      consent.update_columns(email: to) if to.present?
+      return if consent.email.blank?
+
+      GfLicenseRequestMailer.person_consent(consent).deliver_later
+      consent.mark_sent!(consent.email)
     when 'home_club', 'other_club'
-      to = Array(consent.club&.notification_emails).compact_blank
-      GfLicenseRequestMailer.club_consent(consent, to).deliver_later if to.any?
+      recipients = to.present? ? [to] : Array(consent.club&.notification_emails).compact_blank
+      return if recipients.empty?
+
+      GfLicenseRequestMailer.club_consent(consent, recipients).deliver_later
+      consent.mark_sent!(recipients)
     when 'game_operation'
-      to = consent.game_operation&.state_association&.effective_sbk_email
-      GfLicenseRequestMailer.sbk_consent(consent, to).deliver_later if to.present?
+      recipient = to.presence || consent.game_operation&.state_association&.effective_sbk_email
+      return if recipient.blank?
+
+      GfLicenseRequestMailer.sbk_consent(consent, recipient).deliver_later
+      consent.mark_sent!(recipient)
     end
   end
 

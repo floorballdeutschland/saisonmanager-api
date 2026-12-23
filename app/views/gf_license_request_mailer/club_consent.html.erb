@@ -10,7 +10,6 @@
   <% if @request.second_license? %>
     <li>Neue Lizenz als <%= @request.requested_role == 'erstlizenz' ? 'Erstlizenz' : 'Zweitlizenz' %>: <%= @request.team&.name %></li>
   <% end %>
-  <li>Verfällt ohne Zustimmung am: <%= @request.expires_at&.in_time_zone('Europe/Berlin')&.strftime('%d.%m.%Y') %></li>
 </ul>
 
 <p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“.</p>

@@ -292,7 +292,7 @@ class PlayersController < ApplicationController
     when :ok
       # express_league, nicht league: die Erlaubnis kann aus einer Pokal-Liga
       # stammen, deren Verband dann auch den Antrag erhält.
-      PlayerMailer.express_license_requested(player, team, express_league).deliver_later if express_league
+      PlayerMailer.express_license_requested(player, team, express_league).deliver_later if gf_express_mail_now?(express_league)
       # Art. 13 DSGVO: Die gesetzliche Vertretung erfährt von der Verarbeitung,
       # sobald der Verein ihre Adresse angibt. Maßgeblich ist die Liga, die die
       # Zustimmung verlangt, und das muss nicht team.league sein: `team.leagues`
@@ -362,7 +362,7 @@ class PlayersController < ApplicationController
       # (Formular). Der Typ-Caster laese jeden unbekannten Text als Ja.
       free_of_charge = [true, 'true'].include?(params[:free_of_charge])
       return render json: { message: 'Kostenfrei ablehnen darf nur ein Admin.' }, status: :forbidden if
-        free_of_charge && ph[:admin].blank?
+        gf_free_rejection_forbidden?(free_of_charge, player, license)
 
       blocked = License.change_blocked_reason(license, params[:license_status_id].to_i, params[:reason],
                                               free_of_charge:)

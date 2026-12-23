@@ -191,7 +191,9 @@ class GfRoleAssignment
 
     role = request.role_for(license_id(license))
     { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
-      gf_request: request.as_summary_json.slice(:id, :kind, :status, :status_label, :requested_role, :consents) }
+      gf_request: request.as_summary_json.slice(:id, :kind, :status, :status_label, :requested_role, :consents),
+      # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent.
+      gf_free_rejection_allowed: GfLicenseRequestFlow.new(player, user:, ph:).free_rejection_allowed?(request) }
   end
 
   # Korrektur (#1061): Frist, Grund einer Sperre, nächstes Spiel und der Verlauf
@@ -314,7 +316,7 @@ class GfRoleAssignment
     end
 
     flow = GfLicenseRequestFlow.new(player, user:, ph:)
-    flow.quota_reasons(request.team, request.existing_team, request.season_id, exclude_request_id: request.id).first
+    flow.quota_reasons(request.team, request.existing_team, request.season_id).first
   end
 
   def close_second_license_request(request, license)
