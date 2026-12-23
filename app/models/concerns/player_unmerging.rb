@@ -121,7 +121,7 @@ module PlayerUnmerging
         master.updated_by = user_id
         master.save!(validate: false)
 
-        _unmerge_gf_records!(master, own_license_ids, user_id)
+        ended_gf_requests = _unmerge_gf_records!(master, own_license_ids, user_id)
         bilanz[:documents], bilanz[:documents_manual] = _restore_license_documents(master, own_license_ids)
         bilanz[:manual] = _associations_needing_review(master)
         bilanz[:fields] = _fields_possibly_copied_to(master)
@@ -136,6 +136,9 @@ module PlayerUnmerging
         # reactivate! oeffnet die vom Merge geschlossene Zugehoerigkeit der Dublette. Die
         # Lizenzeintraege des Merges popt es nicht, das ist eine Zeile darueber passiert.
         reactivate!
+        # Erst nach dem Zurücknehmen der Merge-Einträge: Die Lizenz eines beim
+        # Trennen beendeten Antrags endet wie beim Rückzug.
+        ended_gf_requests.each { |request| gf_end_request_license!(request, user_id) }
 
         offen_nachher = _merge_closed_membership_club_ids(stamp_at, stamp_by)
         bilanz[:reopened_self] = offen_vorher.size - offen_nachher.size
@@ -717,7 +720,9 @@ module PlayerUnmerging
   # (Review 23.12.2026). Gehören beide Lizenzen der Dublette, wandern sie
   # zurück; verbindet ein Paar oder Antrag Lizenzen beider Profile, war es ein
   # Irrtum des Merges: Das Paar löst sich ohne Zählung auf, der Antrag endet.
+  # Gibt die beendeten Anträge zurück, deren neue Lizenz bei der Dublette liegt.
   def _unmerge_gf_records!(master, own_license_ids, user_id)
+    ended = []
     own = own_license_ids.map(&:to_s).to_set
     GfLicensePair.where(player_id: master.id).find_each do |pair|
       mine = pair.license_ids.map { |lid| own.include?(lid.to_s) }
@@ -738,7 +743,9 @@ module PlayerUnmerging
         request.update!(player_id: id)
       elsif request.open?
         request.close!('withdrawn', by: user_id, reason: 'Profile getrennt')
+        own.include?(request.license_id.to_s) ? ended << request : master.gf_end_request_license!(request, user_id)
       end
     end
+    ended
   end
 end

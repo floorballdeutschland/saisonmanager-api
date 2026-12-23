@@ -27,7 +27,7 @@ namespace :licenses do
     main_of = teams.to_h { |t| [t.id, t.main_round_team&.id] }.reject { |id, main| main.nil? || main == id }
     puts "#{apply ? '' : '[PROBELAUF] '}Saison #{season}: #{main_of.size} Fortführungsteams"
 
-    mark = lambda do |licenses|
+    mark = lambda do |licenses, skipped = nil|
       found = []
       licenses.each do |l|
         next unless l.is_a?(Hash) && l['season_id'].to_s == season && l[License::COPIED_FROM_KEY].blank?
@@ -35,11 +35,21 @@ namespace :licenses do
         main_id = main_of[l['team_id'].to_i]
         next unless main_id
 
-        source = licenses.find do |s|
+        # Quelle nur eine erteilte Hauptrundenlizenz (die jüngste): Einer
+        # abgelehnten oder beantragten folgte die Kopie beim nächsten Speichern
+        # in deren Status (PlayerLicenseCopies). Ohne erteilte Quelle bleibt
+        # die Lizenz eigene und wird gemeldet.
+        source = licenses.reverse.find do |s|
           s.is_a?(Hash) && s['team_id'].to_i == main_id && s['season_id'].to_s == season &&
-            s[License::COPIED_FROM_KEY].blank?
+            s[License::COPIED_FROM_KEY].blank? && Player.license_entry_id(s) &&
+            LicenseEffectiveStatus.base_status_id(s) == License::APPROVED
         end
-        next unless source && Player.license_entry_id(source)
+        unless source
+          if licenses.any? { |s| s.is_a?(Hash) && s['team_id'].to_i == main_id && s['season_id'].to_s == season }
+            skipped&.<<(l)
+          end
+          next
+        end
 
         l[License::COPIED_FROM_KEY] = Player.license_entry_id(source).to_s
         found << [l, source]
@@ -51,7 +61,10 @@ namespace :licenses do
     examples = []
     scope = main_of.empty? ? Player.none : Player.where.not(licenses: nil)
     scope.find_each do |player|
-      found = mark.call(Array(player.licenses).deep_dup)
+      skipped = []
+      found = mark.call(Array(player.licenses).deep_dup, skipped)
+      skipped.each { |l| examples << "Spieler #{player.id}: Team #{l['team_id']} übersprungen (keine erteilte Hauptrundenlizenz)" }
+      counts[:skipped] += skipped.size
       next if found.empty?
 
       counts[:players] += 1
@@ -69,7 +82,8 @@ namespace :licenses do
       end
     end
 
-    puts "Profile: #{counts[:players]}, Kopien: #{counts[:copies]}, davon schon einmal erteilt: #{counts[:billed]}"
+    puts "Profile: #{counts[:players]}, Kopien: #{counts[:copies]}, davon schon einmal erteilt: #{counts[:billed]}, " \
+         "übersprungen: #{counts[:skipped]}"
     examples.first(40).each { |e| puts "  #{e}" }
     puts 'Nichts geschrieben. Zum Schreiben APPLY=1 setzen.' unless apply
   end

@@ -1168,4 +1168,45 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     get "/api/v2/user/teams/#{youth_team.id}/gf_quota"
     assert_equal false, response.parsed_body['may_view']
   end
+
+  test 'Zusammenführen: offener Antrag der Dublette endet, ihre neue Lizenz wird zurückgezogen' do
+    master = member
+    dup = member
+    login_as(@vm_b)
+    request_second(master)
+    request_second(dup)
+    master_request, dup_request = GfLicenseRequest.order(:id).to_a
+    dup_lic_id = lic(dup, @team_b)['id']
+    # Unterschiedliche Teams, damit die Lizenz der Dublette eigenständig bleibt.
+    team_c = create(:team, league: @vl, club: @club_b, name: 'Team C')
+    dup.licenses.find { |l| l['id'] == dup_lic_id }['team_id'] = team_c.id
+    dup.save!(validate: false)
+
+    dup.reload.merge_into!(master.reload, @admin.id)
+    assert_equal 'withdrawn', dup_request.reload.status
+    assert_equal 'pending_consents', master_request.reload.status
+    moved = master.reload.licenses.find { |l| l['id'] == dup_lic_id }
+    assert_equal License::WITHDRAWN, License.current_status_id(moved)
+    assert_nil moved[GfLicenseRequest::LICENSE_KEY]
+  end
+
+  test 'Zusammenführen: Kopie folgt der Hauptrundenlizenz des Masters' do
+    main = create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'rl')
+    po = create(:league, game_operation: @go, league_modus: 'playoff', continuation_type: 'playoff',
+                         league_ids_preround: [main.id])
+    team_h = create(:team, league: main, club: @club_a)
+    team_p = create(:team, league: po, club: @club_a, preround_team: team_h)
+    master = create(:player, clubs: [{ 'club_id' => @club_a.id, 'home_club' => true }], with_licenses: [{ team: team_h }])
+    dup = create(:player, clubs: [{ 'club_id' => @club_a.id, 'home_club' => true }],
+                          with_licenses: [{ team: team_h }, { team: team_p }])
+    dup_h = lic(dup, team_h)['id']
+    dup.licenses.find { |l| l['team_id'].to_i == team_p.id }[License::COPIED_FROM_KEY] = dup_h
+    dup.save!(validate: false)
+
+    dup.reload.merge_into!(master.reload, @admin.id)
+    master.reload
+    assert_equal lic(master, team_h)['id'].to_s, lic(master, team_p)[License::COPIED_FROM_KEY].to_s
+    master.save!(validate: false)
+    assert_equal License::APPROVED, License.current_status_id(lic(master, team_p)), 'Kopie bleibt erteilt'
+  end
 end

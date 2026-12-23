@@ -136,13 +136,18 @@ class GfLicenseRequestsController < ApplicationController
     # Entscheidung (Text oder Exception), rollt auch das Anhängen zurück; die
     # Datei lädt Active Storage erst nach dem Commit hoch, eine Datei mit
     # Personendaten bleibt so nicht liegen (Review 23.12.2026).
+    # Sperrfolge wie in GfLicenseRequestFlow (Person, dann Antrag/Zustimmung),
+    # sonst Deadlock mit einer gleichzeitigen Entscheidung über den Link.
     error = nil
-    consent.with_lock do
-      error = upload_error(consent, request.reload, params[:file])
-      next if error
+    ActiveRecord::Base.transaction do
+      Player.lock.where(id: request.player_id).pick(:id)
+      consent.with_lock do
+        error = upload_error(consent, request.reload, params[:file])
+        next if error
 
-      consent.document.attach(params[:file])
-      error = decide_error(consent, true, via: 'upload')
+        consent.document.attach(params[:file])
+        error = decide_error(consent, true, via: 'upload')
+      end
       raise ActiveRecord::Rollback if error
     end
     return render json: { message: error }, status: :unprocessable_entity if error
