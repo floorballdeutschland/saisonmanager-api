@@ -155,6 +155,10 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
     post "/api/v2/admin/leagues/#{relegation.id}/eligibility_grants", params: { player_id: late.id, reason: 'x' },
                                                                          as: :json
     assert_response :forbidden
+    # Lesen ohne 403: Die Liga-Lizenzliste fragt das für jede Liga ab.
+    get "/api/v2/admin/leagues/#{@rl.id}/eligibility_grants"
+    assert_response :success
+    assert_equal({ 'may_grant' => false, 'grants' => [] }, response.parsed_body)
 
     login_as(@sbk_fd)
     post "/api/v2/admin/leagues/#{relegation.id}/eligibility_grants", params: { player_id: late.id, reason: '' },
@@ -166,8 +170,10 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
     assert_nil GfPlayability.check(late, lic(late, @team_lv), relegation, @team_lv)
 
     get "/api/v2/admin/leagues/#{relegation.id}/eligibility_grants"
-    assert_equal(['Nachlizenzierung nach § 23.9'], response.parsed_body.map { |g| g['reason'] })
-    delete "/api/v2/admin/leagues/#{relegation.id}/eligibility_grants/#{response.parsed_body.first['id']}"
+    assert response.parsed_body['may_grant']
+    grants = response.parsed_body['grants']
+    assert_equal(['Nachlizenzierung nach § 23.9'], grants.map { |g| g['reason'] })
+    delete "/api/v2/admin/leagues/#{relegation.id}/eligibility_grants/#{grants.first['id']}"
     assert_response :success
     assert_equal 'fd_round_late', GfPlayability.check(late, lic(late, @team_lv), relegation, @team_lv).code
   end
@@ -279,6 +285,63 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
       assert cutoff['after_cutoff']
       assert cutoff['after_express_cutoff']
       assert_equal '2026-02-28', response.parsed_body['license_period_end']['date']
+    end
+  end
+
+  # --- Festlegungen 23.12.2026 --------------------------------------------------
+
+  test 'Express-Schluss liegt nie vor dem Antragsschluss (Spiel am Freitag)' do
+    rules = LicenseRequestCutoffs.rules(@fbl)
+    cutoff = LicenseRequestCutoffs.express_cutoff(rules, Date.new(2026, 3, 13), nil)
+    assert_equal Time.find_zone('Europe/Berlin').local(2026, 3, 11, 23, 59, 59).to_i, cutoff.to_i,
+                 'statt Freitag der Vorwoche der Antragsschluss Mi 23:59'
+    saturday = LicenseRequestCutoffs.express_cutoff(rules, Date.new(2026, 3, 14), nil)
+    assert_equal Time.find_zone('Europe/Berlin').local(2026, 3, 13, 12, 0, 59).to_i, saturday.to_i
+  end
+
+  test 'FD: Express-Schluss „bis Spielbeginn“ einstellbar' do
+    setting = Setting.current
+    setting.update!(deadlines: { 'express_request_cutoff' => Setting::UNTIL_GAME_START })
+    Setting.flush_current_cache
+    rules = LicenseRequestCutoffs.rules(@fbl)
+    assert_nil rules.express
+    assert_equal 'bis Spielbeginn', LicenseRequestCutoffs.express_text(rules)
+    start = Time.find_zone('Europe/Berlin').local(2026, 3, 14, 15)
+    assert_equal start, LicenseRequestCutoffs.express_cutoff(rules, start.to_date, start)
+  end
+
+  test 'Neues Team in einer FD-Fortführung: nach dem 28.02. keine Absage, Spielberechtigung durch SBK FD' do
+    relegation = create(:league, game_operation: @fd, league_modus: 'league', league_class_id: '1fbl',
+                                 continuation_type: 'relegation', league_ids_preround: [@fbl.id])
+    team_new = create(:team, league: relegation, club: @club)
+    player = club_player
+    login_as(@sbk_fd)
+    travel_to(Time.find_zone('Europe/Berlin').local(2026, 3, 10, 10)) do
+      request_license(player, team_new)
+      assert_response :success
+    end
+    late = create(:player, with_licenses: [{ team: team_new, created_at: '2026-03-10T10:00:00+01:00' }])
+    assert_equal 'fd_round_late', GfPlayability.check(late, lic(late, team_new), relegation, team_new).code
+  end
+
+  test 'Wieder einstellen: erste Beantragung vor dem 28.02. zählt, Express-Schluss gilt' do
+    day = create(:game_day, league: @fbl, date: '2026-03-14')
+    create(:game, game_day: day, home_team: @team_fd, guest_team: create(:team, league: @fbl))
+    @fd.state_association.update!(express_license_enabled: true, sbk_email: 'sbk-fd@example.org')
+    player = create(:player, clubs: [{ 'club_id' => @club.id, 'home_club' => true, 'created_at' => 1.year.ago.iso8601 }],
+                             with_licenses: [{ team: @team_fd, status: License::WITHDRAWN,
+                                               created_at: '2026-02-10T10:00:00+01:00' }])
+    login_as(@sbk_fd)
+    travel_to(Time.find_zone('Europe/Berlin').local(2026, 3, 13, 13)) do
+      post "/api/v2/user/players/#{player.id}/reenable_license_request",
+           params: { license_id: lic(player, @team_fd)['id'], express: true }, as: :json
+      assert_response :unprocessable_entity
+      assert_match(/Expressantrag für den Spieltag/, response.parsed_body['message'])
+
+      post "/api/v2/user/players/#{player.id}/reenable_license_request",
+           params: { license_id: lic(player, @team_fd)['id'] }, as: :json
+      assert_response :success
+      assert_equal License::REQUESTED, License.current_status_id(lic(player, @team_fd))
     end
   end
 

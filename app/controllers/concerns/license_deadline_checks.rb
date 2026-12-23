@@ -4,8 +4,14 @@
 # Frist, vererbt im Verbund). Maßgeblich ist der Antragszeitpunkt: Ein vorher
 # gestellter Antrag kann danach noch erteilt werden. Der Admin darf übergehen.
 #
-# Auch „erneut beantragen“ und die Reaktivierung sind neue Anträge (siehe
-# License.application_time) und fallen darunter.
+# Es zählt die erste Beantragung (License.application_time, Festlegung
+# 23.12.2026): „Erneut beantragen“ einer vor der Frist beantragten Lizenz geht
+# auch danach noch; die Reaktivierung nach Transfer ist ein neuer Antrag.
+#
+# Fortführungen im FD-Spielbetrieb (Relegation, Playoff, Meisterschaft …)
+# haben kein Ende der Lizenzierung: Ein neues Team ohne Vorrunde bekommt nach
+# dem 28.02. die Spielberechtigung durch die SBK FD (GfPlayability
+# fd_round_late, Festlegung 23.12.2026).
 module LicenseDeadlineChecks
   extend ActiveSupport::Concern
 
@@ -20,20 +26,25 @@ module LicenseDeadlineChecks
   # Rendert die Absage und gibt true zurück, wenn die Lizenzierung der Liga
   # (bei einer Fortführung: der Hauptrunde, an der der Antrag entsteht) beendet
   # ist oder ein Expressantrag zu spät kommt.
-  def license_request_closed?(team, ph, express: false)
+  #
+  # `license`: die wieder eingestellte Lizenz (mit `_licenses` für Kopien). Ihr
+  # erster Antrag entscheidet über das Ende der Lizenzierung.
+  def license_request_closed?(team, ph, express: false, license: nil)
     target = team && license_request_target(team).first
-    closed = license_period_closed_message(target, ph) || (express && express_cutoff_message(target, ph))
+    closed = license_period_closed_message(target, ph, license) ||
+             (express && express_cutoff_message(target, ph))
     return false unless closed
 
     render json: { message: closed }, status: :unprocessable_entity
     true
   end
 
-  def license_period_closed_message(team, ph)
+  def license_period_closed_message(team, ph, license = nil)
     return nil if ph[:admin].present?
 
     deadline, label = license_period_end(team&.league)
     return nil unless deadline && Setting.berlin_today > deadline
+    return nil if license && first_application_before?(license, deadline)
 
     "Die Lizenzierung für diese Liga endete am #{label}. " \
       'Ein Lizenzantrag ist nur noch durch die FD-Administration möglich.'
@@ -97,11 +108,19 @@ module LicenseDeadlineChecks
     }
   end
 
-  # [Datum, Text] des Endes der Lizenzierung oder nil.
+  def first_application_before?(license, deadline)
+    applied = License.application_time(license.except('_licenses'), licenses: license['_licenses'])
+    applied.present? && Setting.berlin_date(applied) <= deadline
+  end
+
+  # [Datum, Text] des Endes der Lizenzierung oder nil. Fortführungen im
+  # FD-Spielbetrieb haben keins (siehe oben).
   def license_period_end(league)
     return nil unless league&.season_id.present?
 
     go = league.game_operation
+    return nil if go&.national && league.continuation_type.present?
+
     if go&.national
       [Setting.deadline_in_season('license_end_fd', league.season_id), Setting.deadline_label('license_end_fd')]
     else
