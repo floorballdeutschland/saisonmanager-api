@@ -24,8 +24,10 @@ class LicenseRequestCutoffs
     return nil unless go
 
     if go.national?
+      express = Setting.deadline('express_request_cutoff')
+      # „bis Spielbeginn“ auch im FD-Spielbetrieb (Festlegung 23.12.2026).
       Rules.new(request: Setting.deadline('license_request_cutoff'),
-                express: Setting.deadline('express_request_cutoff'))
+                express: express == Setting::UNTIL_GAME_START ? nil : express)
     else
       sa = go.state_association
       Rules.new(request: sa&.effective_license_request_cutoff, express: sa&.effective_express_request_cutoff)
@@ -39,15 +41,18 @@ class LicenseRequestCutoffs
 
   # Express-Schluss für ein Spiel am Tag `date` mit Anstoß `start` (fehlt die
   # Uhrzeit: Beginn des Spieltags).
+  #
+  # Nie vor dem Antragsschluss (Festlegung 23.12.2026): Bei einem Spiel am
+  # Donnerstag oder Freitag fiele „Freitag 12:00 vor dem Spieltag“ sonst in die
+  # Vorwoche, vor den normalen Antragsschluss.
   def self.express_cutoff(rules, date, start)
     start ||= date && Setting.berlin_zone.local(date.year, date.month, date.day)
     value = rules&.express
     return start if value.blank?
 
     hours = value[HOURS, 1]
-    return start && (start - hours.to_i.hours) if hours
-
-    Setting.cutoff_before_value(value, date)
+    cutoff = hours ? start && (start - hours.to_i.hours) : Setting.cutoff_before_value(value, date)
+    [cutoff, request_cutoff(rules, date)].compact.max
   end
 
   # "Mi 23:59 Uhr", "24 Stunden vor Spielbeginn" oder "bis Spielbeginn".

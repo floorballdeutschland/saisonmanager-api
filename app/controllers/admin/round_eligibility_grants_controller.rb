@@ -4,13 +4,19 @@ module Admin
   # Lesen, erteilen und zurücknehmen dürfen die SBK FD (Spielbetrieb der Liga)
   # und der Admin.
   class RoundEligibilityGrantsController < ApplicationController
-    before_action :load_league_and_authorize!
+    before_action :load_league_and_authorize!, except: :index
 
     # GET /api/v2/admin/leagues/:league_id/eligibility_grants
+    # Die Liga-Lizenzliste fragt das für jede Liga ab. Wer nicht erteilen darf
+    # (LV-SBK, LV-Ligen), bekommt 200 mit `may_grant: false` statt 403: Der
+    # 403 leitete im Frontend auf die Startseite um (Review 23.12.2026).
     def index
+      @league = League.unscoped.find(params[:league_id])
+      return render json: { may_grant: false, grants: [] } unless grant_allowed?
+
       grants = RoundEligibilityGrant.where(league_id: @league.id).order(:created_at)
       users = User.where(id: grants.filter_map(&:created_by)).index_by(&:id)
-      render json: grants.map { |g| grant_json(g, users[g.created_by]) }
+      render json: { may_grant: true, grants: grants.map { |g| grant_json(g, users[g.created_by]) } }
     end
 
     # POST /api/v2/admin/leagues/:league_id/eligibility_grants  { player_id, reason }
@@ -37,11 +43,14 @@ module Admin
 
     def load_league_and_authorize!
       @league = League.unscoped.find(params[:league_id])
+      render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless grant_allowed?
+    end
+
+    def grant_allowed?
       ph = current_user.permission_hash
       sbk = Array(ph[:sbk]).flatten.map(&:to_i)
-      allowed = ph[:admin].present? ||
-                (@league.game_operation&.national && (sbk.include?(0) || sbk.include?(@league.game_operation_id.to_i)))
-      render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless allowed
+      ph[:admin].present? ||
+        (@league.game_operation&.national && (sbk.include?(0) || sbk.include?(@league.game_operation_id.to_i)))
     end
 
     def grant_json(grant, user)

@@ -83,8 +83,25 @@ class AgeClassTest < ActiveSupport::TestCase
     Setting.flush_current_cache
     league = create(:league, game_operation: @go, season_id: '19', age_group: 'Herren', minimum_age: 15,
                              deadline: Date.new(2010, 1, 1), before_deadline: true)
-    assert_nil league.deadline, 'Herren ohne Grenze der Altersklasse'
+    assert_equal Date.new(2010, 1, 1), league.deadline, 'Klasse ohne Grenze lässt die Werte der Liga stehen'
     assert_equal 15, league.minimum_age
+    assert_not league.age_limit_deviation?
+  end
+
+  test 'Ü30 mit eigenem Stichtag: Abgleich lässt ihn stehen, Abgleich mit Historie' do
+    ue30 = create(:league, game_operation: @go, season_id: '19', age_group: 'Ü30', deadline: Date.new(1996, 1, 1),
+                           before_deadline: true)
+    u19 = create(:league, game_operation: @go, season_id: '19', age_group: 'U19 Junioren',
+                          deadline: Date.new(2000, 1, 1))
+    Setting.current.update!(age_classes_from_season: '19')
+    Setting.flush_current_cache
+
+    versions = u19.versions.count
+    changes = AgeClassSync.new.run
+    assert_equal [u19.id], changes.map(&:league_id)
+    assert_equal Date.new(1996, 1, 1), ue30.reload.deadline
+    assert_equal Date.new(2008, 1, 1), u19.reload.deadline
+    assert_equal versions + 1, u19.versions.count, 'Abgleich steht in der Historie'
   end
 
   test 'Ü30 ist kein Erst-/Zweitlizenz-Wettbewerb' do
