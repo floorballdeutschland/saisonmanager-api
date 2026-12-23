@@ -110,6 +110,31 @@ class StagingPseudonymizationTest < ActiveSupport::TestCase
     assert_equal 'Sonstiges: [entfernt]', @player.deactivation_reason
   end
 
+  test 'Zweitlizenz-Antrag und Lizenz: Adressen, Links und Begründungen ersetzt (#1063)' do
+    @player.update_columns(licenses: [{ 'id' => 'l1', 'guardian_email' => 'mama@web.de',
+                                        'gf_exception' => { 'reason' => 'Absprache mit Frau Weber' },
+                                        'history' => [] }])
+    request = GfLicenseRequest.create!(kind: 'second_license', player_id: @player.id, season_id: 18,
+                                       requested_role: 'zweitlizenz', decision_reason: 'Keine Zustimmung: Weber',
+                                       data: { 'override_reason' => 'Telefonat mit Herrn Weber' })
+    consent = request.consents.create!(party: 'person', email: 'mama@web.de', last_sent_to: 'mama@web.de',
+                                       token_digest: 'abc', reason: 'Oma Müller sagt nein')
+
+    run_pseudonymization
+    consent.reload
+    request.reload
+    license = @player.reload.licenses.first
+
+    assert consent.email.end_with?('@staging.saisonmanager.de')
+    assert consent.last_sent_to.end_with?('@staging.saisonmanager.de')
+    assert_nil consent.token_digest
+    assert_equal Staging::Pseudonymization::PLACEHOLDER, consent.reason
+    assert_equal Staging::Pseudonymization::PLACEHOLDER, request.decision_reason
+    assert_equal Staging::Pseudonymization::PLACEHOLDER, request.data['override_reason']
+    assert license['guardian_email'].end_with?('@staging.saisonmanager.de')
+    assert_equal Staging::Pseudonymization::PLACEHOLDER, license['gf_exception']['reason']
+  end
+
   test 'Kursanmeldung: Trefferhinweise und Freitextantworten' do
     lv = create(:state_association)
     course = RefereeCourse.create!(title: 'F-Kurs', course_type: 'f', state_association: lv,

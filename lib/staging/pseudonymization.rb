@@ -44,7 +44,10 @@ module Staging
       'referee_feedbacks' => %w[line_comment communication_comment general_comment],
       'referee_observations' => %w[match_description stick_play_comment physical_play_comment
                                    penalty_line_comment game_management_comment other_matters final_comments],
-      'api_key_applications' => %w[decision_note]
+      'api_key_applications' => %w[decision_note],
+      # Zweitlizenz-/Tauschantrag (#1063): Gründe und Begründungen.
+      'gf_license_consents' => %w[reason],
+      'gf_license_requests' => %w[decision_reason]
     }.freeze
 
     # Tabellen, die auf Staging leer sein sollen.
@@ -216,6 +219,17 @@ module Staging
           'accepted_terms_ip' => nil }
       end
       rewrite('tablet_highlight_requests', %w[email]) { |_r| { 'email' => nil } }
+      # Zustimmungen zum Zweitlizenz-/Tauschantrag (#1063): Adresse der Person
+      # bzw. Empfänger der letzten Anfrage; offene Links gelten nicht.
+      rewrite('gf_license_consents', %w[email last_sent_to token_digest]) do |r|
+        { 'email' => p.generic_email(r['email'], 'zustimmung'),
+          'last_sent_to' => r['last_sent_to'].presence && p.generic_email(r['last_sent_to'], 'zustimmung'),
+          'token_digest' => nil }
+      end
+      rewrite('gf_license_requests', %w[data], jsonb: %w[data]) do |r|
+        data = r['data']
+        { 'data' => data.is_a?(Hash) && data['override_reason'].present? ? data.merge('override_reason' => PLACEHOLDER) : data }
+      end
       rewrite('game_protests', %w[recipients], jsonb: %w[recipients]) do |r|
         list = r['recipients']
         { 'recipients' => if list.is_a?(Array)
@@ -274,12 +288,25 @@ module Staging
       return licenses unless licenses.is_a?(Array)
 
       licenses.map do |license|
-        next license unless license.is_a?(Hash) && license['history'].is_a?(Array)
+        next license unless license.is_a?(Hash)
+
+        license = license_person_fields(license)
+        next license unless license['history'].is_a?(Array)
 
         license.merge('history' => license['history'].map do |h|
           h.is_a?(Hash) && h['reason'].is_a?(String) ? h.merge('reason' => reason(h['reason'])) : h
         end)
       end
+    end
+
+    # Adresse der Erziehungsberechtigten und Begründung einer GF-Ausnahme
+    # (#1063) an der Lizenz.
+    def license_person_fields(license)
+      out = license
+      out = out.merge('guardian_email' => p.generic_email(out['guardian_email'], 'eltern')) if out['guardian_email'].present?
+      exc = out['gf_exception']
+      out = out.merge('gf_exception' => exc.merge('reason' => PLACEHOLDER)) if exc.is_a?(Hash) && exc['reason'].present?
+      out
     end
 
     # Antworten auf Zusatzfelder eines Kurses ({ feld_id => wert }). Freitext-
