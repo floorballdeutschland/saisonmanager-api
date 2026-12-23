@@ -56,9 +56,10 @@ module Staging
     # Feste Gründe der Erst-/Zweitlizenz-Ereignisse und des Rollenverlaufs.
     # Eine Liste statt eines Musters: Ein einzelnes kleingeschriebenes Wort als
     # Freitext (etwa ein Nachname) käme sonst durch.
-    GF_FIXED_REASONS = (%w[legacy season_end season_switch_reverted reapproved reclassified transfer merge unmerge
-                           admin_release not_league not_adult license_removed] +
-                        PlayerGfRoles::TERMINAL_REASONS.values).freeze
+    # Die Gründe aus PlayerGfRoles kommen erst beim Lauf dazu: Die Datei wird
+    # schon beim Laden der Rake-Tasks gelesen, vor dem Autoloading.
+    GF_FIXED_REASONS = %w[legacy season_end season_switch_reverted reapproved reclassified transfer merge unmerge
+                          admin_release not_league not_adult license_removed].freeze
 
     # JSON-Schlüssel mit Nachnamen bzw. mit Namen in Freitextform.
     LAST_NAME_KEY = /\A(player_name|nachname|last_name|.+_last_name)\z/
@@ -313,7 +314,8 @@ module Staging
     end
 
     def gf_reason(value)
-      return value if value.blank? || GF_FIXED_REASONS.include?(value)
+      @gf_fixed_reasons ||= (GF_FIXED_REASONS + PlayerGfRoles::TERMINAL_REASONS.values).to_set
+      return value if value.blank? || @gf_fixed_reasons.include?(value)
 
       PLACEHOLDER
     end
