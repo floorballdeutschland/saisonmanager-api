@@ -226,6 +226,12 @@ module Staging
           'last_sent_to' => r['last_sent_to'].presence && p.generic_email(r['last_sent_to'], 'zustimmung'),
           'token_digest' => nil }
       end
+      # Ereignisse der Erst-/Zweitlizenz (#1061): Begründungen der Korrektur
+      # und Kennzeichnung sind Freitext, feste Schlüssel (season_end, merge …)
+      # bleiben.
+      rewrite('gf_license_pair_events', %w[reason reclassified_reason]) do |r|
+        { 'reason' => gf_reason(r['reason']), 'reclassified_reason' => gf_reason(r['reclassified_reason']) }
+      end
       rewrite('gf_license_requests', %w[data], jsonb: %w[data]) do |r|
         data = r['data']
         { 'data' => data.is_a?(Hash) && data['override_reason'].present? ? data.merge('override_reason' => PLACEHOLDER) : data }
@@ -299,10 +305,21 @@ module Staging
       end
     end
 
-    # Adresse der Erziehungsberechtigten und Begründung einer GF-Ausnahme
-    # (#1063) an der Lizenz.
+    def gf_reason(value)
+      return value if value.blank? || value.match?(/\A[a-z_]+\z/)
+
+      PLACEHOLDER
+    end
+
+    # Adresse der Erziehungsberechtigten, Begründung einer GF-Ausnahme (#1063)
+    # und Begründungen im Rollenverlauf (#1061) an der Lizenz.
     def license_person_fields(license)
       out = license
+      if out['gf_role_history'].is_a?(Array)
+        out = out.merge('gf_role_history' => out['gf_role_history'].map do |h|
+          h.is_a?(Hash) && h['reason'].is_a?(String) ? h.merge('reason' => gf_reason(h['reason'])) : h
+        end)
+      end
       out = out.merge('guardian_email' => p.generic_email(out['guardian_email'], 'eltern')) if out['guardian_email'].present?
       exc = out['gf_exception']
       out = out.merge('gf_exception' => exc.merge('reason' => PLACEHOLDER)) if exc.is_a?(Hash) && exc['reason'].present?
