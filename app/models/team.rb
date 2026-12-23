@@ -1,6 +1,10 @@
 class Team < ApplicationRecord
   belongs_to :league
   belongs_to :club
+  # Vorrundenteam einer eigenen Fortführungs-Mannschaft (api#1065). Gesetzt von der
+  # SBK in der Ligamaske; LeaguePrerounds#preround_team_matches zieht es der
+  # Heuristik über Verein, Name und Kürzel vor.
+  belongs_to :preround_team, class_name: 'Team', optional: true
 
   validates :name, presence: true
 

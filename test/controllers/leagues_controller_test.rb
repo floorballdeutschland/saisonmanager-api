@@ -106,7 +106,8 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     )
 
     preround_team = Team.create!(league: preround_league, club: club, name: 'VR Team')
-    Team.create!(league: final_league, club: club, name: 'Finale Team')
+    # Kopiert wird nur an Mannschaften mit gespeicherter Zuordnung (api#1065).
+    Team.create!(league: final_league, club: club, name: 'Finale Team', preround_team: preround_team)
 
     player = create(:player, with_licenses: [{ team: preround_team, status: License::APPROVED }])
 
@@ -131,6 +132,8 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
     final_team = final_league.teams.find_by(club: club)
     copied = player.licenses.find { |l| l['team_id'].to_i == final_team.id }
     assert_not_nil copied
+    source = player.licenses.find { |l| l['team_id'].to_i == preround_team.id }
+    assert_equal source['id'], copied['copied_from_license_id']
     assert_equal License::APPROVED,
                  copied['history'].max_by { |h| h['created_at'] }['license_status_id'].to_i
   end
@@ -407,6 +410,22 @@ class LeaguesControllerTest < ActionDispatch::IntegrationTest
 
     assert_equal 0, copy.game_days.count, 'Spieltage dürfen nicht kopiert werden'
     assert_equal 0, Team.where(league_id: copy.id).count, 'ohne include_teams keine Teams'
+  end
+
+  test 'admin_copy: Fortführung ohne Quellligen wird ohne Art kopiert, mit Hinweis (api#1065)' do
+    create(:setting)
+    go = create(:game_operation)
+    pre = create(:league, :previous_season, game_operation: go, name: 'Hauptrunde')
+    source = create(:league, :previous_season, game_operation: go, name: 'Playoffs', league_modus: 'playoff',
+                                               league_ids_preround: [pre.id], continuation_type: 'playoff')
+    login_as create(:user, :admin)
+
+    post "/api/v2/admin/leagues/#{source.id}/copy", as: :json
+    assert_response :created
+
+    body = JSON.parse(response.body)
+    assert_nil League.find(body['id']).continuation_type
+    assert(body['warnings'].any? { |w| w.include?('Art der Fortführung') })
   end
 
   # Die Toleranz in Jahren altert nicht und wandert 1:1 mit, waehrend der
