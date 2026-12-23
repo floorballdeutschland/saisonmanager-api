@@ -14,11 +14,12 @@
 #
 # Betroffen sind nur Freigaben mit Saisonbezug (Player::RELEASE_SEASON_KEY), deren
 # Saison vor der neuen liegt und die noch nicht vorzeitig beendet wurden. Die
-# Saison einer Freigabe ist die ihres Antrags (Festlegung 23.12.2026).
+# Saison einer Freigabe ist die beim Antrag laufende (`season_id` des Antrags),
+# bei der direkten Zuweisung die laufende; maßgeblich ist der Wechsel, nicht
+# der Kalendertag (Festlegung 23.12.2026).
 #
 # Offene Freigabeanträge der verlassenen Saison schließt der Wechsel ebenfalls
-# (Status „expired“, wie der Fristablauf; Festlegung 23.12.2026). Erteilt nach
-# dem Wechsel wären sie sofort abgelaufen. Für die neue Saison beantragt der
+# (Status „expired“, wie der Fristablauf). Für die neue Saison beantragt der
 # Verein neu.
 #
 # Nur beim Wechsel nach vorn. Ein Rückwärtswechsel (Korrektur) beendet nichts.
@@ -59,16 +60,14 @@ class ReleaseSeasonSwitch
     false
   end
 
-  # Offene Freigabeanträge, die zu einer Saison vor der neuen gehören: beantragt
-  # bis zum formalen Ende der Saison vor `to_season_id` (31.07., deutsche Zeit).
+  # Offene Freigabeanträge einer Saison vor der neuen. Maßgeblich ist die beim
+  # Antrag laufende Saison (`season_id`, bei der Anlage gestempelt), nicht der
+  # Kalendertag: Der Wechsel wird von Hand mal vor, mal nach dem 31.07.
+  # ausgeführt, und alles, was dann noch offen ist, gehört zur alten Saison
+  # (Festlegung 23.12.2026).
   def self.open_release_requests(to_season_id)
-    to_year = Setting.season_start_year(to_season_id)
-    return TransferRequest.none if to_year.nil?
-
-    ende = Setting.deadline_date('secondary_club_valid_until', to_year)
-    cutoff = Setting.berlin_zone.local(ende.year, ende.month, ende.day).end_of_day
     TransferRequest.where(request_type: 'release', status: %w[pending_club pending_player pending_lv])
-                   .where(created_at: ..cutoff)
+                   .where(season_id: ...to_season_id.to_i)
   end
 
   def self.call(from_season_id:, to_season_id:, user_id:, now: Time.current)
