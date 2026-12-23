@@ -77,8 +77,9 @@ class PlayerSuspensionScopeTest < ActiveSupport::TestCase
     player = licensed_player
     suspension = player.suspend!(user_id: @user.id, valid_until: Date.current + 30,
                                  scope: { kind: PlayerSuspension::SCOPE_COMPETITION, league: @liga })
-    ohne_angabe = create(:league, :current_season, game_operation: @go, league_modus: 'playoff',
-                                                   age_group: nil, field_size: nil)
+    ohne_angabe = create(:league, :current_season, game_operation: @go, league_modus: 'playoff')
+    # Altbestand: Seit api#891 verlangt die Validierung beide Felder.
+    ohne_angabe.update_columns(age_group: nil, field_size: nil)
 
     assert suspension.covers_league?(ohne_angabe)
   end

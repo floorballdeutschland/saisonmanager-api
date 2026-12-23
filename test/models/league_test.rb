@@ -1139,8 +1139,8 @@ class LeagueTest < ActiveSupport::TestCase
 
   test 'licenses: other_licenses liefert GF-Kontext für die Erst-/Zweitlizenz-Zuordnung' do
     create(:setting, current_season_id: '18')
-    target_league = create(:league, :current_season, field_size: 'GF')
-    other_league  = create(:league, :current_season, field_size: 'GF', female: false)
+    target_league = create(:league, :current_season, field_size: 'GF', league_modus: 'league')
+    other_league  = create(:league, :current_season, field_size: 'GF', female: false, league_modus: 'league')
     target_team   = create(:team, league: target_league)
     other_team    = create(:team, league: other_league)
 

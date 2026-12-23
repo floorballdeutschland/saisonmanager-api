@@ -7,6 +7,12 @@ class Team < ApplicationRecord
   belongs_to :preround_team, class_name: 'Team', optional: true
 
   validates :name, presence: true
+  validate :syndicate_partners_need_flag
+
+  # Zugehörigkeit zu Liga, Pokal, Verein und Vorrunde ist nachvollziehbar
+  # (api#891): Sie entscheidet über Wettbewerb und Rolle der Lizenzen.
+  has_paper_trail only: %w[name league_id club_id cup_leagues syndicate syndicate_clubs preround_team_id]
+  after_update_commit :reconcile_gf_roles_after_change
 
   # Vier Zeichen wie beim Verein, plus Leerzeichen und römische Nummer für die
   # weiteren Mannschaften ("BW96 III"). Auf Produktion tragen 104 der 502
@@ -36,7 +42,12 @@ class Team < ApplicationRecord
 
   has_one_attached :logo
 
-  scope :by_club_id, ->(cid) { where(club_id: cid).or(Team.where('? = ANY (syndicate_clubs)', cid)) }
+  # Mannschaften eines Vereins: als führender Verein oder als Partner einer
+  # Spielgemeinschaft. Partner zählen nur bei gesetztem `syndicate`, dieselbe
+  # Lesart wie Team#all_club_ids (api#891 Abschnitt 4).
+  scope :by_club_id, lambda { |cid|
+    where(club_id: cid).or(Team.where('teams.syndicate AND ? = ANY (teams.syndicate_clubs)', cid))
+  }
   # "Aktuelle Saison" = Teams, deren Liga in der aktuellen Saison (season_id) liegt.
   # Subquery statt joins, damit nachgelagerte .where(id:/club_id:) eindeutig bleiben.
   # (Früher: league_id >= Setting.current_min_league — eine reine ID-Schwelle, die
@@ -155,6 +166,57 @@ class Team < ApplicationRecord
     Player.find_by_team_id(id)
   end
 
+  # Mannschaft der Hauptrunde (api#891): Eine eigene Mannschaft einer
+  # Fortführung führt über ihr Vorrundenteam (gespeichert, sonst Heuristik,
+  # #1065) zurück, rekursiv bei mehrstufigen Fortführungen. Eine Mannschaft,
+  # die selbst weiterspielt (über cup_leagues), ist ihre eigene Hauptrunde.
+  # Ohne Vorrundenteam (neu eingestiegen) ebenso.
+  def main_round_team(seen = Set.new)
+    return self if id.nil? || seen.include?(id)
+
+    seen << id
+    lg = league
+    return self if lg.nil? || lg.preround_league_ids.empty?
+
+    pre = preround_team || lg.preround_team_matches(current_teams: [self])[id]
+    return self if pre.nil? || pre.id == id
+
+    pre.main_round_team(seen)
+  end
+
+  # Hauptliga oder Pokalligen geändert: Rollen der Lizenzen neu abgleichen
+  # (api#891 Abschnitt 2), ohne Mails.
+  def reconcile_gf_roles_after_change
+    return unless saved_changes.keys.intersect?(%w[league_id cup_leagues])
+
+    GfRoleReconciliation.reconcile_team_ids!([id], reason: "team #{id}")
+  end
+
+  # Die Kette über gespeicherte Vorrundenteams (#1065), beginnend mit dieser
+  # Mannschaft. Ohne Heuristik: Antrag in einer Fortführung und Sperren auf
+  # Kopien (api#891 Abschnitt 7) folgen nur der festgelegten Zuordnung.
+  def stored_preround_chain
+    chain = [self]
+    while (pre = chain.last.preround_team) && chain.none? { |t| t.id == pre.id }
+      chain << pre
+    end
+    chain
+  end
+
+  # Mannschaft der Hauptrunde nach der gespeicherten Zuordnung.
+  def stored_main_round_team
+    stored_preround_chain.last
+  end
+
+  # Hauptliga der Hauptrunde: Liga-Kennung, Ligaklasse und Zuständigkeit
+  # hängen an ihr (api#891 Abschnitt 6 und 8).
+  def main_round_league
+    main_round_team.league
+  end
+
+  # Die Vereine der Mannschaft: führender Verein und, bei einer
+  # Spielgemeinschaft, ihre Partner. Die eine Lesart für Lizenzantrag,
+  # Transfer, Freigabe und Vereinsansichten (api#891 Abschnitt 4).
   def all_club_ids
     ids = [club_id]
     ids += syndicate_clubs if syndicate && syndicate_clubs
@@ -453,5 +515,20 @@ class Team < ApplicationRecord
     teams.each do |team|
       team.add_logo
     end
+  end
+
+  private
+
+  # Ein fremder Verein in `syndicate_clubs` nur bei einer Spielgemeinschaft
+  # (api#891 Abschnitt 4). Sonst lasen Lizenzantrag und Transfer dieselbe
+  # Mannschaft verschieden.
+  def syndicate_partners_need_flag
+    return if syndicate
+    return unless will_save_change_to_syndicate_clubs? || will_save_change_to_syndicate?
+
+    fremde = Array(syndicate_clubs).map(&:to_i) - [club_id.to_i]
+    return if fremde.empty?
+
+    errors.add(:syndicate_clubs, 'nur für Spielgemeinschaften (Kennzeichen „Spielgemeinschaft“ setzen)')
   end
 end

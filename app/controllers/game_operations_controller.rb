@@ -97,7 +97,7 @@ class GameOperationsController < ApplicationController
         go_ids |= Club.where(id: ph[:vm]).map(&:main_game_operation_id).compact
         go_ids |= Team.current_season
                       .where(club_id: ph[:vm])
-                      .or(Team.current_season.where('syndicate_clubs && ARRAY[?]::integer[]', ph[:vm]))
+                      .or(Team.current_season.where('teams.syndicate AND teams.syndicate_clubs && ARRAY[?]::integer[]', ph[:vm]))
                       .joins(:league)
                       .pluck('leagues.game_operation_id')
                       .compact

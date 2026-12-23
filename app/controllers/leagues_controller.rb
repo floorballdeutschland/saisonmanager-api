@@ -100,7 +100,7 @@ class LeaguesController < ApplicationController
       if create_modus && GameOperation.find(params[:game_operation_id])&.user_permissions(current_user)&.include?(:create_league) # create
 
         lp = league_params
-        drop_license_fee_exempt_unless_permitted!(lp)
+        drop_license_fee_exempt_unless_permitted!(lp, params[:game_operation_id])
         if BUNDESLIGA_CLASSES.include?(lp[:league_class_id]) && !buli_permitted?(current_user)
           return render json: { message: 'Keine Berechtigung für diese Ligaklasse' }, status: :forbidden
         end
@@ -121,7 +121,7 @@ class LeaguesController < ApplicationController
       elsif !create_modus && League.find(params[:id])&.user_permissions(current_user)&.include?(:update_league) # update
         league = League.find(params[:id])
         lp = league_params
-        drop_license_fee_exempt_unless_permitted!(lp)
+        drop_license_fee_exempt_unless_permitted!(lp, league.game_operation_id)
         effective_class = lp[:league_class_id] || league.league_class_id
         if BUNDESLIGA_CLASSES.include?(effective_class) && !buli_permitted?(current_user)
           return render json: { message: 'Keine Berechtigung für diese Ligaklasse' }, status: :forbidden
@@ -535,30 +535,21 @@ class LeaguesController < ApplicationController
         next unless current_team
 
         Player.find_by_team_id(row[:preround_team_id]).uniq(&:id).each do |player|
+          # Basis-Status (api#891 Abschnitt 7): Eine gesperrte erteilte Lizenz
+          # wird mitkopiert, die Sperre gilt dann auch für die Kopie.
           preround_license = (player.licenses || []).find do |l|
             l['team_id'].to_i == row[:preround_team_id] &&
-              LicenseEffectiveStatus.current_status_id(l) == License::APPROVED
+              LicenseEffectiveStatus.base_status_id(l) == License::APPROVED
           end
           next unless preround_license
           next if (player.licenses || []).any? { |l| l['team_id'].to_i == current_team.id }
 
           fresh_player = Player.lock.find(player.id)
-          new_license = {
-            'id' => SecureRandom.uuid,
-            'team_id' => current_team.id,
-            'season_id' => league.season_id,
-            'league_class_id' => league.league_class_id,
-            # Verweis auf die Quelllizenz im selben Profil: Die Kopie übernimmt
-            # deren Antragszeitpunkt für die Fristen (License.application_time,
-            # api#1062).
-            'copied_from_license_id' => preround_license['id'],
-            'history' => [{
-              'license_status_id' => License::APPROVED,
-              'created_by' => current_user.id,
-              'created_at' => Time.current.iso8601
-            }]
-          }
-          fresh_player.licenses = (fresh_player.licenses || []) + [new_license]
+          source = fresh_player.license_by_id(Player.license_entry_id(preround_license)) || preround_license
+          # Verweis auf die ursprüngliche Lizenz der Hauptrunde: Rolle,
+          # Antragszeitpunkt (License.application_time, api#1062), Abrechnung.
+          fresh_player.licenses = (fresh_player.licenses || []) +
+                                  [fresh_player.build_license_copy(source, current_team, current_user.id)]
           copied_count += 1 if fresh_player.save
         end
       end
@@ -631,7 +622,7 @@ class LeaguesController < ApplicationController
     periods period_length overtime_length order_key before_deadline minimum_age
     female_overage_years direct_comparison required_documents age_group parental_consent_required
     game_duration_minutes referee_feedback_enabled final_standing_tiebreak license_fee_exempt
-    league_group_id group_label continuation_type
+    league_group_id group_label continuation_type division_key
   ].freeze
 
   # POST /admin/leagues/:id/copy
@@ -1344,8 +1335,8 @@ class LeaguesController < ApplicationController
                                    :game_duration_minutes, :final_standing_tiebreak,
                                    :banner_link_url, :parental_consent_required,
                                    :referee_feedback_enabled, :stream_playlist, :license_fee_exempt,
-                                   :league_group_id, :group_label, :continuation_type,
-                                   required_documents: [], league_ids_preround: [])
+                                   :league_group_id, :group_label, :continuation_type, :division_key,
+                                   required_documents: [], league_ids_preround: [], gf_6_8_league_ids: [])
   end
 
   # „Lizenzen kostenfrei“ (#1005) setzen nur bundesweite Admins. Von allen
@@ -1353,8 +1344,11 @@ class LeaguesController < ApplicationController
   # schickt die ganze Liga, und ein SBK soll dabei nicht scheitern, nur das eine
   # Feld nicht ändern können. Sehen kann er es ohnehin nicht (League#
   # serializable_hash, League.admin_user_leagues).
-  def drop_license_fee_exempt_unless_permitted!(league_params)
+  def drop_license_fee_exempt_unless_permitted!(league_params, game_operation_id)
     league_params.delete(:license_fee_exempt) unless League.license_fee_exempt_editor?(current_user)
+    # Die Liga-Kennung pflegen Admin und die SBK des Spielbetriebs der Liga
+    # (api#891 Abschnitt 6).
+    league_params.delete(:division_key) unless League.division_key_editor?(current_user, game_operation_id)
   end
 
   # Alle Spiele der Liga als flache Zeilen in der Spaltenfolge von

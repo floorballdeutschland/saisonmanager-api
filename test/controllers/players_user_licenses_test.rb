@@ -14,11 +14,14 @@ class PlayersUserLicensesTest < ActionDispatch::IntegrationTest
     @own_team = create(:team, league: @league, club: @own_club)
     @other_team = create(:team, league: @league, club: @other_club)
 
-    @adult = create(:player, birthdate: '1990-05-01', email: 'erwachsen@example.org',
-                             security_id: 'SEC-1', deactivation_reason: 'intern',
-                             public_last_name_hidden_reason: 'Schutzgrund',
-                             clubs: [{ 'club_id' => @other_club.id, 'home_club' => true }],
-                             with_licenses: [{ team: @other_team, gf_role: 'erstlizenz' }])
+    # Altbestand mit Rolle an der einzigen Lizenz: ohne Abgleich (api#891) anlegen.
+    @adult = GfRoleReconciliation.without_reconciliation do
+      create(:player, birthdate: '1990-05-01', email: 'erwachsen@example.org',
+                      security_id: 'SEC-1', deactivation_reason: 'intern',
+                      public_last_name_hidden_reason: 'Schutzgrund',
+                      clubs: [{ 'club_id' => @other_club.id, 'home_club' => true }],
+                      with_licenses: [{ team: @other_team, gf_role: 'erstlizenz' }])
+    end
     @minor = create(:player, birthdate: '2010-03-15', email: 'kind@example.org',
                              with_licenses: [{ team: @other_team, status: License::REQUESTED }])
 

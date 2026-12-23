@@ -158,6 +158,36 @@ class TransferRequest < ApplicationRecord
     Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
   end
 
+  # Frühester Vollzug nach § 7.24.a LZO (api#891 Abschnitt 5): Ein Transfer,
+  # der im Fenster 01.05.–31.07. beantragt wurde, wird frühestens zum 01.08.
+  # wirksam. Maßgeblich ist der Antragszeitpunkt in deutscher Zeit, die Termine
+  # kommen aus den Fristen (#1062). nil, wenn die Regel nicht greift (Antrag
+  # außerhalb des Fensters, Freigabe).
+  #
+  # Gilt nicht für die Direktzuweisung: Sie ist der Weg für Sonderfälle und legt
+  # ihren Vorgang selbst an, ohne diese Methode zu fragen.
+  def earliest_effective_date
+    return nil unless request_type == 'transfer'
+
+    requested_on = Setting.berlin_date(created_at || Time.current)
+    return nil unless Setting.date_in_window?(requested_on, 'transfer_effective_window_start',
+                                              'transfer_effective_window_end')
+
+    date = Setting.deadline_date('transfer_effective_date', requested_on.year)
+    date = date.next_year if date <= requested_on
+    date
+  end
+
+  # Vollzugsdatum bei der Genehmigung: das spätere aus Wunschdatum und dem
+  # frühesten Vollzug nach § 7.24.a. nil (= sofort), wenn es heute oder früher
+  # liegt.
+  def binding_effective_date(today = TransferRequest.today)
+    date = [effective_date, earliest_effective_date].compact.max
+    return nil if date.nil? || date <= today
+
+    date
+  end
+
   # Die Schlüssel, die eine neue Freigabe trägt: Saison, formales Ende
   # (31.07. dieser Saison) und `valid_until`. Sie gilt bis zum Saisonwechsel
   # (siehe Player::RELEASE_SEASON_KEY, ReleaseSeasonSwitch).
@@ -524,9 +554,16 @@ class TransferRequest < ApplicationRecord
 
   def invalidate_release_licenses!(user_id)
     team_ids = Team.where(club_id: requesting_club_id).pluck(:id).to_set
+    # Spielgemeinschaft (api#891 Abschnitt 4): Ist der Stammverein an der
+    # Mannschaft beteiligt, braucht die Lizenz keine Freigabe und bleibt.
+    home_club_id = player.home_club_entry&.dig('club_id')&.to_i
+    sg_team_ids = Team.where(id: team_ids.to_a)
+                      .select { |t| home_club_id && t.all_club_ids.include?(home_club_id) }
+                      .map(&:id).to_set
 
     player.licenses.each do |license|
       next unless team_ids.include?(license['team_id'].to_i)
+      next if sg_team_ids.include?(license['team_id'].to_i)
 
       # Basis- statt aktueller Status: Eine gesperrte Lizenz wird genauso
       # zurueckgezogen. Bliebe sie stehen, holte lift_suspension! sie nach
@@ -583,10 +620,17 @@ class TransferRequest < ApplicationRecord
   end
 
   def invalidate_licenses!
-    requesting_team_ids = Team.where(club_id: requesting_club_id).pluck(:id).to_set
+    # Lizenzen für Mannschaften, an denen der neue Stammverein beteiligt ist,
+    # bleiben gültig: als führender Verein oder als Partner einer
+    # Spielgemeinschaft (Team#all_club_ids, api#891 Abschnitt 4).
+    requesting_team_ids = Team.by_club_id(requesting_club_id).pluck(:id).to_set
+    # Nur nicht abgeschlossene Saisons (api#891): Lizenzen vergangener Saisons
+    # bleiben, wie sie sind.
+    current_season = Setting.current_season_id.to_i
 
     player.licenses.each do |license|
       next if requesting_team_ids.include?(license['team_id'].to_i)
+      next if license['season_id'].present? && license['season_id'].to_i < current_season
 
       # Basis-Status aus demselben Grund wie in invalidate_release_licenses!.
       next unless License::ACTIVE_STATUSES.include?(LicenseEffectiveStatus.base_status_id(license))

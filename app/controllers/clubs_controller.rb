@@ -132,7 +132,7 @@ class ClubsController < ApplicationController
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
-    club_teams = Team.where(club_id: club.id).or(Team.where('syndicate_clubs && ARRAY[?]::integer[]', [club.id]))
+    club_teams = Team.by_club_id(club.id)
     # `leagues.season_id` ist varchar, daher als Text verglichen und in Ruby
     # sortiert.
     season_ids = club_teams.joins(:league).distinct.pluck('leagues.season_id').compact.map(&:to_i)
@@ -519,16 +519,23 @@ class ClubsController < ApplicationController
 
   private
 
-  LICENSE_COUNT_KEYS = %i[approved requested denied withdrawn other total].freeze
+  LICENSE_COUNT_KEYS = %i[approved requested denied withdrawn other total copies].freeze
 
   def may_read_license_summary?(ph, club)
     ph[:admin].present? || ph[:vm].to_a.include?(club.id)
   end
 
-  # Jede Lizenz in genau einer Zahl, `total` ist ihre Summe.
+  # Jede Lizenz in genau einer Zahl, `total` ist ihre Summe. Kopien in
+  # Fortführungen (api#891 Abschnitt 7) stehen getrennt unter `copies`: Sie
+  # sind keine eigene Lizenz und lösen keine Gebühr aus.
   def license_counts(licenses)
     counts = LICENSE_COUNT_KEYS.index_with { 0 }
     licenses.each do |lic|
+      if lic[License::COPIED_FROM_KEY].present?
+        counts[:copies] += 1
+        next
+      end
+
       key = if LicenseEffectiveStatus.ever_approved?(lic)
               :approved
             else
@@ -643,10 +650,29 @@ class ClubsController < ApplicationController
         # bleibt der Verbandsansicht vorbehalten, wie beim Verlaufseintrag
         # darueber.
         suspension: gesperrt && { scope: gesperrt.scope_summary }
-      }
+      }.merge({ playability: roster_playability(player, license, team) }.compact)
     end
 
     { team: team.full_hash, current_requests: current_requests }
+  end
+
+  # Spielberechtigung im Spiel des Aufstellungsdialogs (api#892, § 6.8): Mit
+  # `game_id` antwortet der Kader je Person, ob sie in DIESEM Spiel für diese
+  # Mannschaft spielberechtigt ist. Ein Hinweis, keine Sperre: Der Dialog zeigt
+  # ihn an, statt die Person auszublenden.
+  def roster_playability(player, license, team)
+    game = roster_game(team)
+    return nil unless game
+
+    GfPlayability.check(player, license, game.league, team,
+                        at: GfPlayability.end_of_game_day(game.game_day&.date))&.as_json
+  end
+
+  def roster_game(team)
+    return @roster_game if defined?(@roster_game)
+
+    game = params[:game_id].present? && Game.includes(game_day: :league).find_by(id: params[:game_id])
+    @roster_game = game && [game.home_team_id, game.guest_team_id].include?(team.id) ? game : nil
   end
 
   # Nur Kennung und Anzeigename des Status, nicht der Verlaufseintrag selbst.
@@ -770,6 +796,7 @@ class ClubsController < ApplicationController
                                             valid_until: suspension.valid_until,
                                             games_total: suspension.games_total,
                                             remaining_games: suspension.remaining_games }
+        item[:playability] = roster_playability(p, l, team)
         item[:can_withdraw] = (cs['license_status_id'] == License::REQUESTED)
         # Der Rueckzug einer Reaktivierung kostet nichts und laesst sich
         # wiederholen (PlayersController#withdraw_license_request), der Dialog
@@ -1155,13 +1182,13 @@ class ClubsController < ApplicationController
   def current_teams_by_club(club_ids)
     base = Team.current_season
     teams = base.where(club_id: club_ids)
-                .or(base.where('syndicate_clubs && ARRAY[?]::integer[]', club_ids))
+                .or(base.where('teams.syndicate AND teams.syndicate_clubs && ARRAY[?]::integer[]', club_ids))
                 .includes(league: :game_operation,
                           club: { logo_attachment: :blob },
                           logo_attachment: :blob)
 
     teams.each_with_object(Hash.new { |h, k| h[k] = [] }) do |team, by_club|
-      ([team.club_id] + team.syndicate_clubs.to_a).uniq.each do |club_id|
+      team.all_club_ids.each do |club_id|
         by_club[club_id] << team
       end
     end

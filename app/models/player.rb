@@ -1,6 +1,8 @@
 class Player < ApplicationRecord
   include PlayerUnmerging
   include PlayerLicenseIds
+  include PlayerGfRoles
+  include PlayerLicenseCopies
 
   has_paper_trail
 
@@ -602,79 +604,28 @@ class Player < ApplicationRecord
     }.compact
   end
 
-  # --- Erst-/Zweitlizenz im Großfeld-Erwachsenenbereich ----------------------
+  # --- Erst-/Zweitlizenz im Ligenwettbewerb GF-Erwachsene ---------------------
   #
-  # Die Zuordnung ist eine manuelle Entscheidung (Wahl des Spielers, dokumentiert
-  # durch SBK/Admin) und wird pro Wettbewerb (GF Erwachsene, getrennt nach
-  # männlich/weiblich = League#female) im Lizenz-Eintrag gespeichert:
+  # Regeln, Paar und Abgleich: PlayerGfRoles (api#891). An der Lizenz stehen
   #   gf_role:         'erstlizenz' | 'zweitlizenz' | nicht gesetzt
   #   gf_role_history: [{ gf_role, source, created_by, created_at }]
-  # source: 'assign' = Erstzuordnung, 'swap' = Tausch (max. 1x/Saison),
-  #         'auto' = automatische Gegenbuchung der Partner-Lizenz.
 
-  GF_ROLES = %w[erstlizenz zweitlizenz].freeze
-  GF_ROLE_SWAP_LIMIT = 1
-
-  # Aktive Lizenz-Einträge desselben GF-Erwachsenen-Wettbewerbs (gleiche Saison,
-  # gleiches female-Flag) – ohne den übergebenen Eintrag selbst.
+  # Aktive Lizenz-Einträge desselben Ligenwettbewerbs GF-Erwachsene (gleiche
+  # Saison, gleiches female-Flag), ohne den übergebenen Eintrag selbst und ohne
+  # Kopien aus Vorrunden.
   def gf_competition_licenses(license, league)
     (licenses || []).select do |l|
       next false if l['id'] == license['id']
       next false unless l['season_id'].to_s == license['season_id'].to_s
+      next false if gf_copy?(l)
 
       # Aktueller Status, Sperre eingeschlossen, und ueber den Zeitpunkt statt
-      # als Text (#725). Das Frontend spiegelt genau diese Partnerlogik in der
-      # Spielermaske; beide muessen dieselbe Regel haben.
+      # als Text (#725).
       next false unless License::ACTIVE_STATUSES.include?(LicenseEffectiveStatus.current_status_id(l))
 
-      other_league = Team.find_by(id: l['team_id'])&.league
-      other_league.present? && other_league.gf_adult? && other_league.female == league.female
+      other_league = gf_league_of(l)
+      other_league.present? && other_league.gf_league_competition? && other_league.female == league.female
     end
-  end
-
-  # Anzahl bereits erfolgter Tausch-Operationen in diesem Wettbewerb. Jeder
-  # Tausch schreibt genau einen 'swap'-Eintrag auf die gewechselte Lizenz
-  # (die Partner-Lizenz wird mit 'auto' gegengebucht); die Summe über alle
-  # Wettbewerbs-Lizenzen zählt daher die Tausch-Vorgänge unabhängig davon,
-  # von welcher Lizenz aus getauscht wurde.
-  def gf_role_swap_count(license, league)
-    ([license] + gf_competition_licenses(license, league)).sum do |l|
-      Array(l['gf_role_history']).count { |h| h['source'] == 'swap' }
-    end
-  end
-
-  # Setzt die Zuordnung einer Lizenz und bucht die Partner-Lizenzen des
-  # Wettbewerbs gegen (mutiert nur, speichert nicht):
-  # - Wird eine Lizenz Erstlizenz, werden alle anderen zur Zweitlizenz.
-  # - Wird eine Lizenz Zweitlizenz und die einzige Partner-Lizenz ist noch
-  #   nicht markiert, wird diese zur Erstlizenz.
-  # role = nil entfernt die Zuordnung ohne Gegenbuchung.
-  def apply_gf_role(license, role, league, user_id, source:)
-    assign_gf_role(license, role, user_id, source)
-    return if role.blank?
-
-    partners = gf_competition_licenses(license, league)
-    if role == 'erstlizenz'
-      partners.each do |l|
-        assign_gf_role(l, 'zweitlizenz', user_id, 'auto') unless l['gf_role'] == 'zweitlizenz'
-      end
-    elsif partners.size == 1 && partners.first['gf_role'] != 'erstlizenz'
-      assign_gf_role(partners.first, 'erstlizenz', user_id, 'auto')
-    end
-  end
-
-  def assign_gf_role(license, role, user_id, source)
-    if role.blank?
-      license.delete('gf_role')
-    else
-      license['gf_role'] = role
-    end
-    (license['gf_role_history'] ||= []) << {
-      'gf_role' => role,
-      'source' => source,
-      'created_by' => user_id,
-      'created_at' => Time.current.iso8601
-    }
   end
 
   # Fenster um deactivated_at, in dem ein valid_until noch zu dieser Deaktivierung
@@ -1133,7 +1084,7 @@ class Player < ApplicationRecord
                   .max
     return false unless transfer_at
 
-    team_club_ids = ([team.club_id] + team.syndicate_clubs.to_a).compact.map(&:to_i)
+    team_club_ids = team.all_club_ids.compact.map(&:to_i)
     valid_clubs(Date.current).any? do |c|
       next false unless team_club_ids.include?(c['club_id'].to_i)
 
@@ -1202,7 +1153,9 @@ class Player < ApplicationRecord
   # fallen heraus und koennen so weder Haupt- noch Zusatzlizenz werden; die
   # Abrechnung fuehrt sie gesondert (fee_exempt_license_hashes).
   def billable_licenses(season_id, extra_licenses: [], exempt_team_ids: nil)
-    all = current_licenses(season_id)&.reject { |l| License.free_rejection?(l) }
+    # Kopien aus Vorrunden sind dieselbe Lizenz in der Fortführung und werden
+    # nicht abgerechnet (api#891 Abschnitt 7).
+    all = current_licenses(season_id)&.reject { |l| License.free_rejection?(l) || l[License::COPIED_FROM_KEY].present? }
     all = (all || []) + extra_licenses if extra_licenses.present?
     all = all&.reject { |l| exempt_team_ids.include?(l['team_id'].to_i) } if exempt_team_ids.present?
     return all if all.blank?

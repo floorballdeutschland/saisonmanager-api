@@ -85,7 +85,7 @@ module LicenseAccessScope
   def may_manage_team?(ph, team)
     ph[:admin].present? || sbk_can_access_team?(ph, team) ||
       (ph[:vm].present? &&
-        (ph[:vm].include?(team.club_id) || ph[:vm].intersection(team.syndicate_clubs).present?)) ||
+        ph[:vm].intersection(team.all_club_ids).present?) ||
       (ph[:tm].present? && ph[:tm].include?(team.id))
   end
 
@@ -94,22 +94,31 @@ module LicenseAccessScope
   # SG-/Syndikats-Teams in einem der beteiligten Vereine). Die player_id kommt
   # aus der URL und war bisher ungeprüft.
   #
-  # Die Vereinsmenge ist bewusst dieselbe wie im VM-Zweig von
-  # `may_manage_team?` und in der Gruppierung der Mannschaftsauswahl
-  # (`ClubsController#current_teams_by_club`), also `syndicate_clubs` OHNE das
-  # `syndicate`-Flag. `Team#all_club_ids` wertet das Flag zusätzlich aus; bei
-  # gesetzten `syndicate_clubs` und nicht gesetztem Flag kämen die beiden
-  # Prüfungen sonst innerhalb desselben Requests zu verschiedenen Ergebnissen,
-  # und der Antrag scheiterte mit einer Meldung über die Person statt über die
-  # Mannschaft.
+  # Die Vereinsmenge ist dieselbe wie im VM-Zweig von `may_manage_team?`, in
+  # der Gruppierung der Mannschaftsauswahl (`ClubsController#current_teams_by_club`)
+  # und beim Transfer: `Team#all_club_ids`, Partner nur bei gesetztem
+  # `syndicate` (api#891 Abschnitt 4, Team validiert das).
   #
   # Nicht deckungsgleich mit `Club#players` (Spielerliste im Frontend): dort
   # wird `club_id` ohne Typumwandlung verglichen, der Stichtag ist `Time.now`
   # statt `Date.current`, und deaktivierte Profile fallen über `Player.active`
   # heraus. Alle drei Abweichungen sind hier die großzügigere Variante, führen
   # also nicht zu einer falschen Absage.
+  # Erst-/Zweitlizenz an einer Lizenz bearbeiten (api#891 § 8): neben der SBK
+  # des Spielbetriebs der Lizenz auch die für die Kombination zuständige SBK,
+  # wenn die Partnerlizenz in ihrem Spielbetrieb liegt.
+  def gf_role_license_access?(ph, player, license)
+    return true if sbk_can_access_license?(ph, license)
+
+    key = player.gf_competition_key(license)
+    pair = key && player.gf_active_pair(*key)
+    return false unless pair&.includes_license?(Player.license_entry_id(license).to_s)
+
+    GfRoleAuthority.permitted?(ph, GfRoleAuthority.for_pair(pair))
+  end
+
   def player_in_team_clubs?(player, team)
-    club_ids = ([team.club_id] + team.syndicate_clubs.to_a).compact.uniq
+    club_ids = team.all_club_ids.compact.uniq
     Array(player.clubs).any? do |entry|
       # Strukturell kaputter Eintrag (kein Objekt): zählt nicht als
       # Mitgliedschaft, wird aber gemeldet statt still verworfen.

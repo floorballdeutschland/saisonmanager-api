@@ -878,6 +878,34 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'game_time', description: 'Anpfiff (Startzeit des Spiels)' }
       ]
     },
+    'GfRoleMailer#role_promoted' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'role_promoted',
+      description: 'Erst-/Zweitlizenz (api#891): Die Erstlizenz ist entfallen, die bisherige Zweitlizenz ist ' \
+                   'jetzt Erstlizenz. An den Verein der Mannschaft, bei FD-Beteiligung zusätzlich an ' \
+                   'lizenzdokumente@. Nur wenn die Mails in den Einstellungen eingeschaltet sind.',
+      default_subject: 'Zweitlizenz wird Erstlizenz: {{player_name}} ({{team_name}})',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'team_name', description: 'Mannschaft der umgewandelten Lizenz' }
+      ]
+    },
+    'GfRoleMailer#role_anomaly' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'role_anomaly',
+      description: 'Erst-/Zweitlizenz (api#891): Der Abgleich hat einen Widerspruch gefunden, der mit diesem ' \
+                   'Speichern entstanden ist. An die SBK des zuständigen Spielbetriebs, bei FD-Beteiligung an ' \
+                   'lizenzdokumente@. Nur wenn die Mails in den Einstellungen eingeschaltet sind.',
+      default_subject: 'Erst-/Zweitlizenz prüfen: {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'anomaly', description: 'Beschreibung des Widerspruchs' }
+      ]
+    },
     'PlayerMailer#express_license_requested' => {
       mailer_class: 'PlayerMailer',
       action_name: 'express_license_requested',

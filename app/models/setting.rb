@@ -59,6 +59,12 @@ class Setting < ApplicationRecord
     Rails.cache.delete('settings/current')
   end
 
+  # Mails des Erst-/Zweitlizenz-Abgleichs (api#891, GfRoleNotifier). Aus, bis der
+  # Bestandsabgleich nach dem Deployment gelaufen ist.
+  def self.gf_role_mails_enabled?
+    current&.gf_role_mails_enabled ? true : false
+  end
+
   # Schalter fuer die beiden Wege, auf denen Kursergebnisse ins System kommen:
   # der CSV-Import (Admin::RefereeCourseImportsController) und die Kurse im
   # System. Gepflegt in den Schiri-Einstellungen
