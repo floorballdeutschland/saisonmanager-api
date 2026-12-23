@@ -15,6 +15,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Art der Fortführung an der Liga (#1065): Playoff/Playdown, Platzierungs-, Meister- oder Zwischenrunde, Relegation, Meisterschaft im Ligenwettbewerb, Deutsche Meisterschaft, Trophy (`continuation_type`). Playoff, Platzierungsrunde, Relegation und Meisterschaft im Ligenwettbewerb brauchen mindestens eine Vorrunden-Liga (Quellliga), sonst lehnt das Speichern ab. Die Quellligen werden bei der Liga-Kopie nicht übernommen; eine Art, die Quellligen verlangt, bleibt dann leer und die Kopie meldet einen Hinweis. `rake leagues:set_continuation_types` setzt die Art der vorhandenen Fortführungen einer Saison (Probelauf, `APPLY=1` schreibt).
 - Zuordnung der Mannschaften einer Fortführung zu ihren Vorrundenteams (#1065): `GET/PUT admin/leagues/:id/continuation_teams`, gespeichert in `teams.preround_team_id`. In der Regel spielt dieselbe Mannschaft weiter (über „bestehende Mannschaften aufnehmen“); nur eigene Mannschaften der Fortführung brauchen eine Zuordnung. Die gespeicherte Zuordnung schlägt die Heuristik über Verein, Name und Kürzel, auch für die Tabellenübernahme.
 - `rake licenses:normalize_ids` (#1065): stellt Lizenzen mit dem Altschlüssel `_id` auf `id` um (Wert bleibt), vergibt doppelte und fehlende IDs je Profil neu. Probelauf, `APPLY=1` schreibt. `data_health:duplicate_license_ids` meldet doppelte IDs im selben Profil.
+- „Team-Feedback: einzeln“ lässt sich nach Liga, abgebender Mannschaft und genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
+
+### Behoben
+- Livestream-Wächter: Sendet ein Ausrichter im Pokal zwei Partien nacheinander über denselben Streamschlüssel, gibt die erste Übertragung den Schlüssel jetzt frei, wenn für die weiteren Partien eine Übertragung angelegt ist. Bisher galt das als mehrdeutig, weil jede Pokalpartie einen eigenen Spieltag hat; die automatische Übergabe fiel aus und wurde alle fünf Minuten gemeldet.
+- Livestream-Wächter: Fehlt bei offenem Spielbericht kurz das Signal, während die nächste Partie bald beginnt, wird die laufende Übertragung nicht mehr sofort beendet, sondern erst nach 15 Minuten ohne Signal.
+- Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“, und „die nächste Partie beginnt gleich“ wird erst ab 15 Minuten vor dem Anwurf gemeldet. Beginnen zwei Partien über denselben Schlüssel zur selben Zeit, wird das gemeldet und nichts beendet.
+- Livestream-Wächter: Läuft eine Partie über die Übertragung einer späteren Partie, nennt die Meldung jetzt beide und fragt nach der falsch gestarteten Übertragung.
+- „Team-Feedback: einzeln“: Die Notenschwelle lässt sich über die ganze Skala von 1 bis 10 einstellen statt nur bis 6, und in schmalen Auswahlfeldern verdeckt der Pfeil den Text nicht mehr.
+- Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
 
 ### Verbessert
 
