@@ -73,6 +73,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - `transfers:backfill_profile_releases` erkennt beide Enden als regulär.
 - Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
 - Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
+- Lizenzantrag (#891): Mitgliedschaft und Antragssperre werden vor den GF-Grenzen und der Kopie in einer Fortführung geprüft; die Absage nennt so keine Lizenzen fremder Personen mehr. Die für eine Kombination zuständige SBK bearbeitet die Erst-/Zweitlizenz auch an der Partnerlizenz im anderen Spielbetrieb.
 
 ## [2.15.0] - 2026-12-14
 

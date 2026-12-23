@@ -104,6 +104,19 @@ module LicenseAccessScope
   # statt `Date.current`, und deaktivierte Profile fallen über `Player.active`
   # heraus. Alle drei Abweichungen sind hier die großzügigere Variante, führen
   # also nicht zu einer falschen Absage.
+  # Erst-/Zweitlizenz an einer Lizenz bearbeiten (api#891 § 8): neben der SBK
+  # des Spielbetriebs der Lizenz auch die für die Kombination zuständige SBK,
+  # wenn die Partnerlizenz in ihrem Spielbetrieb liegt.
+  def gf_role_license_access?(ph, player, license)
+    return true if sbk_can_access_license?(ph, license)
+
+    key = player.gf_competition_key(license)
+    pair = key && player.gf_active_pair(*key)
+    return false unless pair&.includes_license?(Player.license_entry_id(license).to_s)
+
+    GfRoleAuthority.permitted?(ph, GfRoleAuthority.for_pair(pair))
+  end
+
   def player_in_team_clubs?(player, team)
     club_ids = team.all_club_ids.compact.uniq
     Array(player.clubs).any? do |entry|
