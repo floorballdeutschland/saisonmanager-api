@@ -381,6 +381,7 @@ class StreamWatchdog
   #
   #   1. Mehrdeutigkeit sperrt, genau wie bei der Zuordnung. Sonst reichte es,
   #      dass irgendeine Mannschaft mit demselben Schlüssel irgendwo anwirft.
+  #      Ausnahme: Für jede Partie ist eine Übertragung angelegt (#alle_angelegt?).
   #   2. Gehört die laufende Übertragung selbst zu der Partie, die gleich
   #      beginnt, ist das Vorlauf und keine Übergabe -- wer den Stream eine
   #      Viertelstunde vor Anwurf startet (Kameracheck, Einlaufmusik), verlor ihn
@@ -397,10 +398,11 @@ class StreamWatchdog
     end
     return false if spiele.empty?
 
-    if spiele.map(&:game_day_id).uniq.size > 1
+    if spiele.map(&:game_day_id).uniq.size > 1 && !alle_angelegt?(satz, spiele)
       # Als Problem, nicht als Notiz: Der Schlüssel bleibt dann belegt, und die
       # Übergabe auf dem zweiten Spieltag fällt aus (#877, Review).
-      problem('Streamschlüssel trifft mehrere Spieltage -- keine Übergabe')
+      problem("#{satz.title}: Streamschlüssel trifft mehrere Spieltage " \
+              "(Spiele #{spiele.map(&:id).sort.join(', ')}) -- keine Übergabe")
       return false
     end
 
@@ -422,6 +424,12 @@ class StreamWatchdog
       notiz("#{satz.title}: Partie ohne Anwurfzeit auf dem Spieltag -- keine Übergabe")
       return false
     end
+
+    # Was vor der laufenden Partie angeworfen wurde, ist nicht die nächste. Ohne
+    # diese Zeile gewann im `min_by` unten immer die früheste Partie des Tages:
+    # Ab dem zweiten Spiel wurde sie als überfällig gemeldet und verdeckte die
+    # wirklich nächste, deren Übergabe dann ausfiel.
+    andere = andere.reject { |kandidat| kandidat.start_date < spiel.start_date } if spiel&.start_date
 
     # ZWEI VERSCHIEDENE FENSTER, und das ist der Kern dieser Methode:
     #
@@ -449,6 +457,19 @@ class StreamWatchdog
 
     naechster.start_date > @now - HANDOVER_LEAD &&
       naechster.start_date <= @now + HANDOVER_LEAD
+  end
+
+  # Mehrere Spieltage sind nur dann ein Rätsel, wenn unklar ist, was gesendet
+  # wird. Im Pokal hat jede Partie ihren eigenen Spieltag, und ein Ausrichter
+  # sendet zwei davon nacheinander über denselben Schlüssel. Ist die laufende
+  # Übertragung zugeordnet und für jede Partie eine eigene angelegt, steht die
+  # Reihenfolge fest (SAISONMANAGER-5C, 20.12.2026). Alle übrigen Sicherungen der
+  # Übergabe gelten weiter.
+  def alle_angelegt?(satz, spiele)
+    return false if satz.game_id.nil?
+
+    ids = spiele.map(&:id)
+    (ids - StreamBroadcast.where(game_id: ids).pluck(:game_id)).empty?
   end
 
   def zuordenbar?(spiel)

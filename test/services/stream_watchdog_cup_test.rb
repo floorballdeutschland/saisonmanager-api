@@ -44,8 +44,16 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
     @now = Time.zone.parse('2026-10-31 16:00:00 +01:00')
   end
 
-  def spiel(home, guest, start_time)
-    Game.create!(game_day: @tag, home_team: home, guest_team: guest, start_time:, forfait: 0,
+  def weiterer_spieltag
+    GameDay.create!(league: @tag.league, arena: @tag.arena, club: @bonn, number: 2, date: '2026-10-31')
+  end
+
+  def uebertragung(id, spiel)
+    StreamBroadcast.create!(broadcast_id: id, stream_id: 'stream-1', title: 'Pokal', game_id: spiel.id)
+  end
+
+  def spiel(home, guest, start_time, tag: @tag)
+    Game.create!(game_day: tag, home_team: home, guest_team: guest, start_time:, forfait: 0,
                  overtime: false, legacy: false, events: [], players: { 'home' => [], 'guest' => [] })
   end
 
@@ -135,5 +143,78 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
 
     assert_nil StreamBroadcast.find_by(broadcast_id: 'bc-1').game_id
     assert_empty api.completed
+  end
+
+  # Im Pokal hat jede Partie ihren eigenen Spieltag. Zwei angelegte Übertragungen
+  # über denselben Schlüssel sind deshalb kein Rätsel, sondern der Plan
+  # (SAISONMANAGER-5C: am 20.12.2026 in Chemnitz und Kiel als mehrdeutig gemeldet).
+  test 'uebergibt zwischen zwei Spieltagen, wenn fuer beide Partien eine Uebertragung angelegt ist' do
+    laufend = spiel(@bonn1, @gast, '14:00')
+    naechste = spiel(@bonn1, @gast, '16:05', tag: weiterer_spieltag)
+    uebertragung('bc-1', laufend)
+    uebertragung('bc-2', naechste)
+    laufend.update!(game_status: 'match_record_closed')
+
+    api = FakeApi.new('key-bonn-1')
+    ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+    assert_equal ['bc-1'], api.completed
+    assert_empty ergebnis[:problems]
+  end
+
+  test 'GEGENPROBE: zwei Spieltage, aber der Bericht ist offen -- die sendende Uebertragung bleibt' do
+    laufend = spiel(@bonn1, @gast, '14:00')
+    uebertragung('bc-1', laufend)
+    uebertragung('bc-2', spiel(@bonn1, @gast, '16:05', tag: weiterer_spieltag))
+
+    api = FakeApi.new('key-bonn-1')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+  end
+
+  test 'GEGENPROBE: zwei Spieltage, die zweite Partie ohne Uebertragung -- mehrdeutig, mit Titel gemeldet' do
+    laufend = spiel(@bonn1, @gast, '14:00')
+    zweite = spiel(@bonn1, @gast, '16:05', tag: weiterer_spieltag)
+    zweite.update_columns(stream_key_team_id: @bonn1.id)
+    uebertragung('bc-1', laufend)
+    laufend.update!(game_status: 'match_record_closed')
+
+    api = FakeApi.new('key-bonn-1')
+    ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+    meldung = ergebnis[:problems].find { |p| p.include?('mehrere Spieltage') }
+    assert_includes meldung, 'Pokal'
+    assert_includes meldung, zweite.id.to_s
+  end
+
+  # Eine Partie, die vor der laufenden angeworfen wurde, ist nicht die nächste.
+  test 'eine fruehere Partie gilt nicht als die naechste' do
+    frueher = spiel(@bonn1, @gast, '13:00')
+    frueher.update!(game_status: 'match_record_closed')
+    uebertragung('bc-0', frueher).update!(ended_at: @now - 1.hour, ended_reason: 'Spielbericht geschlossen')
+    uebertragung('bc-1', spiel(@bonn1, @gast, '15:30'))
+
+    api = FakeApi.new('key-bonn-1')
+    ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+    assert_empty ergebnis[:problems]
+  end
+
+  test 'eine fruehere Partie verdeckt die naechste nicht' do
+    frueher = spiel(@bonn1, @gast, '10:00')
+    frueher.update!(game_status: 'match_record_closed')
+    uebertragung('bc-0', frueher).update!(ended_at: @now - 4.hours, ended_reason: 'Spielbericht geschlossen')
+    laufend = spiel(@bonn1, @gast, '14:00')
+    laufend.update!(game_status: 'match_record_closed')
+    uebertragung('bc-1', laufend)
+    uebertragung('bc-2', spiel(@bonn1, @gast, '16:05'))
+
+    api = FakeApi.new('key-bonn-1')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_equal ['bc-1'], api.completed
   end
 end
