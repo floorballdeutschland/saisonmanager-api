@@ -76,6 +76,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Wechsel nach dem 31.07.: Die Freigabe gilt bis zum Wechsel weiter, für alle Prüfungen über `Player.effective_valid_until`. Ein vorzeitiges Ende (Widerruf, Transfer, Deaktivierung) beendet sie wie bisher.
   - Der Saisonwechsel nach vorn beendet die laufenden Freigaben der alten Saison mit dem Zeitpunkt des Wechsels, auch vor dem 31.07. Ein Rückwärtswechsel beendet nichts und stellt nichts wieder her. Die neue Vorschau `GET admin/settings/season_switch_preview` nennt vorher die Zahl.
   - Zwischen 01.08. und Wechsel erteilte Freigaben gehören zur Saison ihres Antrags: im Juli beantragt zur alten, ab 01.08. beantragt zur kommenden.
+  - Offene Freigabeanträge der alten Saison schließt der Saisonwechsel nach vorn (Status „annulliert“ wie beim Fristablauf), sonst wären sie bei Erteilung sofort abgelaufen. Die Vorschau nennt die Zahl (`expiring_release_requests`).
   - Bestehende Freigaben (Ende 15.07.) stellt `transfers:attach_release_seasons` um, Probelauf ist Standard.
   - `transfers:backfill_profile_releases` erkennt beide Enden als regulär.
 - Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
