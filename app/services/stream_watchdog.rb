@@ -376,52 +376,30 @@ class StreamWatchdog
   # Ausnahme: Sie laufen nacheinander über denselben Schlüssel, und jede braucht
   # eine eigene Übertragung. Die vorherige muss weg, bevor die nächste anfängt.
   #
-  # DREI SICHERUNGEN, die dieser Pfad ursprünglich nicht hatte und die ihn zum
-  # gefährlichsten Weg im Wächter machten:
+  # Die SICHERUNGEN, ohne die dies der gefährlichste Weg im Wächter wäre:
   #
   #   1. Mehrdeutigkeit sperrt, genau wie bei der Zuordnung. Sonst reichte es,
   #      dass irgendeine Mannschaft mit demselben Schlüssel irgendwo anwirft.
-  #   2. Gehört die laufende Übertragung selbst zu der Partie, die gleich
-  #      beginnt, ist das Vorlauf und keine Übergabe -- wer den Stream eine
+  #      Ausnahme: Für jede Partie ist eine Übertragung angelegt (#alle_angelegt?).
+  #   2. Die eigene Partie ist kein Nachfolger -- wer den Stream eine
   #      Viertelstunde vor Anwurf startet (Kameracheck, Einlaufmusik), verlor ihn
-  #      sonst fünf Minuten vor dem Anpfiff.
-  #   3. Liegt Signal an und ist der Bericht des laufenden Spiels nicht
-  #      geschlossen, wird nicht übergeben: Verglichen wird der PAPIERANWURF der
-  #      nächsten Partie, und eine Verlängerung im laufenden Spiel darf keine
-  #      sendende Übertragung kappen. Das kann den Schlüssel blockieren -- dann
-  #      steht das im Problembericht, statt dass mitten im Spiel abgeschaltet
-  #      wird.
+  #      sonst fünf Minuten vor dem Anpfiff. Frühere Partien sind es auch nicht.
+  #   3. Ist der Bericht des laufenden Spiels offen, wird nicht übergeben, solange
+  #      gesendet wird oder das Signal kürzer als SIGNAL_TIMEOUT fehlt: Verglichen
+  #      wird der PAPIERANWURF der nächsten Partie, und in einer Verlängerung darf
+  #      weder der Plan noch ein kurzer Netzaussetzer die Sendung kappen. Das kann
+  #      den Schlüssel blockieren -- dann steht das im Problembericht, statt dass
+  #      mitten im Spiel abgeschaltet wird.
+  #   4. Auf Unwissen hin (keine Zuordnung, fehlende Anwurfzeit, zwei Partien zur
+  #      selben Zeit) wird nicht abgeschaltet.
   def uebergabe_faellig?(teams, satz, spiel, signal_aktiv)
     spiele = GameStreamKey.games_using(teams, [tag_heute]).select do |kandidat|
       kandidat.id == spiel&.id || kandidat.id == satz.game_id || nachfolger?(kandidat)
     end
-    return false if spiele.empty?
+    melde_falsche_uebertragung(satz, spiel, spiele) if signal_aktiv
 
-    if spiele.map(&:game_day_id).uniq.size > 1
-      # Als Problem, nicht als Notiz: Der Schlüssel bleibt dann belegt, und die
-      # Übergabe auf dem zweiten Spieltag fällt aus (#877, Review).
-      problem('Streamschlüssel trifft mehrere Spieltage -- keine Übergabe')
-      return false
-    end
-
-    # Die eigene Partie zählt nicht als Nachfolger: Wer den Stream mit Vorlauf
-    # startet, verlöre ihn sonst kurz vor dem Anpfiff. Ohne bekannte Zuordnung
-    # lässt sich das nicht auseinanderhalten -- dann wird gar nicht übergeben.
-    if spiel.nil? && satz.game_id.nil?
-      notiz("#{satz.title}: kein Spiel zugeordnet -- keine Übergabe")
-      return false
-    end
-
-    andere = spiele.reject do |kandidat|
-      kandidat.id == spiel&.id || kandidat.id == satz.game_id
-    end
-
-    if andere.any? { |kandidat| kandidat.start_date.nil? }
-      # Wie bei der Zuordnung: Ohne Anwurfzeit ist unbekannt, wann die nächste
-      # Partie beginnt -- und auf Unwissen hin wird nicht abgeschaltet.
-      notiz("#{satz.title}: Partie ohne Anwurfzeit auf dem Spieltag -- keine Übergabe")
-      return false
-    end
+    naechster = naechste_partie(satz, spiel, spiele)
+    return false if naechster.nil?
 
     # ZWEI VERSCHIEDENE FENSTER, und das ist der Kern dieser Methode:
     #
@@ -429,26 +407,109 @@ class StreamWatchdog
     #     während die alte Übertragung noch sendet, ist genau die Lage, die sonst
     #     vollständig verstummt: keine Übergabe, keine Notabschaltung (deren
     #     Timer läuft nur bei Signalverlust), keine Meldung -- der Schlüssel
-    #     bliebe dauerhaft belegt, ohne dass es jemand erfährt.
+    #     bliebe dauerhaft belegt, ohne dass es jemand erfährt. Nach vorn reicht
+    #     er nur HANDOVER_LEAD weit: Eine Partie in vier Stunden ist kein Problem.
     #   * Das ABSCHALTEN bleibt eng. Übergeben wird nur um den Anwurf herum;
     #     sonst risse eine Partie vom Nachmittag am Abend noch eine Sendung ab.
-    naechster = andere.select { |kandidat| kandidat.start_date > @now - GAME_LOOKBACK }
-                      .min_by(&:start_date)
-    return false if naechster.nil?
+    return false if naechster.start_date > @now + HANDOVER_LEAD
 
-    if signal_aktiv && !spiel&.match_record_closed?
-      # NICHT abschalten, solange gesendet wird und das laufende Spiel nicht
-      # abgeschlossen ist: Verglichen wird der Papieranwurf, und eine
-      # Verlängerung darf keine sendende Übertragung kappen.
-      verzug = ((@now - naechster.start_date) / 60).floor
-      lage = verzug.negative? ? 'beginnt gleich' : "läuft seit #{verzug} min"
-      problem("#{satz.title}: die nächste Partie #{lage}, aber die laufende Übertragung " \
-              'sendet noch und ihr Spielbericht ist nicht geschlossen -- nicht übergeben')
+    unless spiel.match_record_closed?
+      if signal_aktiv
+        melde_blockierte_uebergabe(satz, naechster)
+        return false
+      end
+      return false if (satz.offline_for(@now) || 0) < SIGNAL_TIMEOUT
+    end
+
+    naechster.start_date > @now - HANDOVER_LEAD
+  end
+
+  # Die Partie, die nach der laufenden über denselben Schlüssel gesendet wird.
+  # nil, wenn es keine gibt oder die Reihenfolge nicht sicher feststeht.
+  def naechste_partie(satz, spiel, spiele)
+    andere = spiele.reject { |kandidat| kandidat.id == spiel&.id || kandidat.id == satz.game_id }
+
+    # Was vor der laufenden Partie angeworfen wurde, ist nicht die nächste. Es
+    # fällt VOR der Mehrdeutigkeitsprüfung heraus, sonst sperrte eine längst
+    # gespielte Partie auf einem anderen Spieltag die Übergabe den ganzen Tag.
+    if spiel&.start_date
+      andere = andere.reject { |kandidat| kandidat.start_date && kandidat.start_date < spiel.start_date }
+    end
+    return nil if andere.empty?
+    return nil unless reihenfolge_klar?(satz, spiel, andere)
+
+    andere.select { |kandidat| kandidat.start_date > @now - GAME_LOOKBACK }.min_by(&:start_date)
+  end
+
+  def reihenfolge_klar?(satz, spiel, andere)
+    if [spiel, *andere].compact.map(&:game_day_id).uniq.size > 1 && !alle_angelegt?(satz, andere)
+      # Als Problem, nicht als Notiz: Der Schlüssel bleibt dann belegt, und die
+      # Übergabe auf dem zweiten Spieltag fällt aus (#877, Review).
+      problem("#{satz.title}: Streamschlüssel trifft mehrere Spieltage " \
+              "(Spiele #{[spiel, *andere].compact.map(&:id).sort.join(', ')}) -- keine Übergabe")
       return false
     end
 
-    naechster.start_date > @now - HANDOVER_LEAD &&
-      naechster.start_date <= @now + HANDOVER_LEAD
+    # Ohne bekannte Zuordnung lässt sich der Vorlauf zur eigenen Partie nicht von
+    # einer Übergabe unterscheiden -- dann wird gar nicht übergeben.
+    if spiel.nil?
+      notiz("#{satz.title}: kein Spiel zugeordnet -- keine Übergabe")
+      return false
+    end
+
+    if [spiel, *andere].any? { |partie| partie.start_date.nil? }
+      # Wie bei der Zuordnung: Ohne Anwurfzeit ist unbekannt, wann die nächste
+      # Partie beginnt -- und auf Unwissen hin wird nicht abgeschaltet.
+      notiz("#{satz.title}: Partie ohne Anwurfzeit auf dem Spieltag -- keine Übergabe")
+      return false
+    end
+
+    gleichzeitig = andere.select { |kandidat| kandidat.start_date == spiel.start_date }
+    return true if gleichzeitig.empty?
+
+    # Ein Schlüssel kann nur eine Partie senden. Welche gemeint ist, weiß der
+    # Wächter nicht; beide Übertragungen beendeten sich sonst gegenseitig.
+    problem("#{satz.title}: gleiche Anwurfzeit über denselben Streamschlüssel " \
+            "(Spiele #{[spiel, *gleichzeitig].map(&:id).sort.join(', ')}) -- keine Übergabe")
+    false
+  end
+
+  # Gesendet wird über die Übertragung einer Partie, die erst später beginnt,
+  # während eine frühere über denselben Schlüssel noch läuft: Vermutlich ist in
+  # der Halle die falsche Übertragung gestartet. Abgeschaltet wird deshalb nichts,
+  # aber das Spiel erscheint unter dem falschen Titel und im falschen Spielplan.
+  def melde_falsche_uebertragung(satz, spiel, spiele)
+    return if spiel&.start_date.nil? || spiel.start_date <= @now + HANDOVER_LEAD
+
+    laufend = spiele.find do |kandidat|
+      kandidat.start_date&.between?(@now - GAME_LOOKBACK, @now) && !kandidat.match_record_closed?
+    end
+    return if laufend.nil?
+
+    problem("#{satz.title}: sendet schon, beginnt aber erst um #{spiel.start_date.strftime('%H:%M')} Uhr, " \
+            "während Spiel #{laufend.id} über denselben Schlüssel läuft -- falsche Übertragung gestartet?")
+  end
+
+  def melde_blockierte_uebergabe(satz, naechster)
+    verzug = ((@now - naechster.start_date) / 60).floor
+    lage = verzug.negative? ? 'beginnt gleich' : "läuft seit #{verzug} min"
+    problem("#{satz.title}: die nächste Partie #{lage}, aber die laufende Übertragung " \
+            'sendet noch und ihr Spielbericht ist nicht geschlossen -- nicht übergeben')
+  end
+
+  # Mehrere Spieltage sind nur dann ein Rätsel, wenn unklar ist, was gesendet
+  # wird. Im Pokal hat jede Partie ihren eigenen Spieltag, und ein Ausrichter
+  # sendet zwei davon nacheinander über denselben Schlüssel. Ist die laufende
+  # Übertragung zugeordnet und für jede weitere Partie eine eigene angelegt, steht
+  # die Reihenfolge fest (SAISONMANAGER-5C, 20.12.2026).
+  #
+  # Auch BEENDETE Sätze zählen: Vorab angelegte Übertragungen stempelt
+  # #schliesse_verschwundene schon vor ihrer Partie als beendet.
+  def alle_angelegt?(satz, andere)
+    return false if satz.game_id.nil?
+
+    ids = andere.map(&:id)
+    (ids - StreamBroadcast.where(game_id: ids).pluck(:game_id)).empty?
   end
 
   def zuordenbar?(spiel)
