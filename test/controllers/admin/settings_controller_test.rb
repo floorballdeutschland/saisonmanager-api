@@ -69,20 +69,24 @@ module Admin
       assert_not Player.membership_running?(entry)
     end
 
-    # Festlegung 23.12.2026: Ein offener Freigabeantrag der alten Saison wäre
-    # nach dem Wechsel bei Erteilung sofort abgelaufen. Der Wechsel schließt ihn.
+    # Festlegung 23.12.2026: Was beim Wechsel offen ist, gehört zur alten Saison
+    # und endet. Maßgeblich ist die beim Antrag laufende Saison, nicht der
+    # Kalendertag: Der Wechsel kommt von Hand mal vor, mal nach dem 31.07.
     test 'Saisonwechsel schließt offene Freigabeanträge der alten Saison' do
       go = create(:game_operation, state_association_id: create(:state_association).id)
       home = create(:club, game_operation: go)
       target = create(:club, game_operation: go)
-      antrag = lambda do |am|
+      antrag = lambda do |am, season_id, request_type = 'release'|
         player = create(:player, clubs: [{ 'club_id' => home.id, 'home_club' => true }])
         TransferRequest.create!(player_id: player.id, requesting_club_id: target.id, former_club_id: home.id,
-                                status: 'pending_lv', request_type: 'release', created_by: @admin.id,
-                                created_at: am, season_id: 18)
+                                status: 'pending_lv', request_type:, created_by: @admin.id,
+                                created_at: am, season_id:)
       end
-      alt = antrag.call(Setting.berlin_zone.local(2025, 7, 31, 22))
-      neu = antrag.call(Setting.berlin_zone.local(2025, 8, 1, 0, 30))
+      # Im August vor dem (späten) Wechsel beantragt: alte Saison.
+      alt = antrag.call(Setting.berlin_zone.local(2025, 8, 5, 12), 17)
+      # Nach einem frühen Wechsel im Juli beantragt: neue Saison.
+      neu = antrag.call(Setting.berlin_zone.local(2025, 7, 20, 12), 18)
+      transfer = antrag.call(Setting.berlin_zone.local(2025, 6, 1, 12), 17, 'transfer')
       login(@admin)
 
       get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 18 }
@@ -93,6 +97,7 @@ module Admin
       assert_equal 1, JSON.parse(response.body)['expired_release_requests']
       assert_equal 'expired', alt.reload.status
       assert_equal 'pending_lv', neu.reload.status
+      assert_equal 'pending_lv', transfer.reload.status, 'Transferanträge bleiben'
     end
 
     test 'VM bekommt keine Saisonwechsel-Vorschau → 403' do
