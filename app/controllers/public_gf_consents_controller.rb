@@ -1,10 +1,13 @@
 # Bestätigungsseite der Person (bzw. Erziehungsberechtigten) zum Zweitlizenz-
-# oder Tauschantrag (#1063). GET zeigt nur, worum es geht (Mail-Scanner rufen
-# Links vorab ab); erst POST entscheidet.
+# oder Tauschantrag (#1063). `view` zeigt nur, worum es geht, `decide`
+# entscheidet. Das Token steht im Link hinter `#` (geht nicht an den Server)
+# und kommt nur im Rumpf eines POST an, nie in einer URL: So steht es in keinem
+# Server-Log (Review 23.12.2026). Mail-Scanner, die Links vorab abrufen, laden
+# nur die Seite.
 class PublicGfConsentsController < ApplicationController
   skip_before_action :authenticate_user
 
-  # GET public/gf_consent?token=
+  # POST public/gf_consent/view { token }
   def show
     consent = find_consent
     return render json: { message: 'Der Link ist ungültig oder abgelaufen.' }, status: :not_found unless consent

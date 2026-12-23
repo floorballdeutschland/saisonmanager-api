@@ -11,6 +11,7 @@ class PlayersController < ApplicationController
   include ClubListAccess
   include PlayerMasterDataAccess
   include GfSecondLicenseRequests
+  include GfLicenseWithdrawals
 
   skip_before_action :authenticate_user, only: %i[transfers_public stats]
   before_action :authenticate_public_request, only: %i[transfers_public stats]
@@ -361,8 +362,8 @@ class PlayersController < ApplicationController
       # ausdrueckliches Ja nimmt die Gebuehr weg: `true` (JSON) oder "true"
       # (Formular). Der Typ-Caster laese jeden unbekannten Text als Ja.
       free_of_charge = [true, 'true'].include?(params[:free_of_charge])
-      return render json: { message: 'Kostenfrei ablehnen darf nur ein Admin.' }, status: :forbidden if
-        gf_free_rejection_forbidden?(free_of_charge, player, license)
+      free_refusal = gf_free_rejection_refusal(free_of_charge, player, license)
+      return render json: { message: free_refusal }, status: :forbidden if free_refusal
 
       blocked = License.change_blocked_reason(license, params[:license_status_id].to_i, params[:reason],
                                               free_of_charge:)
@@ -374,7 +375,8 @@ class PlayersController < ApplicationController
       # Reaktivieren einer Lizenz in einer Kombination nur durch die zuständige
       # SBK oder Admin.
       gf_role = params[:gf_role].presence
-      gf = GfRoleAssignment.new(player, user: current_user, ph:, swap_form_received_on: params[:swap_form_received_on])
+      gf = GfRoleAssignment.new(player, user: current_user, ph:, swap_form_received_on: params[:swap_form_received_on],
+                                                             exception_reason: params[:gf_exception_reason])
       gf_blocked = gf.transition_blocked_reason(license, params[:license_status_id].to_i)
       return render json: { message: gf_blocked }, status: :unprocessable_entity if gf_blocked
 
@@ -444,10 +446,8 @@ class PlayersController < ApplicationController
         # überschreiben, und beide sähen sonst „einzige Ligalizenz“.
         player.lock!
         license_index = player.licenses.index { |lic| lic['id'] == params[:license_id] }
-        unless license_index
-          gf_error = 'Lizenz nicht gefunden.'
-          raise ActiveRecord::Rollback
-        end
+        gf_error = license_change_refusal_after_lock(player.licenses, license_index, gf, free_of_charge)
+        raise ActiveRecord::Rollback if gf_error
 
         player.licenses.map!.with_index do |lic, idx|
           # Über License.current_status_id statt über `history.sort_by.last`: Der
@@ -541,6 +541,9 @@ class PlayersController < ApplicationController
     Player.transaction do
       player.lock!
       license = player.license_by_id(params[:license_id])
+      error = 'Lizenz nicht gefunden.' unless license
+      raise ActiveRecord::Rollback if error
+
       error = GfRoleAssignment.new(player, user: current_user, ph:, swap_form_received_on: params[:swap_form_received_on])
                               .change_role(license, params[:gf_role])
       raise ActiveRecord::Rollback if error
@@ -645,33 +648,7 @@ class PlayersController < ApplicationController
     return render json: { message: 'Keine Berechtigung für dieses Team!' }, status: :forbidden unless allowed
     return if gf_withdraw_via_request(player, params[:license_id], team) # #1063
 
-    last_status_id = LicenseEffectiveStatus.current_status_id(found_license)
-    unless last_status_id == License::REQUESTED
-      return render json: { message: 'Nur beantragte Lizenzen können zurückgezogen werden.' },
-                    status: :unprocessable_entity
-    end
-
-    # Vor der Karenzzeit: Die loeschte den ganzen Eintrag, und bei einer
-    # Reaktivierung ist das die frueher erteilte Lizenz.
-    if License.pending_reactivation?(found_license)
-      player.withdraw_reactivation!(found_license, current_user.id)
-      return render json: { success: true } if player.save
-
-      return render json: { message: player.errors }, status: :unprocessable_entity
-    end
-
-    last_requested = License.grace_period_anchor(found_license['history'])
-
-    if last_requested && (Time.now - last_requested['created_at'].to_time) < License.grace_period
-      player.licenses.reject! { |l| l['id'] == params[:license_id] }
-      if player.save
-        render json: { success: true, grace_period_deletion: true }
-      else
-        render json: { message: player.errors }, status: :unprocessable_entity
-      end
-    else
-      meta_user_license_change(License::WITHDRAWN)
-    end
+    withdraw_license_locked
   end
 
   def reenable_license_request

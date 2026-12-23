@@ -29,10 +29,16 @@ module LicenseDeadlineChecks
   #
   # `license`: die wieder eingestellte Lizenz (mit `_licenses` für Kopien). Ihr
   # erster Antrag entscheidet über das Ende der Lizenzierung.
+  #
+  # Das Ende der Lizenzierung misst die Liga, an der der Antrag entsteht (bei
+  # einer Fortführung die Hauptrunde), den Express-Schluss das nächste Spiel
+  # der Mannschaft, für die der Verein beantragt (bei einer Fortführung die
+  # Fortführung). Das Antragsformular rechnet genauso (license_deadline_hints,
+  # Review 23.12.2026).
   def license_request_closed?(team, ph, express: false, license: nil)
-    target = team && license_request_target(team).first
+    target = team&.stored_main_round_team
     closed = license_period_closed_message(target, ph, license) ||
-             (express && express_cutoff_message(target, ph))
+             (express && express_cutoff_message(team, ph))
     return false unless closed
 
     render json: { message: closed }, status: :unprocessable_entity
@@ -86,7 +92,7 @@ module LicenseDeadlineChecks
   # Lizenzierung und Fristen vor dem nächsten Spiel. Nur Hinweise; die Absage
   # kommt aus request_license.
   def license_deadline_hints(team)
-    period_end, label = license_period_end(team&.league)
+    period_end, label = license_period_end(team&.stored_main_round_team&.league)
     {
       license_period_end: period_end && { date: period_end.iso8601, label:,
                                           closed: Setting.berlin_today > period_end },

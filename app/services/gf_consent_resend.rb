@@ -6,10 +6,12 @@
 #   Vereins- bzw. SBK-Profil hinterlegten Adressen.
 #
 # Hier gilt für alle außer dem Admin:
-# - höchstens ein Versand je Zustimmung in WAIT,
+# - höchstens ein Versand je Zustimmung und Adresse in WAIT; an eine geänderte
+#   Adresse (etwa ein korrigierter Tippfehler) geht es sofort,
 # - die Kontaktadresse eines beteiligten Vereins ist nie die Adresse der Person.
-# Eine geänderte Adresse der Person wird mit Zeitpunkt und Benutzer vermerkt;
-# die SBK sieht beides.
+# Die SBK wird erst gefragt, wenn Person und Vereine zugestimmt haben.
+# Geht die Anfrage an eine andere Adresse der Person als bisher, wird das mit
+# Zeitpunkt und Benutzer vermerkt; die SBK sieht beides.
 class GfConsentResend
   WAIT = 10.minutes
 
@@ -25,17 +27,21 @@ class GfConsentResend
   # nil bei Erfolg, sonst Result mit Text und HTTP-Status.
   def call(email = nil)
     return refuse('Diese Zustimmung ist nicht mehr offen.') unless @request.open? && @consent.status == 'pending'
-    return refuse(wait_message, :too_many_requests) if waiting?
+    if @consent.party == 'game_operation' && !@request.club_consents_complete?
+      return refuse('Die SBK wird gefragt, sobald Person und Vereine zugestimmt haben.')
+    end
 
     email = email.to_s.strip.presence
     error = email && address_error(email)
     return refuse(error) if error
 
-    changed = @consent.party == 'person' && email.present? && !same?(email, @consent.email)
-    email ||= stored_person_email if @consent.party == 'person'
-    return refuse('Keine Empfängeradresse vorhanden.') unless GfLicenseRequestNotifier.ask(@consent, to: email)
+    target = @consent.party == 'person' ? email || stored_person_email : email
+    changed = @consent.party == 'person' && target.present? && !same?(target, @consent.email)
+    return refuse(wait_message, :too_many_requests) if waiting? && !changed
+    return refuse('Keine Empfängeradresse vorhanden.') unless GfLicenseRequestNotifier.ask(@consent, to: target)
 
     @consent.update_columns(email_changed_at: Time.current, email_changed_by: @user&.id) if changed
+    mark_sbk_asked if @consent.party == 'game_operation'
     nil
   end
 
@@ -75,6 +81,12 @@ class GfConsentResend
 
   def club_addresses
     @club_addresses ||= GfClubAddresses.new(@request.involved_club_ids)
+  end
+
+  # Wie GfLicenseRequestNotifier.ask_sbks: gefragt ist gefragt.
+  def mark_sbk_asked
+    asked = Array(@request.data['sbk_asked']) | [@consent.id]
+    @request.update_columns(data: @request.data.merge('sbk_asked' => asked))
   end
 
   def same?(one, other)

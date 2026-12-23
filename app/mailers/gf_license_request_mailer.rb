@@ -13,7 +13,8 @@ class GfLicenseRequestMailer < ApplicationMailer
     # als er endete, entstünde sonst ein neuer, gültiger Link.
     return if consent.email.blank? || consent.status != 'pending' || !consent.gf_license_request.open?
 
-    @url = "#{FrontendUrl.base}/zweitlizenz-bestaetigung?#{{ token: consent.issue_token! }.to_query}"
+    # Hinter `#`: Der Browser schickt das Token nicht an den Server (Logs).
+    @url = "#{FrontendUrl.base}/zweitlizenz-bestaetigung##{{ token: consent.issue_token! }.to_query}"
     templated_mail(to: consent.email, placeholders: placeholders.merge(url: @url))
   end
 

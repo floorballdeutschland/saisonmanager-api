@@ -11,7 +11,7 @@ class GfLicenseRequestsController < ApplicationController
   # Eigene Anträge (antragstellender Verein bzw. Mannschaft) und Zustimmungen,
   # die beim eigenen Verein ausstehen.
   def index
-    requests = GfLicenseRequest.includes(:consents, :player).where(season_id: Setting.current_season_id.to_i)
+    requests = GfLicenseRequest.includes(:consents, :player).where(season_id: Setting.current_season_id.to_i..)
     requests = requests.where(status: GfLicenseRequest::OPEN_STATUSES) unless params[:all] == 'true'
     visible = requests.order(created_at: :desc).select { |r| visible?(r) }
     render json: visible.map { |r| request_json(r) }
@@ -27,6 +27,9 @@ class GfLicenseRequestsController < ApplicationController
     return render json: { second_license: false } unless may_manage_team?(ph, team)
 
     team, league, = license_request_target(team)
+    # Hauptrundenteam ohne Liga: kein Wettbewerb, also kein Zweitlizenz-Antrag.
+    return render json: { second_license: false } unless league
+
     player = Player.find(params[:id])
     # Nur für Vereinsmitglieder: Die Antwort nennt die bestehende Lizenz.
     unless ph[:admin].present? || player_in_team_clubs?(player, team)
@@ -60,7 +63,9 @@ class GfLicenseRequestsController < ApplicationController
       license = player.license_by_id(params[:license_id])
       flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
       error = license ? flow.swap_blocked_reason(license, team.main_round_team) : 'Lizenz nicht gefunden.'
+      error ||= flow.guardian_email_refusal(params[:guardian_email], swap_teams(player, license))
       request = flow.create_swap_request!(license, team.main_round_team, guardian_email: params[:guardian_email]) unless error
+      error ||= 'Für diese Person ist bereits ein Tauschantrag offen.' unless request
     end
     return render json: { message: error }, status: :unprocessable_entity if error
 
@@ -75,7 +80,9 @@ class GfLicenseRequestsController < ApplicationController
     return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless request.open?
 
     flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
-    ActiveRecord::Base.transaction { flow.withdraw!(request) }
+    done = ActiveRecord::Base.transaction { flow.withdraw!(request) }
+    return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless done
+
     render json: request_json(request.reload)
   end
 
@@ -102,7 +109,9 @@ class GfLicenseRequestsController < ApplicationController
   def resend_person_consent
     consent = GfLicenseConsent.find(params[:id])
     request = consent.gf_license_request
-    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_resend?(consent, request)
+    unless consent.party == 'person' && requester?(request)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
 
     error = GfConsentResend.new(consent, user: current_user, ph:).call(params[:email])
     return render json: { message: error.message }, status: error.status if error
@@ -158,9 +167,14 @@ class GfLicenseRequestsController < ApplicationController
   # Pokal-Liga am Team hängt.
   def team_quota
     team = Team.find(params[:id])
-    return render json: { team_id: team.id, rules: nil } unless may_manage_team?(ph, team)
+    # Ohne Recht am Team oder außerhalb des GF-Ligenwettbewerbs der
+    # Erwachsenen keine Box (Review 23.12.2026): „Kein Kontingent festgelegt“
+    # wäre dort falsch.
+    unless may_manage_team?(ph, team) && team.main_round_team&.league&.gf_league_competition?
+      return render json: { team_id: team.id, rules: nil, may_view: false }
+    end
 
-    render json: GfQuota.new(team).summary
+    render json: GfQuota.new(team).summary.merge(may_view: true)
   end
 
   private
@@ -227,6 +241,11 @@ class GfLicenseRequestsController < ApplicationController
   def license_request_target(team)
     main = team.stored_main_round_team
     [main, main.league]
+  end
+
+  def swap_teams(player, license)
+    pair = player.gf_active_pair(*player.gf_competition_key(license))
+    Team.where(id: [pair.erst_team_id, pair.zweit_team_id]).to_a
   end
 
   def request_teams(request)

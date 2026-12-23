@@ -11,7 +11,9 @@
 #   4. Einträge ohne jede ID bekommen eine neue (19.12.2026: keiner).
 #
 # Geschrieben wird mit update_columns: ohne Validierung, ohne PaperTrail-Welle über
-# 28.000 Profile und ohne Rückwirkungen späterer Callbacks (#891).
+# 28.000 Profile und ohne Rückwirkungen späterer Callbacks (#891). Beim Schreiben
+# je Profil unter Sperre und auf dem frisch gelesenen Stand: Eine Lizenzänderung
+# während des Laufs geht so nicht verloren (Review 23.12.2026).
 #
 # Aufruf: rake licenses:normalize_ids            (Probelauf, schreibt nichts)
 #         rake licenses:normalize_ids APPLY=1    (schreibt)
@@ -23,46 +25,56 @@ namespace :licenses do
     conflicts = []
     examples = []
 
-    Player.where.not(licenses: nil).find_each do |player|
-      lics = Array(player.licenses)
+    # `log`: Konflikte und Beispiele nur beim zählenden Durchgang festhalten.
+    normalize = lambda do |player, lics, tally, log|
       seen = Set.new
       changed = false
-
       lics.each do |l|
         next unless l.is_a?(Hash)
 
         if l['id'].blank? && l['_id'].present?
           l['id'] = l.delete('_id')
-          counts[:moved] += 1
+          tally[:moved] += 1
           changed = true
         elsif l.key?('_id')
           if l['_id'].blank? || l['_id'] == l['id']
             l.delete('_id')
-            counts[:dropped_empty] += 1
+            tally[:dropped_empty] += 1
             changed = true
           else
-            conflicts << "Spieler #{player.id}: id #{l['id'].to_s[0, 8]} und _id #{l['_id'].to_s[0, 8]} verschieden"
+            log && conflicts << "Spieler #{player.id}: id #{l['id'].to_s[0, 8]} und _id #{l['_id'].to_s[0, 8]} verschieden"
           end
         end
 
         if l['id'].blank?
           l['id'] = SecureRandom.uuid
-          counts[:new_missing] += 1
+          tally[:new_missing] += 1
           changed = true
         elsif seen.include?(l['id'])
           old = l['id']
           l['id'] = SecureRandom.uuid
-          counts[:new_duplicate] += 1
-          examples << "Spieler #{player.id}: doppelte ID #{old.to_s[0, 8]} → #{l['id'][0, 8]} (Team #{l['team_id']}, Saison #{l['season_id']})"
+          tally[:new_duplicate] += 1
+          log && examples << "Spieler #{player.id}: doppelte ID #{old.to_s[0, 8]} → #{l['id'][0, 8]} (Team #{l['team_id']}, Saison #{l['season_id']})"
           changed = true
         end
         seen << l['id']
       end
+      changed
+    end
 
-      next unless changed
+    Player.where.not(licenses: nil).find_each do |player|
+      next unless normalize.call(player, Array(player.licenses).deep_dup, Hash.new(0), false)
 
       counts[:players] += 1
-      player.update_columns(licenses: lics) if apply
+      unless apply
+        normalize.call(player, Array(player.licenses).deep_dup, counts, true)
+        next
+      end
+
+      player.with_lock do
+        fresh = Array(player.licenses).deep_dup
+        player.update_columns(licenses: fresh) if normalize.call(player, fresh, counts, true)
+      end
     end
 
     puts "#{apply ? '' : '[PROBELAUF] '}Profile geändert: #{counts[:players]}"

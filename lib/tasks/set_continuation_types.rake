@@ -10,6 +10,10 @@
 #   Name enthält „Relegation“                    → relegation
 #   Modus playoff, oder Name „Playoff/Playdown“  → playoff
 #   Name „Meisterrunde/Platzierung/Zwischenrunde“ mit Vorrunde → placement
+#   Name „…meisterschaft“ (nicht DM) mit Vorrunde → league_championship
+#
+# Geschrieben wird mit Validierung und Verlauf (update!), nicht per
+# update_columns (Review 23.12.2026).
 #
 # Eine Art, die Quellligen braucht, wird nur gesetzt, wenn die Liga welche hat;
 # sonst steht sie in der Liste „ohne Quellligen“.
@@ -32,6 +36,7 @@ namespace :leagues do
         elsif name.match?(/relegation/i) then 'relegation'
         elsif league.league_type.to_s == 'playoff' || name.match?(/play-?offs?|play-?downs?/i) then 'playoff'
         elsif has_sources && name.match?(/meisterrunde|platzierung|zwischenrunde/i) then 'placement'
+        elsif has_sources && name.match?(/meisterschaft/i) then 'league_championship'
         end
 
       label = "Liga #{league.id} #{name} (Modus #{league.league_type.presence || '-'})"
@@ -45,7 +50,7 @@ namespace :leagues do
       end
 
       rows[:set] << "#{label} → #{type}"
-      league.update_columns(continuation_type: type) if apply
+      league.update!(continuation_type: type) if apply
     end
 
     puts "#{apply ? '' : '[PROBELAUF] '}Saison #{season}"

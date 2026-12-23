@@ -7,7 +7,7 @@ module Admin
     def index
       return forbidden unless ph[:admin].present? || ph[:sbk].present?
 
-      requests = GfLicenseRequest.includes(:consents, :player).where(season_id: Setting.current_season_id.to_i)
+      requests = GfLicenseRequest.includes(:consents, :player).where(season_id: Setting.current_season_id.to_i..)
       requests = requests.where(status: GfLicenseRequest::OPEN_STATUSES) unless params[:all] == 'true'
       visible = requests.order(created_at: :desc).select { |r| sbk_visible?(r) }
       render json: visible.map { |r| request_json(r) }
@@ -22,7 +22,9 @@ module Admin
       request = consent.gf_license_request
       flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
       free = free_of_charge?
-      return forbidden_free if free && !flow.free_rejection_allowed?(request)
+      if free && (refusal = flow.free_rejection_refusal(request))
+        return render json: { message: refusal }, status: :forbidden
+      end
 
       given = { true => true, 'true' => true, false => false, 'false' => false }[params[:given]]
       return render json: { message: 'Bitte zustimmen oder ablehnen.' }, status: :unprocessable_entity if given.nil?
@@ -42,9 +44,15 @@ module Admin
       return render json: { message: 'Bitte einen Grund angeben.' }, status: :unprocessable_entity if params[:reason].blank?
 
       flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
-      ActiveRecord::Base.transaction do
+      if free_of_charge? && (refusal = flow.free_rejection_refusal(request))
+        return render json: { message: refusal }, status: :unprocessable_entity
+      end
+
+      done = ActiveRecord::Base.transaction do
         flow.refuse!(request, "FD-Administration: #{params[:reason]}", free: free_of_charge?)
       end
+      return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless done
+
       GfLicenseRequestNotifier.closed(request.reload)
       render json: request_json(request)
     end
@@ -82,10 +90,6 @@ module Admin
 
     def forbidden
       render json: { message: 'Keine Berechtigung.' }, status: :forbidden
-    end
-
-    def forbidden_free
-      render json: { message: 'Kostenfrei ablehnen darf die SBK nur bei vollem Kontingent.' }, status: :forbidden
     end
 
     def free_of_charge?

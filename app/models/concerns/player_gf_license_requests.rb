@@ -6,7 +6,10 @@
 #     Lizenzantrag mit seinem ursprünglichen Antragszeitpunkt; Rolle,
 #     Zustimmungen und Reservierung entfallen.
 #   - Wechselt der Stammverein (Transfer) während des Antrags, verfällt dessen
-#     Zustimmung und wird beim neuen Stammverein neu eingeholt.
+#     Zustimmung und wird beim neuen Stammverein neu eingeholt; ist der neue
+#     Stammverein ein antragstellender Verein, entfällt sie.
+#
+# Mails (Abschluss, Express, Anfrage) gehen erst nach dem Commit.
 module PlayerGfLicenseRequests
   extend ActiveSupport::Concern
 
@@ -38,20 +41,44 @@ module PlayerGfLicenseRequests
     terminal = PlayerGfRoles::TERMINAL_REASONS.keys
 
     if request.open? && (new_license.nil? || terminal.include?(new_status))
-      new_license&.delete(GfLicenseRequest::LICENSE_KEY)
-      request.update_columns(status: new_status == License::WITHDRAWN ? 'withdrawn' : 'rejected',
-                             decided_at: Time.current, updated_at: Time.current)
-      request.void_links!
+      close_with_new_license(request, new_license, new_status)
     elsif existing.nil? || terminal.include?(gf_base_status(existing))
       return if request.status == 'approved' && gf_active_pair(request.season_id, request.female)
 
+      was_open = request.open?
       new_license&.delete(GfLicenseRequest::LICENSE_KEY)
       request.update_columns(status: 'converted', decided_at: Time.current, updated_at: Time.current,
                              decision_reason: 'Die bestehende Lizenz ist beendet; normaler Lizenzantrag.')
       request.void_links!
+      GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.express_on_convert(request.reload) } if was_open
     elsif request.open?
       renew_home_club_consent(request)
     end
+  end
+
+  # Die neue Lizenz endete über die Lizenzliste (abgelehnt, zurückgezogen,
+  # gelöscht, ungültig): Der Antrag endet mit, der Verein bekommt die
+  # Abschluss-Mail. Den Rückzug eines offenen Antrags leitet die Liste über den
+  # Antrag (GfSecondLicenseRequests#gf_withdraw_via_request). Express wie beim
+  # Abschluss über den Antrag
+  # (GfLicenseRequestFlow#waive_unsent_express!).
+  def close_with_new_license(request, new_license, new_status)
+    if new_license
+      new_license.delete(GfLicenseRequest::LICENSE_KEY)
+      waive_unsent_express_on_list(request, new_license)
+    end
+    request.update_columns(status: new_status == License::WITHDRAWN ? 'withdrawn' : 'rejected',
+                           decided_at: Time.current, updated_at: Time.current)
+    request.void_links!
+    GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.closed(request.reload) }
+  end
+
+  def waive_unsent_express_on_list(request, license)
+    return unless license['express'].present? && !request.data['express_notified']
+
+    license['express'] = false
+    entry = Array(license['history']).select { |h| h.is_a?(Hash) }.max_by { |h| LicenseEffectiveStatus.sort_key(h) }
+    entry[License::EXPRESS_WAIVED_KEY] = true if entry
   end
 
   def renew_home_club_consent(request)
@@ -59,8 +86,19 @@ module PlayerGfLicenseRequests
     home = home_club(Date.current)
     return unless consent && home && consent.club_id != home.id
 
-    consent.update!(club_id: home.id, status: 'pending', decided_at: nil, decided_by: nil, via: nil)
-    request.update_columns(status: 'pending_consents', updated_at: Time.current)
-    GfLicenseRequestNotifier.ask(consent)
+    if Team.find_by(id: request.team_id)&.all_club_ids&.include?(home.id)
+      # Der antragstellende Verein stimmt mit dem Antrag zu (wie beim Anlegen).
+      consent.destroy!
+      request.consents.reset
+      request.refresh_status!
+    else
+      consent.update!(club_id: home.id, status: 'pending', decided_at: nil, decided_by: nil, via: nil)
+      request.update_columns(status: 'pending_consents', updated_at: Time.current)
+    end
+    GfLicenseRequestNotifier.after_commit do
+      fresh = GfLicenseConsent.find_by(id: consent.id)
+      GfLicenseRequestNotifier.ask(fresh) if fresh&.status == 'pending'
+      GfLicenseRequestNotifier.after_consent(request.reload)
+    end
   end
 end
