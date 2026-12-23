@@ -50,7 +50,9 @@ class GfLicenseRequestFlow
       blocked: blocked_reasons(team, existing, season_id),
       consents: planned_consents(team, existing_team, guardian_email).map { |c| GfLicenseConsent.new(c).label },
       open_requests: open_requests_hint(team, existing_team, season_id),
-      deadline: Setting.deadline_in_season('second_license_request_end', season_id)&.iso8601
+      deadline: Setting.deadline_in_season('second_license_request_end', season_id)&.iso8601,
+      # Der Admin darf die Sperren mit Begründung übergehen (`gf_override_reason`).
+      override_allowed: admin?
     }
   end
 

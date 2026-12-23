@@ -83,6 +83,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert response.parsed_body['second_license']
     assert_empty response.parsed_body['blocked']
+    assert_not response.parsed_body['override_allowed']
 
     request_second(player)
     assert_response :success
