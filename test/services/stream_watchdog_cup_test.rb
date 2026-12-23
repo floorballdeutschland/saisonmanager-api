@@ -319,6 +319,40 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
     assert_empty api.completed
   end
 
+  test 'meldet, wenn ueber die Uebertragung einer spaeteren Partie gesendet wird' do
+    laufend = spiel(@bonn1, @gast, '15:00')
+    uebertragung('bc-1', spiel(@bonn1, @gast, '18:00', tag: weiterer_spieltag))
+    uebertragung('bc-2', laufend)
+
+    api = FakeApi.new('key-bonn-1')
+    ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+    meldung = ergebnis[:problems].find { |p| p.include?('falsche Übertragung') }
+    assert_includes meldung, '18:00'
+    assert_includes meldung, laufend.id.to_s
+  end
+
+  test 'GEGENPROBE: Vorlauf, geschlossener Bericht oder fehlendes Signal melden keine falsche Uebertragung' do
+    frueher = spiel(@bonn1, @gast, '13:00')
+    spaeter = spiel(@bonn1, @gast, '16:15', tag: weiterer_spieltag)
+    uebertragung('bc-1', spaeter)
+    uebertragung('bc-2', frueher)
+    assert_empty falsche_uebertragung_meldungen, 'Kameracheck eine Viertelstunde vorher'
+
+    spaeter.update!(start_time: '18:00')
+    assert_not_empty falsche_uebertragung_meldungen
+    assert_empty falsche_uebertragung_meldungen(status: 'inactive')
+
+    frueher.update!(game_status: 'match_record_closed')
+    assert_empty falsche_uebertragung_meldungen
+  end
+
+  def falsche_uebertragung_meldungen(status: 'active')
+    ergebnis = StreamWatchdog.new(api: FakeApi.new('key-bonn-1', status:), now: @now).run
+    ergebnis[:problems].select { |p| p.include?('falsche Übertragung') }
+  end
+
   # Laufende Partie und nächste auf einem eigenen Spieltag, beide angelegt.
   def zwei_partien(anwurf, eigene: '14:00')
     laufend = spiel(@bonn1, @gast, eigene)

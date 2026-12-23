@@ -393,7 +393,12 @@ class StreamWatchdog
   #   4. Auf Unwissen hin (keine Zuordnung, fehlende Anwurfzeit, zwei Partien zur
   #      selben Zeit) wird nicht abgeschaltet.
   def uebergabe_faellig?(teams, satz, spiel, signal_aktiv)
-    naechster = naechste_partie(teams, satz, spiel)
+    spiele = GameStreamKey.games_using(teams, [tag_heute]).select do |kandidat|
+      kandidat.id == spiel&.id || kandidat.id == satz.game_id || nachfolger?(kandidat)
+    end
+    melde_falsche_uebertragung(satz, spiel, spiele) if signal_aktiv
+
+    naechster = naechste_partie(satz, spiel, spiele)
     return false if naechster.nil?
 
     # ZWEI VERSCHIEDENE FENSTER, und das ist der Kern dieser Methode:
@@ -421,10 +426,7 @@ class StreamWatchdog
 
   # Die Partie, die nach der laufenden über denselben Schlüssel gesendet wird.
   # nil, wenn es keine gibt oder die Reihenfolge nicht sicher feststeht.
-  def naechste_partie(teams, satz, spiel)
-    spiele = GameStreamKey.games_using(teams, [tag_heute]).select do |kandidat|
-      kandidat.id == spiel&.id || kandidat.id == satz.game_id || nachfolger?(kandidat)
-    end
+  def naechste_partie(satz, spiel, spiele)
     andere = spiele.reject { |kandidat| kandidat.id == spiel&.id || kandidat.id == satz.game_id }
 
     # Was vor der laufenden Partie angeworfen wurde, ist nicht die nächste. Es
@@ -470,6 +472,22 @@ class StreamWatchdog
     problem("#{satz.title}: gleiche Anwurfzeit über denselben Streamschlüssel " \
             "(Spiele #{[spiel, *gleichzeitig].map(&:id).sort.join(', ')}) -- keine Übergabe")
     false
+  end
+
+  # Gesendet wird über die Übertragung einer Partie, die erst später beginnt,
+  # während eine frühere über denselben Schlüssel noch läuft: Vermutlich ist in
+  # der Halle die falsche Übertragung gestartet. Abgeschaltet wird deshalb nichts,
+  # aber das Spiel erscheint unter dem falschen Titel und im falschen Spielplan.
+  def melde_falsche_uebertragung(satz, spiel, spiele)
+    return if spiel&.start_date.nil? || spiel.start_date <= @now + HANDOVER_LEAD
+
+    laufend = spiele.find do |kandidat|
+      kandidat.start_date&.between?(@now - GAME_LOOKBACK, @now) && !kandidat.match_record_closed?
+    end
+    return if laufend.nil?
+
+    problem("#{satz.title}: sendet schon, beginnt aber erst um #{spiel.start_date.strftime('%H:%M')} Uhr, " \
+            "während Spiel #{laufend.id} über denselben Schlüssel läuft -- falsche Übertragung gestartet?")
   end
 
   def melde_blockierte_uebergabe(satz, naechster)
