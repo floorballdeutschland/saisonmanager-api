@@ -42,12 +42,13 @@ class License < ApplicationRecord
   # wieder offen. Ein Test hält ihn deshalb fest.
   REVOKED_REJECTION_KEY = 'revoked_rejection'.freeze
 
-  # Markierung an einem `beantragt`-Eintrag, der einen NEUEN Antragszeitpunkt
-  # setzt, obwohl die Lizenz schon einen Antrag hatte (api#1062): „erneut
-  # beantragen" nach Ablehnung oder Rückzug (reenable_license_request) und
-  # „gelöscht → beantragt" durch den Admin. Steht neben REVOKED_REJECTION_KEY,
-  # das weiter die Karenzzeit regelt: Ein erneuter Antrag startet keine neue
-  # Karenzzeit, aber neue Fristen. Bestandsdaten in JSONB, der Wert bleibt fest.
+  # Markierung an einem `beantragt`-Eintrag, der als erneuter Antrag zählt,
+  # obwohl die Lizenz schon einen Antrag hatte (api#1062): „erneut beantragen"
+  # nach Ablehnung oder Rückzug (reenable_license_request) und „gelöscht →
+  # beantragt" durch den Admin. Steht neben REVOKED_REJECTION_KEY, das weiter
+  # die Karenzzeit regelt: Ein erneuter Antrag startet keine neue Karenzzeit
+  # und verschiebt die Fristen nicht, es zählt die erste Beantragung
+  # (Festlegung 23.12.2026). Bestandsdaten in JSONB, der Wert bleibt fest.
   REAPPLIED_KEY = 'reapplied'.freeze
 
   # Verweis einer kopierten Lizenz (Fortführung, api#1065) auf ihre Quelllizenz

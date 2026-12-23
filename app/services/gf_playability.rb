@@ -160,8 +160,14 @@ class GfPlayability
     LicenseRequestCutoffs.express_cutoff(rules, game_date, start)
   end
 
+  # Festlegung C7 (23.12.2026): Lizenz eines Teams, das selbst in einer
+  # FD-Fortführung spielt (ohne Vorrunde). Auch für weitere Stufen, in die das
+  # Team über cup_leagues oder eine Kopie weiterkommt.
   def fd_continuation_license?(license, league)
-    league.continuation_type.present? && team_of(original(license))&.league_id == league.id
+    return false if league.continuation_type.blank?
+
+    own = team_of(original(license))&.league
+    own.present? && own.continuation_type.present? && own.game_operation&.national?
   end
 
   def lv_license?(license)
