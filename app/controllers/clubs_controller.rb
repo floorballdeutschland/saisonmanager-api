@@ -719,6 +719,8 @@ class ClubsController < ApplicationController
     # Zweitlizenz- und Tauschantrag im SM (#1063): steuert Vorabprüfung,
     # Kontingent-Box und „Tausch beantragen“ im Team-Lizenzwesen.
     result[:gf_requests_enabled] = GfLicenseRequest.enabled?
+    # „Tausch beantragen“ nur für Verein und Admin, nicht die SBK (C2).
+    result[:gf_may_request_swap] = result[:gf_requests_enabled] && gf_club_side?(current_user.permission_hash, team)
     result.merge!(license_deadline_hints(team))
     # Elternzustimmung: wird pro Liga über das Flag parental_consent_required
     # gesteuert. Das Flag steuert den Datenschutz-Block im Antragsformular;

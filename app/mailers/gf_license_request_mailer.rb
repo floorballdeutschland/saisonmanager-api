@@ -9,7 +9,9 @@ class GfLicenseRequestMailer < ApplicationMailer
   # liegt.
   def person_consent(consent)
     setup(consent.gf_license_request)
-    return if consent.email.blank? || consent.status != 'pending'
+    # Auch der Antrag muss noch offen sein: Lag die Mail in der Warteschlange,
+    # als er endete, entstünde sonst ein neuer, gültiger Link.
+    return if consent.email.blank? || consent.status != 'pending' || !consent.gf_license_request.open?
 
     @url = "#{FrontendUrl.base}/zweitlizenz-bestaetigung?#{{ token: consent.issue_token! }.to_query}"
     templated_mail(to: consent.email, placeholders: placeholders.merge(url: @url))

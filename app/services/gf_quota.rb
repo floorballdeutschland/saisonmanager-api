@@ -8,7 +8,9 @@
 # Zählung am Team der Hauptrunde:
 #   - jede Person mit einer gespeicherten Kombination (aktives Paar, nicht
 #     „zählt nicht“), an beiden Teams, egal wo die Erstlizenz liegt;
-#   - dazu offene Zweitlizenz-Anträge (Reservierung, Reihenfolge der Anträge);
+#   - dazu erteilte Zweitlizenz-Anträge, deren bestehende Lizenz noch nicht
+#     erteilt ist (das Paar fehlt noch, der Platz ist aber vergeben);
+#   - offene Anträge zählen nicht, sie erscheinen nur als Hinweis;
 #   - U19-Spielberechtigte (Altersklasse U19, #1064) zählen nicht, wenn der
 #     Spielbetrieb das so festlegt.
 # Teilgrenze: Personen, deren beide Teams in den gewählten Ligaklassen spielen.
@@ -58,7 +60,7 @@ class GfQuota
   def entries
     # Nur erteilte Kombinationen; offene Zweitlizenz-Anträge zählen erst mit der
     # Erteilung (geprüft wird dann erneut, siehe GfRoleAssignment).
-    @entries ||= pair_entries.uniq(&:player_id).reject { |e| not_counted?(e) }
+    @entries ||= (pair_entries + granted_request_entries).uniq(&:player_id).reject { |e| not_counted?(e) }
   end
 
   def used
@@ -156,6 +158,29 @@ class GfQuota
     GfLicensePair.active.where(season_id: @season_id, not_counted: false)
                  .where('erst_team_id = :id OR zweit_team_id = :id', id: @team.id).map do |pair|
       Entry.new(player_id: pair.player_id, team_ids: [pair.erst_team_id, pair.zweit_team_id].compact)
+    end
+  end
+
+  # Erteilter Zweitlizenz-Antrag ohne Paar: Die neue Lizenz ist erteilt, die
+  # bestehende noch beantragt. Der Platz bleibt belegt, solange beide Lizenzen
+  # aktiv sind (Review 23.12.2026).
+  def granted_request_entries
+    return [] unless @team
+
+    requests = GfLicenseRequest.second_licenses.where(status: 'approved', season_id: @season_id)
+                               .where('team_id = :id OR existing_team_id = :id', id: @team.id).includes(:player)
+    requests.select { |r| awaiting_pair?(r) }.map do |r|
+      Entry.new(player_id: r.player_id, team_ids: [r.team_id, r.existing_team_id].compact)
+    end
+  end
+
+  def awaiting_pair?(request)
+    player = request.player
+    return false unless player
+
+    [request.license_id, request.existing_license_id].all? do |lid|
+      license = player.license_by_id(lid)
+      license && License::ACTIVE_STATUSES.include?(player.gf_base_status(license))
     end
   end
 

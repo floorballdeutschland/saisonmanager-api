@@ -18,11 +18,13 @@ class GfLicenseRequestsController < ApplicationController
   end
 
   # GET user/players/:id/gf_second_license_check?team_id=
+  # Ohne Recht am Team nur `second_license: false` statt 403: Die Seite ruft das
+  # beim Wählen eines Spielers auf, ein 403 schickte auf die Startseite.
   def second_license_check
     return render json: { second_license: false } unless GfLicenseRequest.enabled?
 
     team = Team.find(params[:team_id])
-    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_manage_team?(ph, team)
+    return render json: { second_license: false } unless may_manage_team?(ph, team)
 
     team, league, = license_request_target(team)
     player = Player.find(params[:id])
@@ -84,6 +86,25 @@ class GfLicenseRequestsController < ApplicationController
     decide(consent, given, via: 'sm')
   end
 
+  # POST user/gf_license_consents/:id/resend { email }
+  # Der antragstellende Verein schickt die Anfrage an die Person neu, an eine
+  # neue Adresse (etwa eine falsch eingegebene Adresse der
+  # Erziehungsberechtigten). Nur für die Zustimmung der Person; der alte Link
+  # gilt danach nicht mehr (Festlegung 23.12.2026).
+  def resend_person_consent
+    consent = GfLicenseConsent.find(params[:id])
+    request = consent.gf_license_request
+    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_resend?(consent, request)
+
+    email = params[:email].to_s.strip
+    unless email.match?(URI::MailTo::EMAIL_REGEXP)
+      return render json: { message: 'Bitte eine gültige E-Mail-Adresse angeben.' }, status: :unprocessable_entity
+    end
+
+    GfLicenseRequestNotifier.ask(consent, to: email)
+    render json: request_json(request.reload)
+  end
+
   # POST user/gf_license_consents/:id/upload (multipart: file)
   # Rückfallweg ohne Mail-Adresse: Der antragstellende Verein lädt die
   # unterschriebene Zustimmung der Person hoch. Mit Adresse entscheidet die
@@ -100,7 +121,13 @@ class GfLicenseRequestsController < ApplicationController
     return render json: { message: error }, status: :unprocessable_entity if error
 
     consent.document.attach(params[:file])
-    decide(consent, true, via: 'upload')
+    error = decide_error(consent, true, via: 'upload')
+    # Scheitert die Entscheidung, bleibt die Zustimmung offen; die Datei mit
+    # Personendaten soll dann nicht an ihr hängen bleiben.
+    consent.document.purge if error
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    render json: request_json(request.reload)
   end
 
   # GET user/gf_license_consents/:id/document – die hochgeladene Zustimmung:
@@ -115,9 +142,12 @@ class GfLicenseRequestsController < ApplicationController
   end
 
   # GET user/teams/:id/gf_quota
+  # Ohne Recht am Team ein leeres Ergebnis (`rules: nil`) statt 403, wie bei der
+  # Vorabprüfung: Das Team-Lizenzwesen sieht auch eine SBK, die nur über eine
+  # Pokal-Liga am Team hängt.
   def team_quota
     team = Team.find(params[:id])
-    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_manage_team?(ph, team)
+    return render json: { team_id: team.id, rules: nil } unless may_manage_team?(ph, team)
 
     render json: GfQuota.new(team).summary
   end
@@ -131,11 +161,8 @@ class GfLicenseRequestsController < ApplicationController
     @ph ||= current_user.permission_hash
   end
 
-  # Verein der Mannschaft (VM/TM) oder Admin, ohne SBK.
   def club_side?(team)
-    return false unless team
-
-    ph[:admin].present? || Array(ph[:vm]).intersect?(team.all_club_ids) || Array(ph[:tm]).include?(team.id)
+    gf_club_side?(ph, team)
   end
 
   def strict_given
@@ -175,11 +202,15 @@ class GfLicenseRequestsController < ApplicationController
   end
 
   def decide(consent, given, via:)
-    error = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: current_user, ph:)
-                                .decide_consent!(consent, given, via:, reason: params[:reason])
+    error = decide_error(consent, given, via:)
     return render json: { message: error }, status: :unprocessable_entity if error
 
     render json: request_json(consent.gf_license_request.reload)
+  end
+
+  def decide_error(consent, given, via:)
+    GfLicenseRequestFlow.new(consent.gf_license_request.player, user: current_user, ph:)
+                        .decide_consent!(consent, given, via:, reason: params[:reason])
   end
 
   def license_request_target(team)
@@ -198,6 +229,16 @@ class GfLicenseRequestsController < ApplicationController
     requesting = request.swap? ? request_teams(request) : [team].compact
     requesting.any? { |t| club_side?(t) && t.all_club_ids.include?(request.requesting_club_id) } ||
       Array(ph[:vm]).include?(request.requesting_club_id)
+  end
+
+  # Hochladen nur ohne Adresse der Person (Admin ausgenommen); neu senden mit
+  # neuer Adresse geht immer, solange die Zustimmung offen ist.
+  def may_upload?(consent, request)
+    may_resend?(consent, request) && (consent.email.blank? || ph[:admin].present?)
+  end
+
+  def may_resend?(consent, request)
+    request.open? && consent.status == 'pending' && consent.party == 'person' && requester?(request)
   end
 
   def club_consent_allowed?(consent)
@@ -222,7 +263,9 @@ class GfLicenseRequestsController < ApplicationController
       consents: request.consents.sort_by(&:id).map do |c|
         c.as_summary_json.merge(
           may_decide: c.status == 'pending' && %w[home_club other_club].include?(c.party) && club_consent_allowed?(c),
-          may_upload: c.status == 'pending' && c.party == 'person' && requester?(request)
+          may_upload: may_upload?(c, request),
+          may_resend: may_resend?(c, request),
+          may_download: c.document.attached? && document_viewer?(c)
         )
       end
     )

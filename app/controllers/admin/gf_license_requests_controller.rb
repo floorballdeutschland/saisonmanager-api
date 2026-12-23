@@ -50,10 +50,10 @@ module Admin
     end
 
     # POST admin/gf_license_consents/:id/resend { email } – Anfrage erneut
-    # senden, wahlweise an eine andere Adresse. Admin und die SBK, die die
-    # Lizenz erteilt (beim Tausch: eine der beiden). Bei der Person wird ein
-    # neuer Link erzeugt, der alte gilt nicht mehr; ohne Adresse gilt die
-    # aktuelle aus dem Profil.
+    # senden. Admin und die SBK, die die Lizenz erteilt (beim Tausch: eine der
+    # beiden); eine andere Adresse nur der Admin. Bei der Person wird ein neuer
+    # Link erzeugt, der alte gilt nicht mehr; ohne Adresse gilt die bisherige,
+    # sonst die aus dem Profil.
     def resend
       consent = GfLicenseConsent.find(params[:id])
       request = consent.gf_license_request
@@ -63,12 +63,20 @@ module Admin
       end
 
       email = params[:email].to_s.strip.presence
+      # Eine andere Adresse gibt nur der Admin ein; die SBK sendet an die
+      # hinterlegte (Festlegung 23.12.2026). Sonst könnte sie den Link der
+      # Person an sich selbst schicken und an ihrer Stelle zustimmen.
+      if email && ph[:admin].blank?
+        return render json: { message: 'Eine andere Adresse kann nur der Admin eingeben.' }, status: :forbidden
+      end
       if email && !email.match?(URI::MailTo::EMAIL_REGEXP)
         return render json: { message: 'Bitte eine gültige E-Mail-Adresse angeben.' }, status: :unprocessable_entity
       end
 
-      email ||= GfLicenseRequestFlow.new(request.player, user: current_user, ph:).person_email_on_file if
-        consent.party == 'person'
+      if consent.party == 'person'
+        email ||= consent.email.presence ||
+                  GfLicenseRequestFlow.new(request.player, user: current_user, ph:).person_email_on_file
+      end
       GfLicenseRequestNotifier.ask(consent, to: email)
       return render json: { message: 'Keine Empfängeradresse vorhanden.' }, status: :unprocessable_entity if
         consent.reload.last_sent_at.nil?

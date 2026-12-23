@@ -39,6 +39,6 @@ class PublicGfConsentsController < ApplicationController
 
   def find_consent
     consent = GfLicenseConsent.find_by_token(params[:token])
-    consent if consent&.party == 'person' && consent.status == 'pending'
+    consent if consent&.party == 'person' && consent.status == 'pending' && consent.gf_license_request.open?
   end
 end

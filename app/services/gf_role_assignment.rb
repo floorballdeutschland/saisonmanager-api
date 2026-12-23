@@ -64,8 +64,11 @@ class GfRoleAssignment
       return requested_role ? 'Die einzige Ligalizenz im Wettbewerb trägt keine Erst-/Zweitlizenz.' : nil
     end
 
+    # Mit Antrag ist das Kontingent schon bei seiner Erteilung geprüft und der
+    # Platz belegt (GfQuota#granted_request_entries); ohne Antrag prüft die
+    # Erteilung, solange der Ablauf an ist.
     create_pair(license, others.first, requested_role, season_id, female,
-                quota_check: GfLicenseRequest.enabled? || request.present?)
+                quota_check: request.nil? && GfLicenseRequest.enabled?)
   end
 
   # --- Tausch und Erstzuordnung über die Spielermaske ---------------------------

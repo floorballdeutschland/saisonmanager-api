@@ -643,6 +643,7 @@ class PlayersController < ApplicationController
     ph = current_user.permission_hash
     allowed = may_manage_team?(ph, team)
     return render json: { message: 'Keine Berechtigung für dieses Team!' }, status: :forbidden unless allowed
+    return if gf_withdraw_via_request(player, params[:license_id], team) # #1063
 
     last_status_id = LicenseEffectiveStatus.current_status_id(found_license)
     unless last_status_id == License::REQUESTED
@@ -695,6 +696,7 @@ class PlayersController < ApplicationController
     # Dublette, die Maske führt den Spieler nicht mehr unter „Neue Lizenz“).
     # Wer beim ersten Antrag den Express-Haken vergessen und deshalb
     # zurückgezogen hat, kam ohne diesen Weg nicht mehr zur Expresslizenz.
+    return if license && past_season_reenable_refused?(license, current_user.permission_hash)
     return if license && license_request_closed?(Team.find_by(id: license['team_id']), current_user.permission_hash, express: ActiveModel::Type::Boolean.new.cast(params[:express]), license: license.merge('_licenses' => player.licenses))
 
     express_league = (reenable_express_league(player, license) if ActiveModel::Type::Boolean.new.cast(params[:express]))
@@ -703,9 +705,10 @@ class PlayersController < ApplicationController
     meta_user_license_change(License::REQUESTED, express_league:)
   end
 
-  def meta_user_license_change(status, express_league: nil)
-    # hole spieler
-    player = Player.find(params[:id])
+  # Aufruf über meta_user_license_change (GfSecondLicenseRequests): in einer
+  # Transaktion mit Sperre.
+  def meta_user_license_change!(status, express_league)
+    player = Player.lock.find(params[:id])
 
     found_license = nil
     player.licenses.map! do |license|
@@ -764,6 +767,7 @@ class PlayersController < ApplicationController
         render json: { success: true }
       else
         render json: { message: player.errors }, status: :unprocessable_entity
+        raise ActiveRecord::Rollback
       end
     else
       render json: { message: 'Keine Berechtigung für dieses Team!' }, status: :forbidden
