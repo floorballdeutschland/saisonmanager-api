@@ -723,7 +723,8 @@ class PlayersController < ApplicationController
         # License.grace_period_anchor.
         if status == License::REQUESTED
           entry[License::REVOKED_REJECTION_KEY] = true
-          # Erneut beantragt: neuer Antragszeitpunkt für die Fristen (api#1062).
+          # Erneut beantragt: zählt als Antrag, für die Fristen gilt aber die
+          # erste Beantragung (Festlegung 23.12.2026, License.application_time).
           entry[License::REAPPLIED_KEY] = true
         end
         if express_league
@@ -1526,9 +1527,11 @@ class PlayersController < ApplicationController
   # Zeile schickt also `beantragt` auf eine inzwischen erteilte Lizenz. Siehe
   # License.grace_period_anchor.
   #
-  # REAPPLIED_KEY (api#1062): „gelöscht → beantragt" ist ein neuer Antrag und
-  # setzt einen neuen Antragszeitpunkt. Alle anderen Wege nach `beantragt` sind
-  # Korrekturen und behalten den ursprünglichen (License.application_time).
+  # REAPPLIED_KEY (api#1062): „gelöscht → beantragt" zählt als Antrag. Für die
+  # Fristen gilt trotzdem die erste Beantragung (Festlegung 23.12.2026); ein
+  # neuer Zeitpunkt entsteht nur, wenn es vorher keinen Antrag gab
+  # (License.application_time). Alle anderen Wege nach `beantragt` sind
+  # Korrekturen.
   def license_request_entry(free_of_charge, previous_status_id = nil)
     status = params[:license_status_id].to_i
     entry = { license_status_id: status, reason: params[:reason] || '',
