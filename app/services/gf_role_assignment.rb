@@ -64,7 +64,8 @@ class GfRoleAssignment
       return requested_role ? 'Die einzige Ligalizenz im Wettbewerb trägt keine Erst-/Zweitlizenz.' : nil
     end
 
-    create_pair(license, others.first, requested_role, season_id, female)
+    create_pair(license, others.first, requested_role, season_id, female,
+                quota_check: GfLicenseRequest.enabled? || request.present?)
   end
 
   # --- Tausch und Erstzuordnung über die Spielermaske ---------------------------
@@ -192,8 +193,13 @@ class GfRoleAssignment
     role = request.role_for(license_id(license))
     { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
       gf_request: request.as_summary_json.slice(:id, :kind, :status, :status_label, :requested_role, :consents),
-      # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent.
-      gf_free_rejection_allowed: GfLicenseRequestFlow.new(player, user:, ph:).free_rejection_allowed?(request) }
+      # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent und
+      # nur die neue Lizenz des Antrags (Review 23.12.2026).
+      gf_free_rejection_allowed: if request.license_id.to_s == license_id(license).to_s
+                                   GfLicenseRequestFlow.new(player, user:, ph:).free_rejection_allowed?(request)
+                                 else
+                                   admin?
+                                 end }
   end
 
   # Korrektur (#1061): Frist, Grund einer Sperre, nächstes Spiel und der Verlauf
@@ -367,8 +373,17 @@ class GfRoleAssignment
     pair
   end
 
-  # Erstzuordnung oder Wiederherstellung nach Transfer.
-  def create_pair(license, other, requested_role, season_id, female)
+  # Erstzuordnung oder Wiederherstellung nach Transfer. `quota_check`: Mit dem
+  # Zweitlizenz-Antrag (#1063) sperrt das Kontingent (§ 6.6) samt U19-Regel
+  # auch hier, etwa wenn die bestehende Lizenz nach der neuen erteilt wird oder
+  # nach einem Transfer (Review 23.12.2026). Admin ausgenommen.
+  def create_pair(license, other, requested_role, season_id, female, quota_check: GfLicenseRequest.enabled?)
+    if quota_check && !admin?
+      quota = GfLicenseRequestFlow.new(player, user:, ph:)
+                                  .quota_reasons(player.gf_team_of(license), player.gf_team_of(other), season_id)
+      return quota.first if quota.any?
+    end
+
     restored = transfer_restore_roles(license, other, season_id, female)
     if restored
       erst, zweit = restored

@@ -487,6 +487,8 @@ class PlayersController < ApplicationController
 
           lic
         end
+        gf_error = gf_reopened_second_license_refusal(player, player.licenses[license_index]) # #1063
+        raise ActiveRecord::Rollback if gf_error
 
         if approved_team_id
           approved = player.licenses[license_index]
@@ -751,10 +753,13 @@ class PlayersController < ApplicationController
     allowed = may_manage_team?(ph, team)
 
     if allowed
+      refusal = status == License::REQUESTED && gf_reopened_second_license_refusal(player, found_license) # #1063
+      return render json: { message: refusal }, status: :unprocessable_entity if refusal
+
       if player.save
         # express_league, nicht team.league: wie in request_license kann die
         # Erlaubnis aus einer Pokal-Liga stammen, deren SBK dann den Antrag erhält.
-        PlayerMailer.express_license_requested(player, team, express_league).deliver_later if express_league
+        PlayerMailer.express_license_requested(player, team, express_league).deliver_later if gf_express_mail_now?(express_league)
         render json: { success: true }
       else
         render json: { message: player.errors }, status: :unprocessable_entity

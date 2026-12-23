@@ -3,7 +3,9 @@
 class GfLicenseRequestsController < ApplicationController
   include LicenseAccessScope
 
-  before_action :require_enabled, except: %i[team_quota]
+  # Schalter aus: Neue Anträge entstehen nicht mehr, offene laufen weiter
+  # (Liste, Zustimmungen, Rückzug, Upload; Festlegung 23.12.2026).
+  before_action :require_enabled, only: %i[create_swap]
 
   # GET user/gf_license_requests
   # Eigene Anträge (antragstellender Verein bzw. Mannschaft) und Zustimmungen,
@@ -17,19 +19,31 @@ class GfLicenseRequestsController < ApplicationController
 
   # GET user/players/:id/gf_second_license_check?team_id=
   def second_license_check
+    return render json: { second_license: false } unless GfLicenseRequest.enabled?
+
     team = Team.find(params[:team_id])
     return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_manage_team?(ph, team)
 
     team, league, = license_request_target(team)
     player = Player.find(params[:id])
+    # Nur für Vereinsmitglieder: Die Antwort nennt die bestehende Lizenz.
+    unless ph[:admin].present? || player_in_team_clubs?(player, team)
+      return render json: { message: 'Der Spieler hat keine laufende Mitgliedschaft im Verein dieses Teams.' },
+                    status: :unprocessable_entity
+    end
+
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
     render json: flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
   end
 
   # POST user/gf_license_requests/swap { player_id, license_id, team_id }
+  # Nur Verein (VM/TM) und Admin, nicht die SBK (Festlegung 23.12.2026).
   def create_swap
     team = Team.find(params[:team_id])
-    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless may_manage_team?(ph, team)
+    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless club_side?(team)
+    if params[:guardian_email].present? && !params[:guardian_email].to_s.strip.match?(URI::MailTo::EMAIL_REGEXP)
+      return render json: { message: 'Bitte eine gültige E-Mail-Adresse angeben.' }, status: :unprocessable_entity
+    end
 
     request = nil
     error = nil
@@ -64,22 +78,40 @@ class GfLicenseRequestsController < ApplicationController
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
-    decide(consent, ActiveModel::Type::Boolean.new.cast(params[:given]), via: 'sm')
+    given = strict_given
+    return render json: { message: 'Bitte zustimmen oder ablehnen.' }, status: :unprocessable_entity if given.nil?
+
+    decide(consent, given, via: 'sm')
   end
 
   # POST user/gf_license_consents/:id/upload (multipart: file)
   # Rückfallweg ohne Mail-Adresse: Der antragstellende Verein lädt die
-  # unterschriebene Zustimmung der Person hoch.
+  # unterschriebene Zustimmung der Person hoch. Mit Adresse entscheidet die
+  # Person selbst über den Link (Admin ausgenommen). PDF, PNG oder JPEG bis
+  # 10 MB.
   def upload_person_consent
     consent = GfLicenseConsent.find(params[:id])
     request = consent.gf_license_request
     unless consent.party == 'person' && requester?(request)
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
-    return render json: { message: 'Bitte die unterschriebene Zustimmung hochladen.' }, status: :unprocessable_entity unless params[:file].respond_to?(:read)
+
+    error = upload_error(consent, request, params[:file])
+    return render json: { message: error }, status: :unprocessable_entity if error
 
     consent.document.attach(params[:file])
     decide(consent, true, via: 'upload')
+  end
+
+  # GET user/gf_license_consents/:id/document – die hochgeladene Zustimmung:
+  # antragstellender Verein, SBK der beteiligten Spielbetriebe, Admin.
+  def consent_document
+    consent = GfLicenseConsent.find(params[:id])
+    return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless document_viewer?(consent)
+    return render json: { message: 'Kein Dokument vorhanden.' }, status: :not_found unless consent.document.attached?
+
+    blob = consent.document.blob
+    send_data blob.download, filename: blob.filename.to_s, type: blob.content_type, disposition: 'attachment'
   end
 
   # GET user/teams/:id/gf_quota
@@ -92,8 +124,47 @@ class GfLicenseRequestsController < ApplicationController
 
   private
 
+  UPLOAD_TYPES = %w[application/pdf image/png image/jpeg].freeze
+  UPLOAD_MAX_BYTES = 10.megabytes
+
   def ph
     @ph ||= current_user.permission_hash
+  end
+
+  # Verein der Mannschaft (VM/TM) oder Admin, ohne SBK.
+  def club_side?(team)
+    return false unless team
+
+    ph[:admin].present? || Array(ph[:vm]).intersect?(team.all_club_ids) || Array(ph[:tm]).include?(team.id)
+  end
+
+  def strict_given
+    case params[:given]
+    when true, 'true' then true
+    when false, 'false' then false
+    end
+  end
+
+  def upload_error(consent, request, file)
+    return 'Der Antrag ist nicht mehr offen.' unless request.open? && consent.status == 'pending'
+    if consent.email.present? && ph[:admin].blank?
+      return 'Die Person stimmt über den Link in ihrer E-Mail zu. Hochladen ist nur ohne E-Mail-Adresse möglich.'
+    end
+    return 'Bitte die unterschriebene Zustimmung hochladen.' unless file.respond_to?(:read)
+    return 'Bitte eine PDF-, PNG- oder JPEG-Datei hochladen.' unless UPLOAD_TYPES.include?(Marcel::MimeType.for(file))
+    return 'Die Datei ist größer als 10 MB.' if file.size > UPLOAD_MAX_BYTES
+
+    nil
+  end
+
+  def document_viewer?(consent)
+    request = consent.gf_license_request
+    return true if ph[:admin].present? || requester?(request)
+
+    sbk = Array(ph[:sbk]).flatten.map(&:to_i)
+    return false if sbk.empty?
+
+    sbk.include?(0) || request_teams(request).any? { |t| sbk.include?(t.league&.game_operation_id.to_i) }
   end
 
   def require_enabled
@@ -125,7 +196,7 @@ class GfLicenseRequestsController < ApplicationController
 
     team = Team.find_by(id: request.team_id)
     requesting = request.swap? ? request_teams(request) : [team].compact
-    requesting.any? { |t| may_manage_team?(ph, t) && t.all_club_ids.include?(request.requesting_club_id) } ||
+    requesting.any? { |t| club_side?(t) && t.all_club_ids.include?(request.requesting_club_id) } ||
       Array(ph[:vm]).include?(request.requesting_club_id)
   end
 

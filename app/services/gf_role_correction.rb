@@ -162,6 +162,11 @@ class GfRoleCorrection
   end
 
   def permitted?(reference, authority)
+    # Einen Tausch aus dem Tauschantrag (#1063) haben Person, Vereine und SBKs
+    # gemeinsam entschieden: Korrektur nur durch den Admin (Review 23.12.2026).
+    return false if reference&.kind == 'swap' && reference.data.is_a?(Hash) &&
+                    reference.data['gf_license_request_id'].present?
+
     sbk = Array(ph[:sbk]).flatten.map(&:to_i)
     return false if sbk.empty?
     return true if sbk.include?(0)

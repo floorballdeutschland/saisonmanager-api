@@ -24,8 +24,10 @@ module Admin
       free = free_of_charge?
       return forbidden_free if free && !flow.free_rejection_allowed?(request)
 
-      error = flow.decide_consent!(consent, ActiveModel::Type::Boolean.new.cast(params[:given]),
-                                   reason: params[:reason], free:)
+      given = { true => true, 'true' => true, false => false, 'false' => false }[params[:given]]
+      return render json: { message: 'Bitte zustimmen oder ablehnen.' }, status: :unprocessable_entity if given.nil?
+
+      error = flow.decide_consent!(consent, given, reason: params[:reason], free:)
       return render json: { message: error }, status: :unprocessable_entity if error
 
       render json: request_json(request.reload)
@@ -124,7 +126,7 @@ module Admin
         free_rejection_allowed: request.open? &&
           GfLicenseRequestFlow.new(request.player, user: current_user, ph:).free_rejection_allowed?(request),
         consents: request.consents.sort_by(&:id).map do |c|
-          c.as_summary_json.merge(
+          c.as_summary_json(with_recipients: true).merge(
             may_decide: c.status == 'pending' && c.party == 'game_operation' && go_permitted?(c.game_operation_id) &&
                         request.club_consents_complete?,
             may_resend: c.status == 'pending' && request.open? && resend_allowed

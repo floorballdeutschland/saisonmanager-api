@@ -931,7 +931,8 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
       default_reply_to: nil,
       placeholders: [
         { key: 'player_name', description: 'Vor- und Nachname der Person' },
-        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' }
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'url', description: 'Link zur Bestätigungsseite (persönlich, gilt bis zur Entscheidung)' }
       ]
     },
     'GfLicenseRequestMailer#club_consent' => {

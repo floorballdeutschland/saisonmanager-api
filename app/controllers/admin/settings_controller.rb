@@ -46,6 +46,7 @@ module Admin
 
       old_id = Setting.current_season_id
       closed = nil
+      gf_closed = []
       Setting.transaction do
         systems = (setting.systems || {}).dup
         systems['1'] = (systems['1'] || {}).merge('current_season_id' => new_id)
@@ -60,10 +61,13 @@ module Admin
         # (api#891), ohne Umwandlung.
         if ReleaseSeasonSwitch.forward?(old_id, new_id)
           GfLicensePair.dissolve_season_end!(before_season_id: new_id, by: current_user.id)
+          # Offene Zweitlizenz- und Tauschanträge enden mit ihrer Saison (#1063).
+          gf_closed = GfLicenseRequest.close_season_end!(new_id, user: current_user)
         end
       end
+      gf_closed.each { |request| GfLicenseRequestNotifier.closed(request.reload) }
 
-      render json: { current_season_id: new_id, closed_releases: closed.closed }
+      render json: { current_season_id: new_id, closed_releases: closed.closed, closed_gf_requests: gf_closed.size }
     end
 
     # Was ein Wechsel auf season_id auslösen würde, für die Rückfrage in der
@@ -77,7 +81,8 @@ module Admin
 
       forward = ReleaseSeasonSwitch.forward?(Setting.current_season_id, new_id)
       closing = forward ? ReleaseSeasonSwitch.candidates(new_id).sum { |_, entries| entries.size } : 0
-      render json: { forward:, closing_releases: closing }
+      gf_closing = forward ? GfLicenseRequest.open_before(new_id).size : 0
+      render json: { forward:, closing_releases: closing, closing_gf_requests: gf_closing }
     end
 
     private

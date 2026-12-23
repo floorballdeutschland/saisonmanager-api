@@ -62,9 +62,12 @@ class GfLicenseConsent < ApplicationRecord
     update_columns(last_sent_at: Time.current, last_sent_to: Array(to).compact_blank.join(', ').presence)
   end
 
-  def as_summary_json
-    { id:, party:, label:, club_id:, game_operation_id:, status:, via:, decided_at: decided_at&.iso8601, reason:,
-      email_present: email.present?, document: document.attached?, last_sent_at: last_sent_at&.iso8601,
-      last_sent_to: }
+  # `with_recipients`: Empfängeradressen nur für Admin und SBK („Erneut
+  # senden“), nicht für Vereine (Review 23.12.2026).
+  def as_summary_json(with_recipients: false)
+    json = { id:, party:, label:, club_id:, game_operation_id:, status:, via:, decided_at: decided_at&.iso8601,
+             reason:, email_present: email.present?, document: document.attached?,
+             last_sent_at: last_sent_at&.iso8601 }
+    with_recipients ? json.merge(last_sent_to:) : json
   end
 end

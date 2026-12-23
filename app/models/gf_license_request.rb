@@ -45,6 +45,23 @@ class GfLicenseRequest < ApplicationRecord
     Setting.current&.gf_license_requests_enabled ? true : false
   end
 
+  # Offene Anträge älterer Saisons als `to_season_id` (Saisonwechsel nach vorn).
+  def self.open_before(to_season_id)
+    open.select { |r| ReleaseSeasonSwitch.forward?(r.season_id, to_season_id) }
+  end
+
+  # Beim Saisonwechsel nach vorn enden offene Anträge der alten Saison
+  # (Festlegung 23.12.2026): abgelehnt, die neue Lizenz eines
+  # Zweitlizenz-Antrags kostenpflichtig wie jede Ablehnung. Gibt die
+  # geschlossenen Anträge zurück; die Mails verschickt der Aufrufer nach dem
+  # Commit.
+  def self.close_season_end!(to_season_id, user:)
+    open_before(to_season_id).each do |request|
+      GfLicenseRequestFlow.new(request.player, user:, ph: {})
+                          .refuse!(request, 'Saisonwechsel: Der Antrag wurde in seiner Saison nicht abgeschlossen.')
+    end
+  end
+
   # Offener oder erteilter Zweitlizenz-Antrag, an dem die Lizenz beteiligt ist.
   def self.for_license(player_id, license_id)
     second_licenses.where(player_id:, status: OPEN_STATUSES + ['approved'])
@@ -96,6 +113,12 @@ class GfLicenseRequest < ApplicationRecord
 
   def close!(status, by: nil, reason: nil)
     update!(status:, decided_at: Time.current, decided_by: by, decision_reason: reason)
+    void_links!
+  end
+
+  # Links an die Person gelten nach dem Ende des Antrags nicht mehr.
+  def void_links!
+    consents.where.not(token_digest: nil).update_all(token_digest: nil)
   end
 
   def team

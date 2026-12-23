@@ -12,7 +12,7 @@ class GfLicenseRequestMailer < ApplicationMailer
     return if consent.email.blank? || consent.status != 'pending'
 
     @url = "#{FrontendUrl.base}/zweitlizenz-bestaetigung?#{{ token: consent.issue_token! }.to_query}"
-    templated_mail(to: consent.email, placeholders: placeholders)
+    templated_mail(to: consent.email, placeholders: placeholders.merge(url: @url))
   end
 
   # An den Verein (Stammverein bzw. Verein der anderen Lizenz).
