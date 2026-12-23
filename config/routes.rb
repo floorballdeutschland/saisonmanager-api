@@ -157,6 +157,7 @@ Rails.application.routes.draw do
 
       post 'admin/players/:id/handle_license_request', to: 'players#handle_license_request'
       post 'admin/players/:id/set_gf_license_role', to: 'players#set_gf_license_role'
+      patch 'admin/players/:id/gf_events/:entry_id/reclassify', to: 'players#reclassify_gf_event'
 
       # Auswahlliste für den Upload am Spielerprofil (Admin::DocumentTypesController
       # ist der Katalog fuer Admin/SBK und kennt den Spieler nicht).

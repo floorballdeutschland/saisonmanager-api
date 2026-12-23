@@ -17,6 +17,17 @@ class GfRoleMailer < ApplicationMailer
     )
   end
 
+  # Korrektur einer Zuordnung oder nachträgliche Kennzeichnung eines Tauschs als
+  # Korrektur (#1061).
+  def role_corrected(player, details, recipients)
+    @player = player
+    @details = details
+    templated_mail(
+      to: recipients,
+      placeholders: { player_name: "#{player.first_name} #{player.last_name}", action: details[:action] }
+    )
+  end
+
   def role_anomaly(player, anomaly, teams, recipients)
     @player = player
     @anomaly_text = ANOMALY_TEXTS.fetch(anomaly.to_s, anomaly.to_s)

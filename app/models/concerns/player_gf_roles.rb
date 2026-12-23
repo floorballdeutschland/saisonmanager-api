@@ -48,7 +48,7 @@ module PlayerGfRoles
 
   # --- Schreiben (mutiert nur, speichert nicht) ------------------------------
 
-  def assign_gf_role(license, role, user_id, source)
+  def assign_gf_role(license, role, user_id, source, extra = {})
     return if license['gf_role'].to_s == role.to_s && source != 'swap'
 
     if role.blank?
@@ -61,15 +61,19 @@ module PlayerGfRoles
       'source' => source,
       'created_by' => user_id,
       'created_at' => Time.current.iso8601
-    }
+    }.merge(extra.stringify_keys)
   end
 
   # Setzt die Rollen eines Paars an beiden Lizenzen.
-  def apply_gf_pair_roles(pair, user_id, source:, partner_source: 'auto')
+  # `extra` landet in beiden Verlaufseinträgen (z. B. Begründung und Verweis
+  # einer Korrektur, #1061).
+  def apply_gf_pair_roles(pair, user_id, source:, partner_source: 'auto', extra: {})
     erst = license_by_id(pair.erst_license_id)
     zweit = license_by_id(pair.zweit_license_id)
-    assign_gf_role(erst, 'erstlizenz', user_id, source) if erst && erst['gf_role'] != 'erstlizenz'
-    assign_gf_role(zweit, 'zweitlizenz', user_id, partner_source) if zweit && zweit['gf_role'] != 'zweitlizenz'
+    assign_gf_role(erst, 'erstlizenz', user_id, source, extra) if erst && erst['gf_role'] != 'erstlizenz'
+    return unless zweit && zweit['gf_role'] != 'zweitlizenz'
+
+    assign_gf_role(zweit, 'zweitlizenz', user_id, partner_source, extra)
   end
 
   def gf_role_notifications

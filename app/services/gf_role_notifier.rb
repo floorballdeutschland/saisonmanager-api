@@ -29,6 +29,51 @@ class GfRoleNotifier
     Sentry.capture_exception(e) if defined?(Sentry)
   end
 
+  # Korrektur oder nachträgliche Kennzeichnung (#1061), nach dem Commit. An
+  # lizenzdokumente@, wenn FD beteiligt ist, sonst an die SBK des zuständigen
+  # Spielbetriebs, wenn sie nicht selbst gehandelt hat.
+  def self.deliver_correction(player, note, actor_ph:, actor:)
+    return unless note && GfRoleReconciliation.mails?
+
+    pair = note[:pair]
+    authority = GfRoleAuthority.for_pair(pair)
+    to = []
+    if fd_involved?(player, pair.season_id, pair.female)
+      to << license_documents_email
+    else
+      sbk = Array(actor_ph[:sbk]).flatten.map(&:to_i)
+      acted_self = actor_ph[:admin].blank? && (sbk.include?(0) || sbk.include?(authority&.game_operation_id.to_i))
+      to << authority&.game_operation&.state_association&.effective_sbk_email unless acted_self
+    end
+    to = to.compact_blank.uniq
+    return if to.empty?
+
+    GfRoleMailer.role_corrected(player, correction_details(player, note, actor), to).deliver_later
+  rescue StandardError => e
+    Rails.logger.error("GfRoleNotifier: #{e.class}: #{e.message}")
+    Sentry.capture_exception(e) if defined?(Sentry)
+  end
+
+  def self.correction_details(player, note, actor)
+    pair = note[:pair]
+    event = note[:event]
+    label = lambda do |license_id|
+      team = player.gf_team_of(player.license_by_id(license_id) || {})
+      team ? "#{team.name}#{" (#{team.league.name})" if team.league}" : '–'
+    end
+    after = [label.call(pair.erst_license_id), label.call(pair.zweit_license_id)]
+    corrected = note[:kind] == :correction
+    {
+      action: corrected ? 'korrigiert' : 'Tausch als Korrektur gekennzeichnet',
+      competition: pair.female ? 'Damen' : 'Herren',
+      before_erst: corrected ? after[1] : after[0], before_zweit: corrected ? after[0] : after[1],
+      after_erst: after[0], after_zweit: after[1],
+      by: [actor&.first_name, actor&.last_name].compact_blank.join(' ').presence || actor&.user_name,
+      at: Time.current.in_time_zone('Europe/Berlin').strftime('%d.%m.%Y %H:%M'),
+      reason: corrected ? event.reason : event.reclassified_reason
+    }
+  end
+
   def self.competition_licenses(player, season_id, female)
     player.gf_league_licenses(season_id, female, statuses: License::NAMES.keys)
   end
