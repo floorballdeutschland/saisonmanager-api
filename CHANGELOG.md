@@ -11,8 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Behoben
 
-- Livestream-Wächter: Sendet ein Ausrichter im Pokal zwei Partien nacheinander über denselben Streamschlüssel, gibt die erste Übertragung den Schlüssel jetzt frei, wenn für beide Partien eine Übertragung angelegt ist. Bisher galt das als mehrdeutig, weil jede Pokalpartie einen eigenen Spieltag hat; die automatische Übergabe fiel aus und wurde alle fünf Minuten gemeldet.
-- Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“. Ab dem zweiten Spiel konnte sie die Übergabe an das wirklich nächste verhindern und falsche Meldungen auslösen.
+- Livestream-Wächter: Sendet ein Ausrichter im Pokal zwei Partien nacheinander über denselben Streamschlüssel, gibt die erste Übertragung den Schlüssel jetzt frei, wenn für die weiteren Partien eine Übertragung angelegt ist. Bisher galt das als mehrdeutig, weil jede Pokalpartie einen eigenen Spieltag hat; die automatische Übergabe fiel aus und wurde alle fünf Minuten gemeldet.
+- Livestream-Wächter: Fehlt bei offenem Spielbericht kurz das Signal, während die nächste Partie bald beginnt, wird die laufende Übertragung nicht mehr sofort beendet, sondern erst nach 15 Minuten ohne Signal.
+- Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“, und „die nächste Partie beginnt gleich“ wird erst ab 15 Minuten vor dem Anwurf gemeldet. Beginnen zwei Partien über denselben Schlüssel zur selben Zeit, wird das gemeldet und nichts beendet.
 
 ## [2.15.0] - 2026-12-14
 

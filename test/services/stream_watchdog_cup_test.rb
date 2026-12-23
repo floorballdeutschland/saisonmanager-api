@@ -8,13 +8,14 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
   class FakeApi
     attr_reader :completed
 
-    def initialize(key)
+    def initialize(key, status: 'active')
       @key = key
+      @status = status
       @completed = []
     end
 
     def active_broadcasts = [{ id: 'bc-1', title: 'Pokal', stream_id: 'stream-1' }]
-    def streams(_ids) = { 'stream-1' => { status: 'active', key: @key } }
+    def streams(_ids) = { 'stream-1' => { status: @status, key: @key } }
 
     def streams_mit_luecken(ids)
       [streams(ids), []]
@@ -168,9 +169,10 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
     uebertragung('bc-2', spiel(@bonn1, @gast, '16:05', tag: weiterer_spieltag))
 
     api = FakeApi.new('key-bonn-1')
-    StreamWatchdog.new(api:, now: @now).run
+    ergebnis = StreamWatchdog.new(api:, now: @now).run
 
     assert_empty api.completed
+    assert(ergebnis[:problems].any? { |p| p.include?('nicht übergeben') })
   end
 
   test 'GEGENPROBE: zwei Spieltage, die zweite Partie ohne Uebertragung -- mehrdeutig, mit Titel gemeldet' do
@@ -216,5 +218,113 @@ class StreamWatchdogCupTest < ActiveSupport::TestCase
     StreamWatchdog.new(api:, now: @now).run
 
     assert_equal ['bc-1'], api.completed
+  end
+
+  # Verlängerung plus kurzer Netzausfall: Der Bericht ist offen, die nächste
+  # Partie beginnt gleich, und genau in diesem Lauf fehlt das Signal.
+  test 'GEGENPROBE: ein kurzer Signalaussetzer bei offenem Bericht loest keine Uebergabe aus' do
+    zwei_partien('16:05')
+
+    [nil, @now - 14.minutes].each do |verloren|
+      StreamBroadcast.find_by(broadcast_id: 'bc-1').update!(signal_lost_at: verloren)
+      api = FakeApi.new('key-bonn-1', status: 'inactive')
+      StreamWatchdog.new(api:, now: @now).run
+
+      assert_empty api.completed
+    end
+  end
+
+  test 'uebergibt bei offenem Bericht, wenn das Signal seit 15 Minuten fehlt' do
+    zwei_partien('16:05')
+    StreamBroadcast.find_by(broadcast_id: 'bc-1').update!(signal_lost_at: @now - 15.minutes)
+
+    api = FakeApi.new('key-bonn-1', status: 'inactive')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_equal ['bc-1'], api.completed
+  end
+
+  test 'GEGENPROBE: naechste Partie erst in zwei Stunden -- weder Uebergabe noch Meldung' do
+    laufend, = zwei_partien('18:05')
+
+    2.times do
+      api = FakeApi.new('key-bonn-1')
+      ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+      assert_empty api.completed
+      assert_empty ergebnis[:problems]
+      laufend.update!(game_status: 'match_record_closed')
+    end
+  end
+
+  test 'eine fruehere Partie ohne Uebertragung auf einem anderen Spieltag sperrt nicht' do
+    laufend, = zwei_partien('16:05')
+    laufend.update!(game_status: 'match_record_closed')
+    frueher = spiel(@bonn1, @gast, '10:00', tag: weiterer_spieltag)
+    frueher.update_columns(stream_key_team_id: @bonn1.id)
+
+    api = FakeApi.new('key-bonn-1')
+    ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+    assert_equal ['bc-1'], api.completed
+    assert_empty ergebnis[:problems]
+  end
+
+  # Vorab angelegte Übertragungen stempelt der Wächter selbst als beendet.
+  test 'eine schon als beendet gestempelte Uebertragung zaehlt als angelegt' do
+    laufend, = zwei_partien('16:05')
+    laufend.update!(game_status: 'match_record_closed')
+    StreamBroadcast.find_by(broadcast_id: 'bc-2').update!(ended_at: @now - 1.day, ended_reason: 'verschwunden')
+
+    api = FakeApi.new('key-bonn-1')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_equal ['bc-1'], api.completed
+  end
+
+  test 'GEGENPROBE: zwei Partien zur selben Zeit -- keine Uebergabe, aber eine Meldung' do
+    laufend, = zwei_partien('15:55', eigene: '15:55')
+    laufend.update!(game_status: 'match_record_closed')
+
+    api = FakeApi.new('key-bonn-1')
+    ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+    assert(ergebnis[:problems].any? { |p| p.include?('gleiche Anwurfzeit') })
+  end
+
+  test 'GEGENPROBE: ohne Anwurfzeit einer der Partien keine Uebergabe und kein Absturz' do
+    laufend, naechste = zwei_partien('16:05')
+    laufend.update!(game_status: 'match_record_closed')
+
+    [laufend, naechste].each do |ohne_zeit|
+      zeit = ohne_zeit.start_time
+      ohne_zeit.update_columns(start_time: nil)
+      api = FakeApi.new('key-bonn-1')
+      ergebnis = StreamWatchdog.new(api:, now: @now).run
+
+      assert_empty api.completed
+      assert(ergebnis[:notes].any? { |n| n.include?('ohne Anwurfzeit') })
+      ohne_zeit.update_columns(start_time: zeit)
+    end
+  end
+
+  test 'GEGENPROBE: Zuordnung zu einem geloeschten Spiel -- keine Uebergabe und kein Absturz' do
+    zwei_partien('16:05')
+    StreamBroadcast.find_by(broadcast_id: 'bc-1').update_columns(game_id: 0)
+
+    api = FakeApi.new('key-bonn-1')
+    StreamWatchdog.new(api:, now: @now).run
+
+    assert_empty api.completed
+  end
+
+  # Laufende Partie und nächste auf einem eigenen Spieltag, beide angelegt.
+  def zwei_partien(anwurf, eigene: '14:00')
+    laufend = spiel(@bonn1, @gast, eigene)
+    naechste = spiel(@bonn1, @gast, anwurf, tag: weiterer_spieltag)
+    uebertragung('bc-1', laufend)
+    uebertragung('bc-2', naechste)
+    [laufend, naechste]
   end
 end
