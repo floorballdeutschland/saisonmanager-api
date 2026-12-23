@@ -54,10 +54,10 @@ module Admin
 
       get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 18 }
       assert_response :ok
-      assert_equal({ 'forward' => true, 'closing_releases' => 1 }, JSON.parse(response.body))
+      assert_equal({ 'forward' => true, 'closing_releases' => 1, 'closing_gf_requests' => 0 }, JSON.parse(response.body))
 
       get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 17 }
-      assert_equal({ 'forward' => false, 'closing_releases' => 0 }, JSON.parse(response.body))
+      assert_equal({ 'forward' => false, 'closing_releases' => 0, 'closing_gf_requests' => 0 }, JSON.parse(response.body))
 
       patch '/api/v2/admin/settings/current_season', params: { season_id: 18 }
       assert_response :ok

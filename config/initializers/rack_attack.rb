@@ -107,6 +107,12 @@ module Rack
       ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/public/course_guardian_consents')
     end
 
+    # Zustimmung der Person zum Zweitlizenz- oder Tauschantrag (#1063): Der
+    # Token ist die Berechtigung, also gegen Durchprobieren drosseln.
+    throttle('gf-consent/ip', limit: 30, period: 1.hour) do |req|
+      ::PublicSession.issuer_key(req.ip) if req.path.start_with?('/api/v2/public/gf_consent')
+    end
+
     # Oeffentliche Kursanmeldung: jede Anmeldung loest eine Mail aus, die
     # Links aus den Mails sind die Berechtigung. Die Liste selbst ist ohne
     # API-Key erreichbar (Einbettung auf Verbandsseiten) und bekommt eine

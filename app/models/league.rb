@@ -1342,9 +1342,12 @@ class League < ApplicationRecord
             # Für die Genehmigungskarte eines offenen Antrags: Pflicht und
             # Erlaubnis der Erst-/Zweitlizenz entscheidet die API (api#891).
             if base_status_id.to_i == License::REQUESTED && team.league&.gf_league_competition?
-              player_item[:team_license][:gf] = GfRoleAssignment.new(player, user: nil, ph: {}).flags(license)
-                                                                .slice(:gf_league_competition, :gf_role_required,
-                                                                       :gf_role_allowed, :gf_pair_role)
+              # Mit dem angemeldeten Konto (#1063): Antragsstand und
+              # „kostenfrei ablehnen“ hängen an der Rolle.
+              player_item[:team_license][:gf] =
+                GfRoleAssignment.new(player, user: User.current_user, ph: gf_flags_permission_hash).flags(license)
+                                .slice(:gf_league_competition, :gf_role_required, :gf_role_allowed, :gf_pair_role,
+                                       :gf_request, :gf_requested_role, :gf_free_rejection_allowed)
             end
             player_item[:other_licenses] = other_license_items(player, team.id, teams_by_id, License::ACTIVE_STATUSES)
             annotate_license_teams!(player_item, teams_by_id, Array(suspensions[player.id]),
@@ -1522,6 +1525,11 @@ class League < ApplicationRecord
       }
     end
   end
+
+  def gf_flags_permission_hash
+    @gf_flags_permission_hash ||= User.current_user&.permission_hash || {}
+  end
+  private :gf_flags_permission_hash
 
   def licenses_csv
     league_teams = teams.to_a

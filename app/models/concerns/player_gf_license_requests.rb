@@ -41,12 +41,14 @@ module PlayerGfLicenseRequests
       new_license&.delete(GfLicenseRequest::LICENSE_KEY)
       request.update_columns(status: new_status == License::WITHDRAWN ? 'withdrawn' : 'rejected',
                              decided_at: Time.current, updated_at: Time.current)
+      request.void_links!
     elsif existing.nil? || terminal.include?(gf_base_status(existing))
       return if request.status == 'approved' && gf_active_pair(request.season_id, request.female)
 
       new_license&.delete(GfLicenseRequest::LICENSE_KEY)
       request.update_columns(status: 'converted', decided_at: Time.current, updated_at: Time.current,
                              decision_reason: 'Die bestehende Lizenz ist beendet; normaler Lizenzantrag.')
+      request.void_links!
     elsif request.open?
       renew_home_club_consent(request)
     end

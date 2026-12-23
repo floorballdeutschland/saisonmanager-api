@@ -50,16 +50,20 @@ class GfLicenseRequestFlow
       blocked: blocked_reasons(team, existing, season_id),
       consents: planned_consents(team, existing_team, guardian_email).map { |c| GfLicenseConsent.new(c).label },
       open_requests: open_requests_hint(team, existing_team, season_id),
-      deadline: Setting.deadline_in_season('second_license_request_end', season_id)&.iso8601
+      deadline: Setting.deadline_in_season('second_license_request_end', season_id)&.iso8601,
+      # Der Admin darf die Sperren mit Begründung übergehen (`gf_override_reason`).
+      override_allowed: admin?
     }
   end
 
-  def blocked_reasons(team, existing, season_id, exclude_request_id: nil)
+  # `measured_on`: Tag, an dem die Frist gemessen wird (Vorgabe heute; beim
+  # erneuten Beantragen die erste Beantragung).
+  def blocked_reasons(team, existing, season_id, exclude_request_id: nil, measured_on: nil)
     season_id, female = self.class.competition_key(team, season_id)
     existing_team = player.gf_team_of(existing)
     reasons = []
     deadline = Setting.deadline_in_season('second_license_request_end', season_id)
-    if deadline && Setting.berlin_today > deadline
+    if deadline && (measured_on || Setting.berlin_today) > deadline
       reasons << "Die Frist für Zweitlizenz-Anträge ist abgelaufen (#{Setting.deadline_label('second_license_request_end')}, " \
                  '§ 6.5 LZO).'
     end
