@@ -562,8 +562,9 @@ class Player < ApplicationRecord
     # kommen.
     gf_id_map = _merged_license_id_map(licenses, master.licenses)
     master.licenses = _merge_licenses(licenses, master.licenses)
-    master.clubs    = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
-                                   release_club_ids: -> { _approved_release_club_ids(master) })
+    _remap_copy_sources!(master.licenses, gf_id_map)
+    master.clubs = _merge_clubs(clubs, master.clubs, user_id, master.licenses,
+                                release_club_ids: -> { _approved_release_club_ids(master) })
     master.save!(validate: false)
     _move_gf_pairs!(master, gf_id_map, user_id)
     _move_gf_license_requests!(master, gf_id_map, user_id)
@@ -2073,12 +2074,42 @@ class Player < ApplicationRecord
          GfLicenseRequest.open.exists?(player_id: master.id, kind: request.kind, season_id: request.season_id,
                                        female: request.female)
         request.close!('withdrawn', by: user_id, reason: 'Profile zusammengeführt')
+        closed = true
       end
       request.update!(player_id: master.id,
                       license_id: id_map.fetch(request.license_id, request.license_id),
                       existing_license_id: id_map.fetch(request.existing_license_id, request.existing_license_id))
+      master.gf_end_request_license!(request, user_id) if closed
     end
   end
+
+  # Kopien der Dublette verweisen auf ihre Quelle; geht die in einer Lizenz des
+  # Masters auf, zeigt der Verweis auf diese (sonst endete die Kopie beim
+  # nächsten Speichern als „Quelle fehlt“, Review 23.12.2026).
+  def _remap_copy_sources!(merged, id_map)
+    Array(merged).each do |lic|
+      source = lic.is_a?(Hash) && lic[License::COPIED_FROM_KEY]
+      lic[License::COPIED_FROM_KEY] = id_map[source.to_s] if source && id_map[source.to_s]
+    end
+  end
+
+  # Ein Zweitlizenz-Antrag endet ohne Entscheidung (Merge, Unmerge): Die neue
+  # Lizenz endet wie beim Rückzug (zurückgezogen, ohne Antragsverweis), sonst
+  # bliebe sie „beantragt“ und ließe sich ohne Zustimmungen erteilen. Nicht,
+  # wenn noch ein anderer offener Antrag an ihr hängt.
+  def gf_end_request_license!(request, user_id)
+    return unless request.second_license?
+    return if GfLicenseRequest.open.where(player_id: id, license_id: request.license_id.to_s).exists?
+
+    license = license_by_id(request.license_id)
+    return unless license && gf_base_status(license) == License::REQUESTED
+
+    license.delete(GfLicenseRequest::LICENSE_KEY)
+    (license['history'] ||= []) << { 'license_status_id' => License::WITHDRAWN, 'created_by' => user_id,
+                                     'created_at' => Time.current.iso8601, 'reason' => request.decision_reason }
+    save!(validate: false)
+  end
+  public :gf_end_request_license!
 
   def _merge_licenses(secondary_licenses, master_licenses)
     result = (master_licenses || []).map(&:deep_dup)

@@ -48,4 +48,17 @@ class MarkLicenseCopiesTest < ActiveSupport::TestCase
     assert_nil lic(@other, @team_p)[License::COPIED_FROM_KEY]
     assert_match(/Kopien: 0/, run_task(apply: true), 'zweiter Lauf ändert nichts')
   end
+
+  test 'Quelle ist die erteilte Hauptrundenlizenz, nicht ein älterer abgelehnter Eintrag' do
+    denied = { 'id' => SecureRandom.uuid, 'team_id' => @team_h.id, 'season_id' => '18',
+               'history' => [{ 'license_status_id' => License::DENIED, 'created_at' => 1.month.ago.iso8601 }] }
+    @player.update_columns(licenses: [denied] + @player.licenses)
+    @other.update_columns(licenses: [denied.merge('id' => SecureRandom.uuid)] + @other.licenses)
+
+    out = run_task(apply: true)
+    approved_h = @player.reload.licenses.find { |l| l['team_id'].to_i == @team_h.id && l['id'] != denied['id'] }
+    assert_equal approved_h['id'].to_s, lic(@player, @team_p)[License::COPIED_FROM_KEY]
+    assert_nil lic(@other, @team_p)[License::COPIED_FROM_KEY], 'ohne erteilte Quelle bleibt sie eigene'
+    assert_match(/übersprungen: 1/, out)
+  end
 end
