@@ -148,7 +148,9 @@ class GfRoleCorrection
     authority = GfRoleAuthority.for_pair(pair)
     result = { reference:, deadline:, authority:, blocked_reason: nil, blocked_at: nil, game: nil }
 
-    if !admin? && !permitted?(reference, authority)
+    if !admin? && admin_only?(reference)
+      result[:blocked_reason] = 'admin_only'
+    elsif !admin? && !permitted?(reference, authority)
       result[:blocked_reason] = 'authority'
     elsif (game = first_game_after(pair, reference_at))
       result.merge!(blocked_reason: 'game', blocked_at: game_date(game), game:)
@@ -161,17 +163,24 @@ class GfRoleCorrection
     result
   end
 
+  # Was alle Beteiligten im Antrag (#1063) oder die FD-Administration
+  # entschieden haben, korrigiert nur der Admin: ein Tausch aus dem
+  # Tauschantrag, eine Erstzuordnung aus dem Zweitlizenz-Antrag, ein Tausch oder
+  # eine Zuordnung durch den Admin (Review 23.12.2026).
+  def admin_only?(reference)
+    data = reference&.data
+    return false unless data.is_a?(Hash) && %w[swap assign].include?(reference.kind)
+
+    data['gf_license_request_id'].present? || data['by_admin'].present?
+  end
+
   def permitted?(reference, authority)
-    # Einen Tausch aus dem Tauschantrag (#1063) haben Person, Vereine und SBKs
-    # gemeinsam entschieden: Korrektur nur durch den Admin (Review 23.12.2026).
-    return false if reference&.kind == 'swap' && reference.data.is_a?(Hash) &&
-                    reference.data['gf_license_request_id'].present?
-
-    sbk = Array(ph[:sbk]).flatten.map(&:to_i)
+    # Die FD-SBK (Recht 0) handelt hier als SBK des nationalen Spielbetriebs,
+    # nicht für alle (Review 23.12.2026).
+    sbk = Array(ph[:sbk]).flatten.map(&:to_i).map { |id| id.zero? ? national_game_operation_id : id }.compact
     return false if sbk.empty?
-    return true if sbk.include?(0)
 
-    responsible = GfRoleAuthority.permitted?(ph, authority)
+    responsible = sbk.include?(authority&.game_operation_id.to_i)
     case reference&.kind
     when 'swap'
       # Einen Tausch korrigiert nur die SBK, die ihn entschieden hat.
@@ -182,6 +191,12 @@ class GfRoleCorrection
     else
       responsible
     end
+  end
+
+  def national_game_operation_id
+    return @national_game_operation_id if defined?(@national_game_operation_id)
+
+    @national_game_operation_id = GameOperation.find_by(national: true)&.id
   end
 
   # Jüngste Korrektur, wenn die Grenze je Saison und Wettbewerb erreicht ist.
@@ -273,6 +288,9 @@ class GfRoleCorrection
     date = ->(d) { d&.strftime('%d.%m.%Y') }
     admin_note = ' Korrektur nur noch durch die FD-Administration.'
     case check[:blocked_reason]
+    when 'admin_only'
+      'Eine Zuordnung aus einem Antrag im Saisonmanager oder durch die FD-Administration korrigiert nur die ' \
+        'FD-Administration.'
     when 'authority'
       "Zuständig ist die SBK #{check[:authority]&.label || 'des zuständigen Spielbetriebs'}."
     when 'game'

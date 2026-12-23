@@ -187,9 +187,8 @@ class GfPlayability
   def late_releases(season_id, deadline)
     @late_releases ||= {}
     @late_releases[[season_id, deadline]] ||=
-      TransferRequest.where(player_id: @player.id, request_type: 'release', status: 'approved',
-                            season_id: season_id.to_i)
-                     .select { |r| (d = Setting.berlin_date(r.created_at)) && d > deadline }
+      GfPlayabilityCache.releases_for(@player.id, season_id)
+                        .select { |r| (d = Setting.berlin_date(r.created_at)) && d > deadline }
   end
 
   def fd_cup?(league)

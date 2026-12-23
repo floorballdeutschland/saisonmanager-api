@@ -1113,6 +1113,8 @@ class League < ApplicationRecord
 
     release_dates = with_release_dates ? license_release_dates(team_licenses, all_teams) : {}
     suspensions = license_suspensions(team_licenses)
+    # Spielberechtigung je Zeile (GfPlayability): Freigaben einmal für alle.
+    GfPlayabilityCache.preload_releases(team_licenses.values.flatten.map(&:id))
 
     leagues.to_h do |league|
       [league.id, league.build_license_items(teams_by_league[league.id] || [], team_licenses, teams_by_id,
@@ -1345,7 +1347,8 @@ class League < ApplicationRecord
               # Mit dem angemeldeten Konto (#1063): Antragsstand und
               # „kostenfrei ablehnen“ hängen an der Rolle.
               player_item[:team_license][:gf] =
-                GfRoleAssignment.new(player, user: User.current_user, ph: gf_flags_permission_hash).flags(license)
+                GfRoleAssignment.new(player, user: User.current_user, ph: gf_flags_permission_hash)
+                                .flags(license, with_correction: false)
                                 .slice(:gf_league_competition, :gf_role_required, :gf_role_allowed, :gf_pair_role,
                                        :gf_request, :gf_requested_role, :gf_free_rejection_allowed)
             end

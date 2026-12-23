@@ -43,11 +43,16 @@ module GfSecondLicenseRequests
              'Erst- oder Zweitlizenz sein soll.'
     end
 
+    address = flow.guardian_email_refusal(guardian_email, [team, player.gf_team_of(existing)])
+    return address if address
+
     reasons = flow.blocked_reasons(team, existing, league.season_id)
     override = ph[:admin].present? && params[:gf_override_reason].present?
     return reasons.join(' ') if reasons.any? && !override
 
     @gf_created_request = flow.create_second_license_request!(new_license, team, existing, role, guardian_email:)
+    return GF_OPEN_REQUEST_REFUSAL unless @gf_created_request
+
     @gf_created_request.update!(data: { 'override_reason' => params[:gf_override_reason] }) if override && reasons.any?
     nil
   end
@@ -89,6 +94,10 @@ module GfSecondLicenseRequests
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
     existing = team && flow.existing_license(team, license['season_id'])
     return nil unless existing
+    # Eine abgelehnte Reaktivierung nach Transfer bleibt eine Reaktivierung
+    # (Festlegung 23.12.2026): dieselbe Kombination, keine neuen Zustimmungen,
+    # nur die Frist, gemessen an der Reaktivierung (wie request_license).
+    return gf_reactivation_deadline_reason(flow, license) if License.pending_reactivation?(license)
     # Direkt von abgelehnt/zurückgezogen/gelöscht auf erteilt liefe an
     # Zustimmungen und Frist vorbei (Review 23.12.2026).
     return GF_REOPEN_APPROVE_REFUSAL if target == License::APPROVED
@@ -105,17 +114,30 @@ module GfSecondLicenseRequests
 
     @gf_created_request = flow.create_second_license_request!(license, team, existing, gf_reopened_role(player, lid),
                                                               guardian_email: license['guardian_email'])
-    nil
+    @gf_created_request ? nil : GF_OPEN_REQUEST_REFUSAL
   end
 
-  # Lizenz eines schon erteilten Antrags lebt wieder auf: Der Antrag zählt die
-  # Person im Kontingent erst ab jetzt wieder, also vorher prüfen, auf dem
-  # Stand ohne sie (Review 23.12.2026). Zustimmungen und Frist hat der Antrag.
+  def gf_reactivation_deadline_reason(flow, license)
+    entries = Array(license['history']).select { |h| h.is_a?(Hash) && h[License::REACTIVATION_KEY] }
+    latest = entries.max_by { |h| LicenseEffectiveStatus.sort_key(h) }
+    at = latest && latest['created_at'].presence && Time.zone.parse(latest['created_at'].to_s)
+    flow.deadline_reason(license['season_id'], measured_on: at && Setting.berlin_date(at))
+  end
+
+  # Die neue Lizenz eines schon erteilten Antrags lebt wieder auf (die
+  # bestehende ist noch offen): Der Antrag zählt die Person im Kontingent erst
+  # ab jetzt wieder, also vorher prüfen, auf dem Stand ohne sie (Review
+  # 23.12.2026). Zustimmungen und Frist hat der Antrag. Lebt dagegen die
+  # bestehende Lizenz wieder auf, ist der Antrag schon `converted` (der
+  # Abgleich beim Ablehnen), und es entsteht ein neuer Antrag mit
+  # Zustimmungen: Die Lage hat sich geändert.
   def gf_reopened_quota_refusal(flow, player, team, existing)
     season_id, = GfLicenseRequestFlow.competition_key(team, existing['season_id'])
     reasons = flow.quota_reasons(team, player.gf_team_of(existing), season_id)
     reasons.any? ? reasons.join(' ') : nil
   end
+
+  GF_OPEN_REQUEST_REFUSAL = 'Für diese Person ist im Wettbewerb bereits ein Zweitlizenz-Antrag offen.'.freeze
 
   GF_REOPEN_APPROVE_REFUSAL = 'Die Person hat im Wettbewerb schon eine Ligalizenz. Eine abgelehnte, ' \
                               'zurückgezogene oder gelöschte Lizenz bitte zuerst wieder auf „beantragt“ ' \
@@ -163,89 +185,33 @@ module GfSecondLicenseRequests
     raise Refused, reason if reason
   end
 
-  # Rückzug über die Lizenzliste bei offenem Zweitlizenz-Antrag: wie der
-  # Rückzug des Antrags (Status „zurückgezogen“, Karenzzeit wie beim normalen
-  # Antrag), nur Verein und Admin (C2). Gibt true zurück, wenn behandelt.
-  def gf_withdraw_via_request(player, license_id, team)
-    request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id, license_id: license_id.to_s)
-    return false unless request
-
-    ph = current_user.permission_hash
-    unless gf_club_side?(ph, team)
-      # 422 statt 403: Ein 403 schickte die Seite auf die Startseite.
-      render json: { message: 'Einen Zweitlizenz-Antrag ziehen nur der Verein und der Admin zurück.' },
-             status: :unprocessable_entity
-      return true
-    end
-
-    license = player.license_by_id(license_id)
-    if license && License.pending_reactivation?(license)
-      gf_withdraw_reactivation(player, license_id, request)
-    else
-      ActiveRecord::Base.transaction { GfLicenseRequestFlow.new(player, user: current_user, ph:).withdraw!(request) }
-      render json: { success: true }
-    end
-    true
-  end
-
-  # Reaktivierung nach Transfer zurückziehen, während noch ein Antrag offen ist:
-  # wie sonst kostenfrei zurück auf „ungültig wg. Transfer“, der Antrag schließt
-  # mit (Review 23.12.2026).
-  def gf_withdraw_reactivation(player, license_id, request)
-    Player.transaction do
-      player.lock!
-      request.close!('withdrawn', by: current_user.id, reason: 'vom Verein zurückgezogen')
-      player.withdraw_reactivation!(player.license_by_id(license_id), current_user.id)
-      player.save!(validate: false)
-    end
-    render json: { success: true }
-  end
-
-  # Vorbedingung auf dem gesperrten Stand (meta_user_license_change): Zwischen
-  # Prüfung und Sperre kann die SBK erteilt oder ein Doppelklick schon wieder
-  # eingestellt haben (Review 23.12.2026).
-  def gf_stale_license_change(player, status)
-    license = Array(player.licenses).find { |l| l.is_a?(Hash) && params[:license_id].in?([l['id'], l['_id']]) }
-    return nil unless license
-
-    current = LicenseEffectiveStatus.current_status_id(license)
-    return 'Die Lizenz ist nicht mehr beantragt.' if status == License::WITHDRAWN && current != License::REQUESTED
-    return 'Die Lizenz ist bereits beantragt oder erteilt.' if
-      status == License::REQUESTED && License::ACTIVE_STATUSES.include?(current)
-
-    nil
-  end
-
-  # Statuswechsel durch den Verein (Wiedereinstellen, Rückzug) in einer
-  # Transaktion mit Sperre: Ein dabei angelegter Zweitlizenz-Antrag fällt mit
-  # dem Speichern, auch bei einer Exception, und ein Doppelklick legt keinen
-  # zweiten an (Review 23.12.2026).
-  def meta_user_license_change(status, express_league: nil)
-    Player.transaction do
-      player = Player.lock.find(params[:id])
-      stale = gf_stale_license_change(player, status)
-      next render json: { message: stale }, status: :unprocessable_entity if stale
-
-      meta_user_license_change!(player, status, express_league)
-    end
-  end
-
   # Express-Mail beim Antrag; beim Zweitlizenz-Antrag erst, wenn alle
   # Zustimmungen vorliegen (GfLicenseRequestNotifier.express_ready).
+  # Die Express-Liga stammt aus dem Antrag (bei Fortführungen aus dem Team, an
+  # dem der Verein beantragt hat), wie beim normalen Antrag; der Antrag merkt
+  # sie sich (Review 23.12.2026).
   def gf_express_mail_now?(express_league)
-    express_league.present? && @gf_created_request.nil?
+    return false if express_league.blank?
+    return true if @gf_created_request.nil?
+
+    @gf_created_request.update_columns(data: @gf_created_request.data.merge('express_league_id' => express_league.id))
+    false
   end
 
   # Kostenfrei ablehnen: Admin immer, eine SBK nur beim offenen
   # Zweitlizenz-Antrag mit vollem Kontingent (#1063).
-  def gf_free_rejection_forbidden?(free_of_charge, player, license)
-    return false unless free_of_charge
+  # Absagetext oder nil: kostenfrei ablehnen darf der Admin, die SBK nur einen
+  # offenen Zweitlizenz-Antrag bei vollem Kontingent.
+  def gf_free_rejection_refusal(free_of_charge, player, license)
+    return nil unless free_of_charge
 
     ph = current_user.permission_hash
-    return false if ph[:admin].present?
+    return nil if ph[:admin].present?
 
     request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id,
                                                             license_id: Player.license_entry_id(license).to_s)
-    !GfLicenseRequestFlow.new(player, user: current_user, ph:).free_rejection_allowed?(request)
+    return 'Kostenfrei ablehnen darf nur ein Admin.' unless request
+
+    GfLicenseRequestFlow.new(player, user: current_user, ph:).free_rejection_refusal(request)
   end
 end

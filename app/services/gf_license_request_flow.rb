@@ -95,16 +95,19 @@ class GfLicenseRequestFlow
   end
 
   # Legt den Antrag an und markiert die neue Lizenz (im Speicher; der Aufrufer
-  # speichert den Spieler). Gibt den Antrag zurück.
+  # speichert den Spieler). Gibt den Antrag zurück, nil, wenn im Wettbewerb
+  # schon einer offen ist (eindeutiger Index).
   def create_second_license_request!(license, team, existing, role, guardian_email: nil)
     season_id, female = self.class.competition_key(team, license['season_id'] || license[:season_id])
     existing_team = player.gf_team_of(existing)
-    request = GfLicenseRequest.create!(
+    request = create_unique_request(
       kind: 'second_license', player_id: player.id, season_id:, female:,
       license_id: (license['id'] || license[:id]).to_s, team_id: team.main_round_team.id,
       existing_license_id: Player.license_entry_id(existing).to_s, existing_team_id: existing_team&.main_round_team&.id,
       requested_role: role, requesting_club_id: team.club_id, requested_by: user&.id
     )
+    return nil unless request
+
     planned_consents(team, existing_team, guardian_email).each { |attrs| request.consents.create!(attrs) }
     request.refresh_status!
     license[GfLicenseRequest::LICENSE_KEY] = request.id
@@ -142,12 +145,14 @@ class GfLicenseRequestFlow
     pair = player.gf_active_pair(season_id, female)
     other_team_id = ([pair.erst_team_id, pair.zweit_team_id] - [requesting_team.id]).first
     other_team = Team.find_by(id: other_team_id)
-    request = GfLicenseRequest.create!(
+    request = create_unique_request(
       kind: 'swap', player_id: player.id, season_id:, female:, gf_license_pair_id: pair.id,
       license_id: pair.erst_license_id, team_id: pair.erst_team_id,
       existing_license_id: pair.zweit_license_id, existing_team_id: pair.zweit_team_id,
       requesting_club_id: requesting_team.club_id, requested_by: user&.id
     )
+    return nil unless request
+
     planned_consents(requesting_team, other_team, guardian_email, sbk_for_both: true)
       .each { |attrs| request.consents.create!(attrs) }
     request.refresh_status!
@@ -159,17 +164,21 @@ class GfLicenseRequestFlow
   # Zustimmen oder ablehnen. Gibt einen Absagetext oder nil zurück. Eine
   # Ablehnung lehnt beim Zweitlizenz-Antrag die neue Lizenz ab, kostenpflichtig
   # wie jede Ablehnung; kostenfrei nur mit `free` (Prüfung beim Aufrufer).
+  #
+  # Unter Sperre von Spieler und Antrag (in dieser Reihenfolge, wie bei der
+  # Erteilung): Gleichzeitige Zustimmungen sehen einander, und offen/ausstehend
+  # wird auf dem gesperrten Stand geprüft. Die Zustimmung wird nicht neu
+  # geladen: Beim Upload hängt an ihr die Datei, die Active Storage erst nach
+  # dem Commit hochlädt. Mails gehen erst nach dem Commit (Review 23.12.2026).
   def decide_consent!(consent, given, via: 'sm', reason: nil, free: false)
     request = consent.gf_license_request
-    return 'Der Antrag ist nicht mehr offen.' unless request.open?
-    return 'Diese Zustimmung ist bereits erteilt bzw. abgelehnt.' unless consent.status == 'pending'
-    if consent.party == 'game_operation' && !request.club_consents_complete?
-      return 'Die SBK entscheidet, sobald Person und Vereine zugestimmt haben.'
-    end
-    return 'Bitte einen Grund für die Ablehnung angeben.' if !given && consent.party == 'game_operation' && reason.blank?
-
     error = nil
-    ActiveRecord::Base.transaction do
+    ActiveRecord::Base.transaction(requires_new: true) do
+      player.lock!
+      request.lock!
+      error = consent_refusal(request, consent, given, reason)
+      next if error
+
       consent.decide!(given, by: user&.id, via:, reason:)
       if given
         request.refresh_status!
@@ -181,46 +190,73 @@ class GfLicenseRequestFlow
     end
     return error if error
 
-    GfLicenseRequestNotifier.after_consent(request.reload)
+    GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.after_consent(request.reload) }
     nil
   end
 
   # Antrag beenden; beim Zweitlizenz-Antrag wird die neue Lizenz abgelehnt,
-  # kostenpflichtig wie jede Ablehnung, kostenfrei nur mit `free`.
+  # kostenpflichtig wie jede Ablehnung, kostenfrei nur mit `free`. Unter Sperre
+  # und nur, solange der Antrag offen ist (sonst false): Erteilt die SBK
+  # gleichzeitig, bleibt es bei der Erteilung.
   def refuse!(request, reason, free: false)
+    player.lock!
+    request.lock!
+    return false unless request.open?
+
     request.close!('rejected', by: user&.id, reason:)
     end_second_license!(request, reason, free:) if request.second_license?
+    true
   end
 
   # Rückzug durch den Verein wie beim normalen Lizenzantrag: in der Karenzzeit
-  # kostenfrei gelöscht, danach `zurückgezogen` (kostenpflichtig).
+  # kostenfrei gelöscht, danach `zurückgezogen` (kostenpflichtig). Unter Sperre
+  # und nur, solange Antrag und Lizenz offen sind; sonst false.
   def withdraw!(request)
-    request.close!('withdrawn', by: user&.id, reason: 'vom Verein zurückgezogen')
-    return unless request.second_license?
-
     player.lock!
-    license = player.license_by_id(request.license_id)
-    return unless license && player.gf_base_status(license) == License::REQUESTED
+    request.lock!
+    return false unless request.open?
+
+    license = request.second_license? && player.license_by_id(request.license_id)
+    return false if license && player.gf_base_status(license) != License::REQUESTED
+
+    request.close!('withdrawn', by: user&.id, reason: 'vom Verein zurückgezogen')
+    return true unless license
 
     anchor = License.grace_period_anchor(license['history'])
     if anchor && (Time.current - anchor['created_at'].to_time) < License.grace_period
       player.licenses.reject! { |l| l.is_a?(Hash) && Player.license_entry_id(l).to_s == request.license_id.to_s }
     else
       license.delete(GfLicenseRequest::LICENSE_KEY)
-      (license['history'] ||= []) << { 'license_status_id' => License::WITHDRAWN, 'created_by' => user&.id,
-                                       'created_at' => Time.current.iso8601 }
+      entry = { 'license_status_id' => License::WITHDRAWN, 'created_by' => user&.id,
+                'created_at' => Time.current.iso8601 }
+      waive_unsent_express!(request, license, entry)
+      (license['history'] ||= []) << entry
     end
     player.save!(validate: false)
+    true
   end
 
-  # Kostenfreie Ablehnung durch eine SBK (#1063): nur beim offenen
-  # Zweitlizenz-Antrag und nur, wenn das Kontingent eines beteiligten Teams
-  # voll ist – sonst gibt es keinen Grund dafür. Der Admin darf immer.
+  # Kostenfreie Ablehnung (#1063): nur beim offenen Zweitlizenz-Antrag und nur
+  # für eine Lizenz, die sich kostenfrei ablehnen lässt (laufende Saison, nie
+  # erteilt; License.free_rejectable? wie in der Lizenzliste). Die SBK zudem nur,
+  # wenn das Kontingent eines beteiligten Teams voll ist; der Admin auch sonst.
   def free_rejection_allowed?(request)
-    return true if ph[:admin].present?
-    return false unless request&.second_license? && request.open?
+    free_rejection_refusal(request).nil?
+  end
 
-    quota_full?(request.team, request.existing_team, request.season_id)
+  # Absagetext zur kostenfreien Ablehnung oder nil.
+  def free_rejection_refusal(request)
+    unless request&.second_license? && request.open?
+      return 'Kostenfrei ablehnen lässt sich nur ein offener Zweitlizenz-Antrag.'
+    end
+
+    license = player.license_by_id(request.license_id)
+    unless License.free_rejectable?(license)
+      return License.free_rejection_blocked_reason(license, License::DENIED, 'Antrag')
+    end
+    return nil if admin? || quota_full?(request.team, request.existing_team, request.season_id)
+
+    'Kostenfrei ablehnen darf die SBK nur bei vollem Kontingent.'
   end
 
   # Hinweis „x weitere Anträge offen“ je Team mit Kontingent: Die Plätze
@@ -239,6 +275,22 @@ class GfLicenseRequestFlow
     teams.any? { |t| GfQuota.new(t, season_id:).blocked_reasons(player, teams.map(&:id)).any? }
   end
 
+  # Beim Antrag angegebene Adresse der Erziehungsberechtigten: Ist sie die
+  # Kontaktadresse eines beteiligten Vereins oder einer seiner Mannschaften,
+  # gibt es eine Absage statt eines Antrags ohne Adresse (wie beim Neusenden,
+  # Review 23.12.2026). `teams`: die Mannschaften des Antrags.
+  def guardian_email_refusal(guardian_email, teams)
+    email = guardian_email.to_s.strip.presence
+    return nil unless email && minor?
+
+    home = player.home_club(Date.current)
+    club_ids = Array(teams).compact.flat_map(&:all_club_ids) + [home&.id]
+    return nil unless GfClubAddresses.new(club_ids).contact?(email)
+
+    'Die angegebene Adresse ist eine Kontaktadresse des Vereins, nicht die der Erziehungsberechtigten. Bitte ' \
+      'deren Adresse angeben oder das Feld leer lassen und die unterschriebene Zustimmung hochladen.'
+  end
+
   # Aktuelle Adresse aus dem Profil (bei Minderjährigen die zuletzt angegebene
   # der Erziehungsberechtigten), für „Erneut senden“.
   def person_email_on_file(club_ids = [])
@@ -252,6 +304,12 @@ class GfLicenseRequestFlow
     pair = request.gf_license_pair
     unless pair&.active?
       refuse!(request, 'Die Kombination besteht nicht mehr.')
+      return nil
+    end
+    # Hat eine Korrektur (#1061) die Zuordnung seit dem Antrag gedreht, wäre der
+    # Tausch ihre Umkehr: Der Antrag endet, der Tausch der Saison bleibt frei.
+    if pair.erst_license_id.to_s != request.license_id.to_s
+      refuse!(request, 'Die Zuordnung wurde seit dem Antrag geändert; der Tausch entfällt.')
       return nil
     end
     if player.gf_swap_count(pair.season_id, pair.female) >= PlayerGfRoles::GF_ROLE_SWAP_LIMIT
@@ -269,6 +327,14 @@ class GfLicenseRequestFlow
   end
 
   private
+
+  # In einem Savepoint: Ein doppelter offener Antrag (Index
+  # index_gf_license_requests_one_open) bricht sonst die ganze Transaktion ab.
+  def create_unique_request(**attrs)
+    GfLicenseRequest.transaction(requires_new: true) { GfLicenseRequest.create!(**attrs) }
+  rescue ActiveRecord::RecordNotUnique
+    nil
+  end
 
   # Zustimmungen ohne doppelte: Der antragstellende Verein (alle Vereine seiner
   # Mannschaft, auch einer SG) stimmt mit dem Antrag zu.
@@ -297,9 +363,12 @@ class GfLicenseRequestFlow
   # Die Kontaktadresse eines beteiligten Vereins gilt nicht als Adresse der
   # Person (GfClubAddresses): Ohne Adresse lädt der Verein die unterschriebene
   # Zustimmung hoch, die SBK sieht das Dokument.
+  def minor?
+    player.birthdate.present? && player.birthdate > 18.years.ago.to_date
+  end
+
   def person_email(guardian_email, club_ids = [])
-    minor = player.birthdate.present? && player.birthdate > 18.years.ago.to_date
-    email = (minor ? guardian_email.presence || guardian_email_on_file : player.email).to_s.strip.presence
+    email = (minor? ? guardian_email.presence || guardian_email_on_file : player.email).to_s.strip.presence
     return nil if email && GfClubAddresses.new(club_ids).contact?(email)
 
     email
@@ -345,9 +414,34 @@ class GfLicenseRequestFlow
     if player.gf_base_status(license) == License::REQUESTED
       entry = { 'license_status_id' => License::DENIED, 'created_by' => user&.id, 'created_at' => Time.current.iso8601,
                 'reason' => "Zweitlizenz-Antrag: #{reason}" }
-      entry[License::FREE_REJECTION_KEY] = true if free
+      entry[License::FREE_REJECTION_KEY] = true if free && License.free_rejectable?(license)
+      waive_unsent_express!(request, license, entry)
       (license['history'] ||= []) << entry
     end
     player.save!(validate: false)
+  end
+
+  # Express beim Zweitlizenz-Antrag (Festlegung 23.12.2026): Endet der Antrag,
+  # bevor die SBK benachrichtigt wurde (GfLicenseRequestNotifier.express_ready),
+  # entfällt der Zuschlag; die Lizenzgebühr bleibt. Vermerk am Schlusseintrag.
+  def waive_unsent_express!(request, license, entry)
+    return unless license['express'].present? && !request.data['express_notified']
+
+    license['express'] = false
+    entry[License::EXPRESS_WAIVED_KEY] = true
+  end
+
+  def consent_refusal(request, consent, given, reason)
+    return 'Der Antrag ist nicht mehr offen.' unless request.open?
+    # Frisch aus der Datenbank, ohne das Objekt neu zu laden (siehe oben).
+    unless GfLicenseConsent.where(id: consent.id).pick(:status) == 'pending'
+      return 'Diese Zustimmung ist bereits erteilt bzw. abgelehnt.'
+    end
+    if consent.party == 'game_operation' && !request.club_consents_complete?
+      return 'Die SBK entscheidet, sobald Person und Vereine zugestimmt haben.'
+    end
+    return 'Bitte einen Grund für die Ablehnung angeben.' if !given && consent.party == 'game_operation' && reason.blank?
+
+    nil
   end
 end

@@ -135,13 +135,22 @@ class LicenseEffectiveStatusTest < ActiveSupport::TestCase
     assert_equal License::APPROVED, LicenseEffectiveStatus.current_status_id(l)
   end
 
-  # Derselbe Zeitpunkt mit anderem Offset: Ohne dritten Schluessel entschiede
-  # die Position im Array. Hier gewinnt in beiden Reihenfolgen derselbe.
-  test 'bei gleichem Zeitpunkt entscheidet nicht die Array-Position' do
-    a = entry(License::APPROVED, '2026-09-01T20:00:00+02:00')
+  # Dieselbe Sekunde (auch mit anderem Offset oder mit/ohne Bruchteile): Es
+  # gilt der später angehängte Eintrag (Review 23.12.2026). Ein eben
+  # angehängter Eintrag „…:00“ verlor sonst gegen ein älteres „…:00.400“.
+  test 'in derselben Sekunde gilt der später angehängte Eintrag' do
+    a = entry(License::APPROVED, '2026-09-01T20:00:00.400+02:00')
     b = entry(License::WITHDRAWN, '2026-09-01T18:00:00+00:00')
 
-    assert_equal LicenseEffectiveStatus.current_status_id(license(a, b)),
-                 LicenseEffectiveStatus.current_status_id(license(b, a))
+    assert_equal License::WITHDRAWN, LicenseEffectiveStatus.current_status_id(license(a, b))
+    assert_equal License::APPROVED, LicenseEffectiveStatus.current_status_id(license(b, a))
+  end
+
+  test 'eine spätere Sekunde gewinnt unabhängig von der Position' do
+    a = entry(License::APPROVED, '2026-09-01T18:00:01Z')
+    b = entry(License::WITHDRAWN, '2026-09-01T18:00:00.900Z')
+
+    assert_equal License::APPROVED, LicenseEffectiveStatus.current_status_id(license(a, b))
+    assert_equal License::APPROVED, LicenseEffectiveStatus.current_status_id(license(b, a))
   end
 end

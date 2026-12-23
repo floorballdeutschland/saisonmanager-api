@@ -63,17 +63,21 @@ module Admin
           GfLicensePair.dissolve_season_end!(before_season_id: new_id, by: current_user.id)
           # Offene Zweitlizenz- und Tauschanträge enden mit ihrer Saison (#1063).
           gf_closed = GfLicenseRequest.close_season_end!(new_id, user: current_user)
+        else
+          GfLicensePair.restore_season_end!(season_id: new_id, by: current_user.id)
         end
       end
       gf_closed.each { |request| GfLicenseRequestNotifier.closed(request.reload) }
 
       render json: { current_season_id: new_id, closed_releases: closed.closed,
-                     expired_release_requests: closed.expired_requests, closed_gf_requests: gf_closed.size }
+                     expired_release_requests: closed.expired_requests, closed_gf_requests: gf_closed.size,
+                     withdrawn_release_licenses: closed.withdrawn_licenses }
     end
 
     # Was ein Wechsel auf season_id auslösen würde, für die Rückfrage in der
     # Oberfläche: ob es ein Wechsel nach vorn ist, wie viele Freigaben er
-    # beendet und wie viele offene Freigabeanträge er schließt.
+    # beendet, wie viele Lizenzen darauf er entwertet und wie viele offene
+    # Freigabeanträge er schließt.
     def season_switch_preview
       new_id = params[:season_id].to_i
       unless Setting.first.seasons.key?(new_id.to_s)
@@ -81,11 +85,13 @@ module Admin
       end
 
       forward = ReleaseSeasonSwitch.forward?(Setting.current_season_id, new_id)
-      closing = forward ? ReleaseSeasonSwitch.candidates(new_id).sum { |_, entries| entries.size } : 0
+      candidates = forward ? ReleaseSeasonSwitch.candidates(new_id) : []
+      closing = candidates.sum { |_, entries| entries.size }
+      withdrawing = candidates.sum { |player, entries| ReleaseSeasonSwitch.dependent_licenses(player, entries, new_id).size }
       gf_closing = forward ? GfLicenseRequest.open_before(new_id).size : 0
       expiring = forward ? ReleaseSeasonSwitch.open_release_requests(new_id).count : 0
       render json: { forward:, closing_releases: closing, expiring_release_requests: expiring,
-                     closing_gf_requests: gf_closing }
+                     closing_gf_requests: gf_closing, withdrawing_release_licenses: withdrawing }
     end
 
     private

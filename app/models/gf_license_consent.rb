@@ -80,7 +80,8 @@ class GfLicenseConsent < ApplicationRecord
 
     changer = email_changed_by && User.find_by(id: email_changed_by)
     json.merge(email_changed_by_name: changer && [changer.first_name, changer.last_name].compact_blank.join(' '),
-               club_account_address: email.present? &&
+               # Nur für offene Anträge: Die Prüfung liest Konten und Rechte.
+               club_account_address: email.present? && gf_license_request.open? &&
                  GfClubAddresses.new(gf_license_request.involved_club_ids).account?(email))
   end
 end

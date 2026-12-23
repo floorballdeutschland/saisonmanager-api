@@ -566,6 +566,7 @@ class Player < ApplicationRecord
                                    release_club_ids: -> { _approved_release_club_ids(master) })
     master.save!(validate: false)
     _move_gf_pairs!(master, gf_id_map, user_id)
+    _move_gf_license_requests!(master, gf_id_map, user_id)
 
     _rewrite_player_game_references(master.id)
     skipped_associations.concat(_repoint_player_associations(master.id))
@@ -2060,6 +2061,22 @@ class Player < ApplicationRecord
       pair.update!(player_id: master.id,
                    erst_license_id: id_map.fetch(pair.erst_license_id, pair.erst_license_id),
                    zweit_license_id: id_map.fetch(pair.zweit_license_id, pair.zweit_license_id))
+    end
+  end
+
+  # Zweitlizenz- und Tauschanträge (#1063) ziehen mit, die Lizenz-IDs wie bei
+  # den Paaren umgeschrieben. Hat der Master im selben Wettbewerb schon einen
+  # offenen Antrag derselben Art, endet der der Dublette (Review 23.12.2026).
+  def _move_gf_license_requests!(master, id_map, user_id)
+    GfLicenseRequest.where(player_id: id).find_each do |request|
+      if request.open? &&
+         GfLicenseRequest.open.exists?(player_id: master.id, kind: request.kind, season_id: request.season_id,
+                                       female: request.female)
+        request.close!('withdrawn', by: user_id, reason: 'Profile zusammengeführt')
+      end
+      request.update!(player_id: master.id,
+                      license_id: id_map.fetch(request.license_id, request.license_id),
+                      existing_license_id: id_map.fetch(request.existing_license_id, request.existing_license_id))
     end
   end
 

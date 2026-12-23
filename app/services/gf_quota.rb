@@ -44,7 +44,7 @@ class GfQuota
   def self.u19_eligible?(player, season_id)
     return false if player&.birthdate.blank?
 
-    u19 = AgeClass.find_by(key: 'U19')
+    u19 = GfPlayabilityCache.u19_age_class
     return false if u19.nil? || u19.limits_for(season_id).nil?
 
     u19.eligible?(player.birthdate, season_id, player.gender)

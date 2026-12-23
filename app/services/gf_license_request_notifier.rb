@@ -1,6 +1,12 @@
 # Mails zum Zweitlizenz- und Tauschantrag (#1063): Zustimmungen anfragen und
 # den antragstellenden Verein über das Ende informieren.
 class GfLicenseRequestNotifier
+  # Mails erst nach dem Commit der äußersten Transaktion, ohne Transaktion
+  # sofort: Ein Rollback verschickt dann nichts (Review 23.12.2026).
+  def self.after_commit(&)
+    ActiveRecord.after_all_transactions_commit(&)
+  end
+
   def self.created(request)
     remember_express(request)
     request.consents.each { |consent| ask(consent) unless consent.party == 'game_operation' }
@@ -22,6 +28,8 @@ class GfLicenseRequestNotifier
   # bis zu den Zustimmungen schließen) ...
   def self.remember_express(request)
     # Frisch laden: Die Zuordnung hält den Spieler von vor dem Speichern.
+    return if request.data['express_league_id']
+
     license = Player.find_by(id: request.player_id)&.license_by_id(request.license_id)
     return unless request.second_license? && license && license['express'].present?
 
@@ -31,9 +39,9 @@ class GfLicenseRequestNotifier
 
   # ... und die SBK erst benachrichtigen, wenn der Antrag bei ihr liegt (alle
   # Zustimmungen da), einmal.
-  def self.express_ready(request)
+  def self.express_ready(request, converted: false)
     league_id = request.data['express_league_id']
-    return unless league_id && request.status == 'ready' && !request.data['express_notified']
+    return unless league_id && (converted || request.status == 'ready') && !request.data['express_notified']
 
     player = Player.find_by(id: request.player_id)
     license = player&.license_by_id(request.license_id)
@@ -41,6 +49,17 @@ class GfLicenseRequestNotifier
     league = League.find_by(id: league_id)
     PlayerMailer.express_license_requested(player, team, league).deliver_later if team && league
     request.update_columns(data: request.data.merge('express_notified' => true))
+  end
+
+  # Wird ein Zweitlizenz-Antrag zum normalen Lizenzantrag (die bestehende
+  # Lizenz endete), liegt er ab jetzt bei der SBK: Eine noch zurückgehaltene
+  # Express-Mail geht dann raus.
+  def self.express_on_convert(request)
+    license = Player.find_by(id: request.player_id)&.license_by_id(request.license_id)
+    return unless license && license['express'].present? &&
+                  LicenseEffectiveStatus.base_status_id(license) == License::REQUESTED
+
+    express_ready(request, converted: true)
   end
 
   def self.closed(request)
@@ -86,8 +105,9 @@ class GfLicenseRequestNotifier
     request.consents.select { |c| c.party == 'game_operation' && c.status == 'pending' }.each do |consent|
       next if asked.include?(consent.id)
 
-      ask(consent)
-      asked << consent.id
+      # Nur, wenn wirklich gesendet: Ohne SBK-Adresse fragt ein späteres
+      # Ereignis erneut.
+      asked << consent.id if ask(consent)
     end
     request.update_columns(data: request.data.merge('sbk_asked' => asked))
   end
