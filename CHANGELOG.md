@@ -10,7 +10,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ## [Unreleased]
 
 ### Neu
-
 - Fristen aus SPO und LZO sind in den Einstellungen pflegbar (#1062, Teil A). Die Admin-Maske „Fristen“ zeigt jeden Wert mit Quelle und Vorgabe. Ohne gespeicherten Wert gilt die Vorgabe, am laufenden Betrieb ändert das Einspielen nichts außer den Punkten unten. Änderungen werden versioniert (wer, wann, was).
   - Termine: Transferperiode (01.05.–15.01.), Transfer zum Saisonbeginn (Anträge 01.05.–31.07., Vollzug ab 01.08.), Tausch Erst-/Zweitlizenz (28.02., wird erst mit #891 erzwungen), Gültigkeit Spielerlizenz und Zweitverein/Freigabe (31.07.).
   - Dauern: Karenzzeit Lizenzantrag (1 Stunde), Expressfenster (3 Tage), Korrekturfrist Erst-/Zweitlizenz (14 Tage, für #1061), Verfall Zweitlizenz-Antrag (14 Tage, für #1063), Transfersperrfrist (4 Wochen), Wunschdatum Transfer (mindestens 7 Tage), Verfall offener Transferanträge (14 Tage).
@@ -21,7 +20,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - „Team-Feedback: einzeln“ lässt sich nach Liga, abgebender Mannschaft und genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
 
 ### Behoben
-
 - Livestream-Wächter: Sendet ein Ausrichter im Pokal zwei Partien nacheinander über denselben Streamschlüssel, gibt die erste Übertragung den Schlüssel jetzt frei, wenn für die weiteren Partien eine Übertragung angelegt ist. Bisher galt das als mehrdeutig, weil jede Pokalpartie einen eigenen Spieltag hat; die automatische Übergabe fiel aus und wurde alle fünf Minuten gemeldet.
 - Livestream-Wächter: Fehlt bei offenem Spielbericht kurz das Signal, während die nächste Partie bald beginnt, wird die laufende Übertragung nicht mehr sofort beendet, sondern erst nach 15 Minuten ohne Signal.
 - Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“, und „die nächste Partie beginnt gleich“ wird erst ab 15 Minuten vor dem Anwurf gemeldet. Beginnen zwei Partien über denselben Schlüssel zur selben Zeit, wird das gemeldet und nichts beendet.
@@ -30,7 +28,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
 
 ### Verbessert
-
 - Freigaben und Zweitvereine gelten bis zum Saisonwechsel, formal bis 31.07. statt 15.07. (#1062). Eine Freigabe trägt dafür ihre Saison und das formale Ende (`release_season_id`, `formal_valid_until`), gespeichert und angezeigt bleibt der 31.07. Eine Freigabe aus einem Antrag gehört zur Saison des Antrags, auch wenn sie erst nach dem 31.07. erteilt wird.
   - Wechsel nach dem 31.07.: Die Freigabe gilt bis zum Wechsel weiter, für alle Prüfungen über `Player.effective_valid_until`. Ein vorzeitiges Ende (Widerruf, Transfer, Deaktivierung) beendet sie wie bisher.
   - Der Saisonwechsel nach vorn beendet die laufenden Freigaben der alten Saison mit dem Zeitpunkt des Wechsels, auch vor dem 31.07. Ein Rückwärtswechsel beendet nichts und stellt nichts wieder her. Die neue Vorschau `GET admin/settings/season_switch_preview` nennt vorher die Zahl.
