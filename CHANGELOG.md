@@ -32,6 +32,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
     - Einen Tausch aus dem Tauschantrag korrigiert nur der Admin.
     - Liga-Lizenzliste liefert Antragsstand (`gf_request`, `gf_requested_role`) und `gf_free_rejection_allowed` für das angemeldete Konto; „kostenfrei ablehnen“ nur an der neuen Lizenz des Antrags.
     - Links an die Person verfallen mit dem Ende des Antrags; `public/gf_consent` gedrosselt (30/h je IP); Empfängeradressen (`last_sent_to`) nur für Admin und SBK; Platzhalter `url` in der Mail an die Person; Adresse der Erziehungsberechtigten im Tauschantrag geprüft.
+    - Neues Menürecht `menu_item_gf_requests` (Admin, SBK, VM, TM), solange der Ablauf eingeschaltet ist oder Anträge offen sind.
 - **Altersgrenzen je Altersklasse (#1064)**:
   - Neue Tabelle `age_classes` (versioniert): je Altersklasse (erstes Wort von `leagues.age_group`, z. B. U19, Herren, Ü30) Art (Höchstalter „geboren ab“, Mindestalter „geboren bis“, keine), Jahre, Bezugstag und Overage für Spielerinnen. Vorgabe: U-Klassen Höchstalter mit (n − 1) Jahren (U19 2026/27 → geboren ab 01.01.2008), Herren/Damen/Ü30 ohne Grenze.
   - Ab der Saison `settings.age_classes_from_season` (leer = noch nicht) übernehmen Ligen Stichtag, Richtung und Overage aus der Altersklasse; ältere Saisons behalten ihre Werte. `age_eligible?` liest weiter die Werte an der Liga.

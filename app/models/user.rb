@@ -637,6 +637,11 @@ class User < ApplicationRecord
     result[:menu_item_api_key_admin] = ph[:admin].present?
     result[:menu_item_transfer_requests] = ph[:admin].present? || ph[:sbk].present? || ph[:vm].present?
     result[:menu_item_transfer_requests_sbk] = ph[:admin].present? || ph[:sbk].present?
+    # Zweitlizenz- und Tauschanträge (#1063): Admin, SBK, VM und TM, solange der
+    # Ablauf eingeschaltet ist oder noch Anträge offen sind (Schalter aus:
+    # offene laufen weiter).
+    result[:menu_item_gf_requests] = %i[admin sbk vm tm].any? { |k| ph[k].present? } &&
+                                     (GfLicenseRequest.enabled? || GfLicenseRequest.open.exists?)
     # SBK-Menüpunkt „Verfahrensvorschläge" (manueller VSK-Workflow). Nur
     # sichtbar, wenn mindestens einer der zugeordneten Landesverbände die
     # manuelle Verfahrenseröffnung aktiviert hat – sonst gehen die Berichte
