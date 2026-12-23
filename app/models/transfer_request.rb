@@ -151,7 +151,20 @@ class TransferRequest < ApplicationRecord
   # von Hand ausgeführt, zwischen dem 01.08. und dem Umstellen ist die laufende
   # Saison noch die alte. Eine dann erteilte Freigabe wäre sonst bei Erteilung
   # schon abgelaufen. Ohne lesbares Saisonjahr ebenso der nächste 31.07.
-  def self.secondary_club_valid_until
+  #
+  # Mit `requested_at` (Freigabe aus einem Antrag) gilt die Saison des Antrags
+  # (Festlegung 23.12.2026): der 31.07. am Ende der Saison, in der beantragt
+  # wurde, nach Kalendertag in deutscher Zeit. Eine im Juli beantragte und im
+  # August vor dem Umstellen erteilte Freigabe gehört so zur alten Saison und
+  # gilt bis zum Saisonwechsel (Player.runs_until_season_switch?).
+  def self.secondary_club_valid_until(requested_at: nil)
+    if requested_at
+      requested_on = Setting.berlin_date(requested_at)
+      date = Setting.deadline_date('secondary_club_valid_until', requested_on.year)
+      date = date.next_year if date < requested_on
+      return Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
+    end
+
     heute = today
     date = Setting.deadline_in_season('secondary_club_valid_until', Setting.current_season_id)
     if date.nil? || date < heute
@@ -169,8 +182,8 @@ class TransferRequest < ApplicationRecord
   # Saison 2026/2027). Zwischen dem 01.08. und dem Saisonwechsel ist das schon
   # die kommende. Ist diese Saison noch nicht angelegt, bleibt es beim reinen
   # Datum; dann gilt die Freigabe wie bisher bis zum 31.07.
-  def self.secondary_club_validity
-    valid_until = secondary_club_valid_until
+  def self.secondary_club_validity(requested_at: nil)
+    valid_until = secondary_club_valid_until(requested_at:)
     season_id = Setting.season_id_starting_in(valid_until.to_date.year - 1)
     keys = { 'valid_until' => valid_until }
     return keys if season_id.nil?
@@ -486,7 +499,7 @@ class TransferRequest < ApplicationRecord
       'created_by' => user_id,
       'valid_set_by' => user_id,
       'created_at' => Time.now
-    }.merge(TransferRequest.secondary_club_validity)
+    }.merge(TransferRequest.secondary_club_validity(requested_at: created_at))
     # Wer eine Freigabe erhaelt, spielt im aufnehmenden Verein – siehe
     # Player#clear_deactivation.
     player.clear_deactivation
