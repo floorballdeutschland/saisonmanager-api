@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_22_120000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_23_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -504,6 +504,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_22_120000) do
     t.string "last_sent_to"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "email_changed_at"
+    t.integer "email_changed_by"
     t.index ["gf_license_request_id"], name: "index_gf_license_consents_on_gf_license_request_id"
     t.index ["party", "status"], name: "index_gf_license_consents_on_party_and_status"
     t.index ["token_digest"], name: "index_gf_license_consents_on_token_digest", unique: true

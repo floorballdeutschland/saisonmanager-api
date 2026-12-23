@@ -41,6 +41,13 @@ class GfLicenseRequest < ApplicationRecord
   scope :second_licenses, -> { where(kind: 'second_license') }
   scope :swaps, -> { where(kind: 'swap') }
 
+  # Alle beteiligten Vereine: antragstellende und bestehende Mannschaft (mit
+  # SG-Partnern) sowie die Vereine der Zustimmungen (GfClubAddresses).
+  def involved_club_ids
+    teams = Team.where(id: [team_id, existing_team_id].compact)
+    ([requesting_club_id] + teams.flat_map(&:all_club_ids) + consents.map(&:club_id)).compact.uniq
+  end
+
   def self.enabled?
     Setting.current&.gf_license_requests_enabled ? true : false
   end

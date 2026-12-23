@@ -68,6 +68,19 @@ class GfLicenseConsent < ApplicationRecord
     json = { id:, party:, label:, club_id:, game_operation_id:, status:, via:, decided_at: decided_at&.iso8601,
              reason:, email_present: email.present?, document: document.attached?,
              last_sent_at: last_sent_at&.iso8601 }
-    with_recipients ? json.merge(last_sent_to:) : json
+    with_recipients ? json.merge(recipient_json) : json
+  end
+
+  # Für Admin und SBK: Empfänger und, bei der Person, wer die Adresse geändert
+  # hat und ob sie zu einem Konto eines beteiligten Vereins gehört
+  # (GfClubAddresses, Festlegung 23.12.2026).
+  def recipient_json
+    json = { last_sent_to:, email_changed_at: email_changed_at&.iso8601 }
+    return json unless party == 'person'
+
+    changer = email_changed_by && User.find_by(id: email_changed_by)
+    json.merge(email_changed_by_name: changer && [changer.first_name, changer.last_name].compact_blank.join(' '),
+               club_account_address: email.present? &&
+                 GfClubAddresses.new(gf_license_request.involved_club_ids).account?(email))
   end
 end

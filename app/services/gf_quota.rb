@@ -8,8 +8,9 @@
 # Zählung am Team der Hauptrunde:
 #   - jede Person mit einer gespeicherten Kombination (aktives Paar, nicht
 #     „zählt nicht“), an beiden Teams, egal wo die Erstlizenz liegt;
-#   - dazu erteilte Zweitlizenz-Anträge, deren bestehende Lizenz noch nicht
-#     erteilt ist (das Paar fehlt noch, der Platz ist aber vergeben);
+#   - dazu erteilte Zweitlizenz-Anträge, deren neue Lizenz erteilt und deren
+#     bestehende noch beantragt ist (das Paar fehlt noch, der Platz ist aber
+#     vergeben);
 #   - offene Anträge zählen nicht, sie erscheinen nur als Hinweis;
 #   - U19-Spielberechtigte (Altersklasse U19, #1064) zählen nicht, wenn der
 #     Spielbetrieb das so festlegt.
@@ -162,8 +163,10 @@ class GfQuota
   end
 
   # Erteilter Zweitlizenz-Antrag ohne Paar: Die neue Lizenz ist erteilt, die
-  # bestehende noch beantragt. Der Platz bleibt belegt, solange beide Lizenzen
-  # aktiv sind (Review 23.12.2026).
+  # bestehende noch beantragt. Der Platz bleibt belegt, bis die bestehende
+  # erteilt ist; dann zählt das Paar (Review 23.12.2026). Endet eine der beiden
+  # oder ist die bestehende abgelehnt, zählt der Antrag nicht mehr; lebt sie
+  # wieder auf, prüft das Wiedereröffnen bzw. die Erteilung das Kontingent neu.
   def granted_request_entries
     return [] unless @team
 
@@ -178,10 +181,14 @@ class GfQuota
     player = request.player
     return false unless player
 
-    [request.license_id, request.existing_license_id].all? do |lid|
-      license = player.license_by_id(lid)
-      license && License::ACTIVE_STATUSES.include?(player.gf_base_status(license))
-    end
+    granted = player.license_by_id(request.license_id)
+    existing = player.license_by_id(request.existing_license_id)
+    return false unless granted && existing
+    return false unless player.gf_base_status(granted) == License::APPROVED &&
+                        player.gf_base_status(existing) == License::REQUESTED
+
+    ids = [request.license_id, request.existing_license_id]
+    !GfLicensePair.exists?(erst_license_id: ids, zweit_license_id: ids)
   end
 
   def not_counted?(entry)

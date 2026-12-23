@@ -707,9 +707,7 @@ class PlayersController < ApplicationController
 
   # Aufruf über meta_user_license_change (GfSecondLicenseRequests): in einer
   # Transaktion mit Sperre.
-  def meta_user_license_change!(status, express_league)
-    player = Player.lock.find(params[:id])
-
+  def meta_user_license_change!(player, status, express_league)
     found_license = nil
     player.licenses.map! do |license|
       if license['_id'].present?
