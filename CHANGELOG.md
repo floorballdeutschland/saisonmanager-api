@@ -135,12 +135,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
 
 ### Verbessert
-
 - Kopier-Knopf „Lizenzen aus Vorrunde übernehmen“ (#1065): kopiert nur noch an Mannschaften mit gespeichertem Vorrundenteam und nennt die übrigen in der Antwort (`unmapped`), statt über Verein und Namen zu raten. Mannschaften, die selbst weiterspielen, werden gezählt (`same_team`). Die Kopie merkt sich ihre Quelllizenz (`copied_from_license_id`), damit Fristen am ursprünglichen Antrag hängen (#1062).
 - Zusammenführen und Trennen von Profilen (#1065): beide Profile werden gesperrt, und der Lauf hat einen eigenen Modus (`LicenseMergeMode`), den der Abgleich der Erst-/Zweitlizenz (#891) auslässt. Bei gleichem Team und gleicher Saison gehen Rolle, Rollenverlauf, Gültigkeit und Express-Kennzeichen der Dublette nicht mehr verloren. Stehen dieselbe Lizenz-ID an beiden Profilen in verschiedenen Teams, verweigert der Merge.
 - Lizenz-IDs je Profil eindeutig (#1065): Eine neue doppelte ID im selben Profil lässt die Validierung nicht mehr zu. Profile aus dem Altbestand bleiben bearbeitbar.
 - Freigaben und Zweitvereine gelten bis zum Saisonwechsel, formal bis 31.07. statt 15.07. (#1062). Eine Freigabe trägt dafür ihre Saison und das formale Ende (`release_season_id`, `formal_valid_until`), gespeichert und angezeigt bleibt der 31.07. Maßgeblich ist der von Hand ausgeführte Saisonwechsel, nicht der Kalendertag: Eine Freigabe gehört zur beim Antrag laufenden Saison (`season_id` des Antrags), bei der direkten Zuweisung zur laufenden.
-
   - Wechsel nach dem 31.07.: Die Freigabe gilt bis zum Wechsel weiter, für alle Prüfungen über `Player.effective_valid_until`. Ein vorzeitiges Ende (Widerruf, Transfer, Deaktivierung) beendet sie wie bisher.
   - Der Saisonwechsel nach vorn beendet die laufenden Freigaben der alten Saison mit dem Zeitpunkt des Wechsels, auch vor dem 31.07. Ein Rückwärtswechsel beendet nichts und stellt nichts wieder her. Die neue Vorschau `GET admin/settings/season_switch_preview` nennt vorher die Zahl.
   - Vor dem Wechsel beantragt, auch im August: alte Saison, die Freigabe endet mit dem Wechsel. Nach einem frühen Wechsel im Juli beantragt: neue Saison, gültig bis zum 31.07. des Folgejahres bzw. bis zum nächsten Wechsel. Offene Freigabeanträge mit `ends_with_season_switch` weisen darauf hin.
