@@ -30,11 +30,18 @@ module LeagueAgeClass
     AgeClass.for_age_group(effective_age_group)
   end
 
-  # Gilt für diese Liga die Berechnung aus der Altersklasse?
+  # Gilt für diese Liga die Berechnung aus der Altersklasse? Eine Klasse
+  # ohne Grenze (Herren, Damen, Ü30: kind none) setzt nichts: Die Liga behält
+  # ihre eigenen Werte (Review 23.12.2026, sonst löschte der Abgleich etwa den
+  # Stichtag einer Ü30-Liga).
   def age_limits_from_class?
     from_year = Setting.season_start_year(Setting.age_classes_from_season)
     own_year = Setting.season_start_year(season_id)
-    from_year.present? && own_year.present? && own_year >= from_year && age_class.present?
+    from_year.present? && own_year.present? && own_year >= from_year && age_class_sets_limits?
+  end
+
+  def age_class_sets_limits?
+    age_class&.limits_for(season_id).present?
   end
 
   # Berechnete Werte für Maske und Prüflauf: nil ohne Altersklasse.
@@ -51,7 +58,7 @@ module LeagueAgeClass
   # Weichen die gespeicherten Werte von der Altersklasse ab?
   def age_limit_deviation?
     computed = age_class_limits
-    return false unless computed
+    return false unless computed && computed[:deadline]
 
     deadline != computed[:deadline] ||
       (deadline.present? && before_deadline.present? != computed[:before_deadline]) ||
