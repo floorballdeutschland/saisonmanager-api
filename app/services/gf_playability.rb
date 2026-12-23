@@ -96,8 +96,13 @@ class GfPlayability
   # FD-Runde mit LV-Lizenzen (SPO § 23.16, LZO § 4.13/4.14): Antrag nach
   # `fd_rounds_license_end`, über die Spielberechtigung entscheidet die SBK FD.
   # Eine Kopie zählt mit dem Antrag ihrer Quelllizenz.
+  #
+  # Ebenso eine neue Lizenz direkt in einer Fortführung des FD-Spielbetriebs
+  # (neues Team ohne Vorrunde, z. B. Relegation): Die Lizenzierung endet dort
+  # nicht, die SBK FD entscheidet (Festlegung 23.12.2026).
   def fd_round_result(license, league)
-    return nil unless league.game_operation&.national? && lv_license?(license)
+    return nil unless league.game_operation&.national?
+    return nil unless lv_license?(license) || fd_continuation_license?(license, league)
 
     deadline = Setting.deadline_in_season('fd_rounds_license_end', league.season_id)
     applied = Setting.berlin_date(License.application_time(license, licenses: @player.licenses))
@@ -153,6 +158,10 @@ class GfPlayability
   def express_cutoff_for(rules, team, game_date)
     start = LicenseRequestCutoffs.first_start_on(team, game_date)
     LicenseRequestCutoffs.express_cutoff(rules, game_date, start)
+  end
+
+  def fd_continuation_license?(license, league)
+    league.continuation_type.present? && team_of(original(license))&.league_id == league.id
   end
 
   def lv_license?(license)
