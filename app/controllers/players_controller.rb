@@ -439,7 +439,7 @@ class PlayersController < ApplicationController
         # zweiten Eintrag und ist kein Fehler.
         if idx == license_index &&
            License.current_status_id(lic) != params[:license_status_id].to_i
-          entry = license_request_entry(free_of_charge)
+          entry = license_request_entry(free_of_charge, License.current_status_id(lic))
           (lic['history'] ||= []) << entry
           if params[:license_status_id].to_i == License::DELETED && lic['gf_role'].present?
             # Eine gelöschte Lizenz gehört nicht mehr zum Wettbewerb.
@@ -655,7 +655,7 @@ class PlayersController < ApplicationController
 
     last_requested = License.grace_period_anchor(found_license['history'])
 
-    if last_requested && (Time.now - last_requested['created_at'].to_time) < License::GRACE_PERIOD
+    if last_requested && (Time.now - last_requested['created_at'].to_time) < License.grace_period
       player.licenses.reject! { |l| l['id'] == params[:license_id] }
       if player.save
         render json: { success: true, grace_period_deletion: true }
@@ -724,7 +724,12 @@ class PlayersController < ApplicationController
         # Die erste Beantragung läuft nicht hier durch, sondern über
         # request_license, und bleibt unmarkiert. Siehe
         # License.grace_period_anchor.
-        entry[License::REVOKED_REJECTION_KEY] = true if status == License::REQUESTED
+        if status == License::REQUESTED
+          entry[License::REVOKED_REJECTION_KEY] = true
+          # Erneut beantragt: zählt als Antrag, für die Fristen gilt aber die
+          # erste Beantragung (Festlegung 23.12.2026, License.application_time).
+          entry[License::REAPPLIED_KEY] = true
+        end
         if express_league
           license['express'] = true
           entry[License::EXPRESS_REQUESTED_KEY] = true
@@ -919,22 +924,20 @@ class PlayersController < ApplicationController
          club.present?
 
         if !player.clubs.select do |c|
-              c['valid_until'].nil? || c['valid_until'].to_date > Date.today
+              ende = Player.effective_valid_until(c)
+              ende.nil? || ende.to_date > Date.today
             end.map do |c|
              c['club_id']
            end.include?(club.id)
-          # valid until next 15.07.20XX
-          valid_until = Date.new(Date.today.year, 7, 15).to_time
-          valid_until += 1.year if valid_until < Time.now
-
+          # Bis zum Saisonwechsel, formal bis 31.07. (SPO § 2, api#1062), wie im
+          # Antragsweg.
           club_entry = {
             club_id: club.id,
             home_club: false,
             created_by: current_user.id,
             valid_set_by: current_user.id,
-            created_at: Time.now,
-            valid_until:
-          }
+            created_at: Time.now
+          }.merge(TransferRequest.secondary_club_validity.symbolize_keys)
           # Der abgebende Verein wird VOR dem Anhängen gelesen: `home_club_entry`
           # liefe sonst über den frisch angehängten Eintrag mit, der noch
           # Symbol-Schlüssel trägt und dabei als „keine Heimat" durchginge.
@@ -992,7 +995,7 @@ class PlayersController < ApplicationController
           # valid_until should always be present in this case, check to avoid errors and only check for current entries
           if !c['home_club'] &&
              c['club_id'] == club.id &&
-             c['valid_until'].present? && c['valid_until'].to_time > Time.now && c['valid_until'] == params[:valid_until]
+             c['valid_until'].present? && Player.membership_running?(c) && c['valid_until'] == params[:valid_until]
             # Vor dem Ueberschreiben lesen: `created_at` bleibt zwar stehen, aber
             # der Eintrag wird hier veraendert und soll unveraendert weitergereicht
             # werden, was tatsaechlich erteilt wurde.
@@ -1031,7 +1034,8 @@ class PlayersController < ApplicationController
          club.present?
 
         if !player.clubs.select do |c|
-              c['valid_until'].nil? || c['valid_until'].to_date > Date.today
+              ende = Player.effective_valid_until(c)
+              ende.nil? || ende.to_date > Date.today
             end.map do |c|
              c['club_id']
            end.include?(club.id)
@@ -1525,11 +1529,18 @@ class PlayersController < ApplicationController
   # geladen und nicht nachgeführt, ein Widerruf-Klick auf einer veralteten
   # Zeile schickt also `beantragt` auf eine inzwischen erteilte Lizenz. Siehe
   # License.grace_period_anchor.
-  def license_request_entry(free_of_charge)
+  #
+  # REAPPLIED_KEY (api#1062): „gelöscht → beantragt" zählt als Antrag. Für die
+  # Fristen gilt trotzdem die erste Beantragung (Festlegung 23.12.2026); ein
+  # neuer Zeitpunkt entsteht nur, wenn es vorher keinen Antrag gab
+  # (License.application_time). Alle anderen Wege nach `beantragt` sind
+  # Korrekturen.
+  def license_request_entry(free_of_charge, previous_status_id = nil)
     status = params[:license_status_id].to_i
     entry = { license_status_id: status, reason: params[:reason] || '',
               created_by: current_user.id, created_at: Time.now }
     entry[License::REVOKED_REJECTION_KEY] = true if status == License::REQUESTED
+    entry[License::REAPPLIED_KEY] = true if status == License::REQUESTED && previous_status_id == License::DELETED
     entry[License::FREE_REJECTION_KEY] = true if free_of_charge
     entry
   end
@@ -1687,7 +1698,9 @@ class PlayersController < ApplicationController
 
       c.merge(
         'created_by_name' => names[c['created_by'].to_i],
-        'valid_set_by_name' => names[c['valid_set_by'].to_i]
+        'valid_set_by_name' => names[c['valid_set_by'].to_i],
+        # Freigabe, die über ihr Datum hinaus bis zum Saisonwechsel läuft (api#1062).
+        'until_season_switch' => Player.runs_until_season_switch?(c)
       )
     end
   end
@@ -1949,7 +1962,7 @@ class PlayersController < ApplicationController
       next false if entry['club_id'].blank?
       next false unless club_ids.include?(entry['club_id'].to_i)
 
-      membership_current?(player, entry['valid_until']) ||
+      membership_current?(player, Player.effective_valid_until(entry)) ||
         player.membership_closed_by_deactivation?(entry)
     end
   end
@@ -1996,7 +2009,7 @@ class PlayersController < ApplicationController
       next false unless entry.is_a?(Hash)
       next false unless entry['club_id'].to_i == club_id
 
-      membership_current?(player, entry['valid_until']) ||
+      membership_current?(player, Player.effective_valid_until(entry)) ||
         player.membership_closed_by_deactivation?(entry)
     end
   end
@@ -2181,13 +2194,13 @@ class PlayersController < ApplicationController
   # darf die Lizenzerteilung nicht blockieren, das wäre ein Betriebsausfall als
   # Antwort auf einen Tippfehler.
   def default_license_valid_until(season_id)
-    start_year = Setting.season_start_year(season_id)
-    return Date.new(start_year + 1, 7, 31) if start_year
+    date = Setting.deadline_in_season('license_valid_until', season_id)
+    return date if date
 
     if defined?(Sentry)
       Sentry.capture_message("Lizenz-Gueltigkeit ohne Saisonjahr (season_id=#{season_id}), " \
                              'faellt auf das Kalenderjahr zurueck')
     end
-    Date.new(Date.current.year, 7, 31)
+    Setting.deadline_date('license_valid_until', Date.current.year)
   end
 end

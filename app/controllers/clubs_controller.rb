@@ -784,7 +784,7 @@ class ClubsController < ApplicationController
         # Pflichtdokumente hängen weiter am jüngsten Antrag, unabhängig davon,
         # wer ihn geschrieben hat.
         last_requested = License.grace_period_anchor(l['history'])
-        item[:grace_period_ends_at] = last_requested ? (last_requested['created_at'].to_time + License::GRACE_PERIOD).iso8601 : nil
+        item[:grace_period_ends_at] = last_requested ? (last_requested['created_at'].to_time + License.grace_period).iso8601 : nil
         # Altersabhängige Dokumentarten: Arten mit required_below_age rechnen gegen das
         # Datum der Lizenzbeantragung, Arten mit required_from_birth_year sehen es nicht
         # an (siehe DocumentType#required_for?).

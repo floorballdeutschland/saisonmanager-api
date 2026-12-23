@@ -13,13 +13,18 @@ class TransferRequest < ApplicationRecord
 
   # Offene Anträge ohne vollständige Genehmigung werden nach dieser Frist
   # automatisch annulliert (siehe rake transfers:expire / Status "expired").
-  EXPIRE_AFTER_DAYS = 14
+  # Vorgabe 14 Tage, gepflegt in den Fristen (api#1062).
+  def self.expire_after
+    Setting.deadline_duration('transfer_request_expiry_days')
+  end
 
   # Transfersperrfrist: Nach einem erfolgreich abgeschlossenen Transfer kann für
   # den Spieler für diesen Zeitraum (ab Abschlusszeitpunkt) kein neuer
   # Transferantrag gestellt werden. Freigaben (request_type "release") lösen die
-  # Sperre nicht aus.
-  TRANSFER_LOCK_PERIOD = 4.weeks
+  # Sperre nicht aus. Vorgabe 4 Wochen, gepflegt in den Fristen (api#1062).
+  def self.lock_period
+    Setting.deadline_duration('transfer_lock_weeks')
+  end
 
   # Die Konten, die an einem Antrag gehandelt haben können. Auswahl und
   # Reihenfolge spiegeln die Statusmaschine.
@@ -129,7 +134,7 @@ class TransferRequest < ApplicationRecord
   # wartet nur auf das Wirksamkeitsdatum – wird daher NICHT annulliert.
   scope :expirable, lambda {
     where(status: %w[pending_club pending_player pending_lv])
-      .where('created_at < ?', EXPIRE_AFTER_DAYS.days.ago)
+      .where('created_at < ?', TransferRequest.expire_after.ago)
   }
   # Der Kalendertag, an dem ein Wunschdatum erreicht ist: deutsche Zeit, nicht
   # die UTC-Zone des Servers. Sonst gilt zwischen Mitternacht und 2 Uhr noch
@@ -137,6 +142,48 @@ class TransferRequest < ApplicationRecord
   # waeren sich uneins, ob "heute" sofort oder geplant heisst.
   def self.today
     Time.find_zone!('Europe/Berlin').today
+  end
+
+  # Formales Ende einer Freigabe ohne Saisonbezug: der 31.07. (Fristen, #1062)
+  # der laufenden Saison; liegt er schon zurück oder fehlt das Saisonjahr, der
+  # nächste. Nur noch Rückfall, wenn die Saison nicht lesbar ist
+  # (secondary_club_validity).
+  def self.secondary_club_valid_until
+    heute = today
+    date = Setting.deadline_in_season('secondary_club_valid_until', Setting.current_season_id)
+    if date.nil? || date < heute
+      date = Setting.deadline_date('secondary_club_valid_until', heute.year)
+      date = date.next_year if date < heute
+    end
+    Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
+  end
+
+  # Die Schlüssel, die eine neue Freigabe trägt: Saison, formales Ende
+  # (31.07. dieser Saison) und `valid_until`. Sie gilt bis zum Saisonwechsel
+  # (siehe Player::RELEASE_SEASON_KEY, ReleaseSeasonSwitch).
+  #
+  # Die Saison ist die beim Antrag laufende (`season_id` des Antrags), bei der
+  # direkten Zuweisung die laufende (Festlegung 23.12.2026). Maßgeblich ist der
+  # von Hand ausgeführte Wechsel, nicht der Kalendertag: Eine im August vor dem
+  # Wechsel beantragte Freigabe gehört zur alten Saison und endet mit dem
+  # Wechsel, auch wenn ihr formales Ende schon zurückliegt. Ist die Saison
+  # nicht lesbar, bleibt es beim reinen Datum (secondary_club_valid_until).
+  def self.secondary_club_validity(season_id: Setting.current_season_id)
+    date = season_id.present? && Setting.deadline_in_season('secondary_club_valid_until', season_id)
+    return { 'valid_until' => secondary_club_valid_until } unless date
+
+    valid_until = Setting.berlin_zone.local(date.year, date.month, date.day).end_of_day
+    { 'valid_until' => valid_until, Player::RELEASE_SEASON_KEY => season_id.to_i,
+      Player::RELEASE_FORMAL_END_KEY => valid_until }
+  end
+
+  # Endet eine jetzt erteilte Freigabe mit dem nächsten Saisonwechsel, bevor
+  # die neue Saison begonnen hat? So, wenn das formale Ende der laufenden
+  # Saison schon zurückliegt (Wechsel nach dem 31.07.). Für den Hinweis an
+  # Verein und LV.
+  def self.release_ends_with_season_switch?
+    date = Setting.deadline_in_season('secondary_club_valid_until', Setting.current_season_id)
+    date.present? && date < today
   end
 
   # Geplante Transfers, deren Wunschdatum erreicht ist (rake
@@ -264,7 +311,7 @@ class TransferRequest < ApplicationRecord
       player_confirmation_resent_at: player_confirmation_resent_at&.iso8601,
       player_confirmation_resent_by_name: actors[player_confirmation_resent_by],
       # Bis wann die Person zustimmen kann (Ablauf ueber transfers:expire).
-      player_confirmation_expires_at: created_at && (created_at + EXPIRE_AFTER_DAYS.days).iso8601,
+      player_confirmation_expires_at: created_at && (created_at + TransferRequest.expire_after).iso8601,
       approved_by_lv_user_id:,
       approved_by_lv_user_name: actors[approved_by_lv_user_id],
       rejected_at: rejected_at&.iso8601,
@@ -278,8 +325,17 @@ class TransferRequest < ApplicationRecord
       withdrawn_by_name: actors[withdrawn_by],
       player: player_hash,
       requesting_club: club_hash(requesting_club),
-      former_club: club_hash(former_club)
+      former_club: club_hash(former_club),
+      ends_with_season_switch: ends_with_season_switch?
     }
+  end
+
+  # Offener Freigabeantrag, dessen Freigabe mit dem nächsten Saisonwechsel
+  # endet, ohne dass die neue Saison begonnen hat (Wechsel nach dem 31.07.,
+  # Festlegung 23.12.2026). Hinweis an Verein und LV.
+  def ends_with_season_switch?
+    request_type == 'release' && status.in?(%w[pending_club pending_player pending_lv]) &&
+      season_id.to_i == Setting.current_season_id.to_i && TransferRequest.release_ends_with_season_switch?
   end
 
   def execute_transfer!(user_id = nil)
@@ -437,21 +493,17 @@ class TransferRequest < ApplicationRecord
     already_member = player.clubs.any? do |c|
       c['club_id'] == requesting_club_id &&
         !c['home_club'] &&
-        (c['valid_until'].nil? || c['valid_until'].to_time > Time.now)
+        Player.membership_running?(c)
     end
     return if already_member
-
-    valid_until = Date.new(Date.today.year, 7, 15).to_time
-    valid_until += 1.year if valid_until < Time.now
 
     player.clubs << {
       'club_id' => requesting_club_id,
       'home_club' => false,
       'created_by' => user_id,
       'valid_set_by' => user_id,
-      'created_at' => Time.now,
-      'valid_until' => valid_until
-    }
+      'created_at' => Time.now
+    }.merge(TransferRequest.secondary_club_validity(season_id: season_id || Setting.current_season_id))
     # Wer eine Freigabe erhaelt, spielt im aufnehmenden Verein – siehe
     # Player#clear_deactivation.
     player.clear_deactivation
@@ -461,7 +513,7 @@ class TransferRequest < ApplicationRecord
   def expire_secondary_club_membership!(user_id)
     player.clubs.map! do |c|
       if c['club_id'] == requesting_club_id && !c['home_club'] &&
-         (c['valid_until'].nil? || c['valid_until'].to_time > Time.now)
+         Player.membership_running?(c)
         c['valid_until'] = Time.now
         c['valid_set_by'] = user_id
       end
