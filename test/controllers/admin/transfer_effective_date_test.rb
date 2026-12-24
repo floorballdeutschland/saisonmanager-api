@@ -10,6 +10,11 @@ module Admin
 
     setup do
       setup_transfer_request_world
+      # Die Factory schaltet das Antragsfenster ab; hier gelten die echten
+      # Termine (Beginn der Transferperiode 01.05., Vollzug 01.08.).
+      Setting.first.update!(deadlines: Setting.first.deadlines.merge('transfer_period_start' => '05-01',
+                                                                     'transfer_effective_date' => '08-01'))
+      Setting.flush_current_cache
     end
 
     def antrag(beantragt_am, effective_date: nil)
@@ -96,6 +101,15 @@ module Admin
       travel_to(Time.zone.local(2027, 7, 20, 10)) { genehmigen(tr) }
       assert_equal [], TransferRequest.due_for_execution(Date.new(2027, 7, 31)).where(id: tr.id).to_a
       assert_equal [tr], TransferRequest.due_for_execution(Date.new(2027, 8, 1)).where(id: tr.id).to_a
+    end
+
+    test 'späterer Beginn der Transferperiode verschiebt das Antragsfenster' do
+      Setting.first.update!(deadlines: Setting.first.deadlines.merge('transfer_period_start' => '05-15'))
+      Setting.flush_current_cache
+      vorher = TransferRequest.new(request_type: 'transfer', created_at: Time.zone.local(2027, 5, 10, 10))
+      assert_nil vorher.earliest_effective_date
+      danach = TransferRequest.new(request_type: 'transfer', created_at: Time.zone.local(2027, 5, 20, 10))
+      assert_equal Date.new(2027, 8, 1), danach.earliest_effective_date
     end
   end
 end

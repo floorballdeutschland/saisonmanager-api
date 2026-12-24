@@ -91,4 +91,32 @@ class SettingDeadlinesTest < ActiveSupport::TestCase
     assert row[:customized]
     assert_equal SettingDeadlines::DEADLINE_DEFINITIONS.size, Setting.deadlines_overview.size
   end
+
+  test 'entfallene Schlüssel des Antragsfensters werden beim Speichern verworfen' do
+    @setting.update_columns(deadlines: { 'transfer_effective_window_start' => '05-01',
+                                         'transfer_effective_window_end' => '07-31', 'gf_role_swap_end' => '03-15' })
+    @setting.reload.update!(deadlines: @setting.deadlines.merge('transfer_lock_weeks' => 2))
+    assert_equal({ 'gf_role_swap_end' => '03-15', 'transfer_lock_weeks' => 2 }, @setting.reload.deadlines)
+    assert_not(Setting.deadlines_overview.any? { |d| d[:key].start_with?('transfer_effective_window') })
+  end
+
+  test 'Antragsfenster Transfer zum Saisonbeginn: Beginn der Transferperiode bis Vortag des Vollzugs' do
+    @setting.update!(deadlines: { 'transfer_period_start' => '05-01' })
+    Setting.flush_current_cache
+    assert_not TransferRequest.season_start_window?(Date.new(2027, 4, 30))
+    assert TransferRequest.season_start_window?(Date.new(2027, 5, 1))
+    assert TransferRequest.season_start_window?(Date.new(2027, 7, 31))
+    assert_not TransferRequest.season_start_window?(Date.new(2027, 8, 1))
+
+    @setting.update!(deadlines: { 'transfer_period_start' => '05-15', 'transfer_effective_date' => '03-01' })
+    Setting.flush_current_cache
+    assert_not TransferRequest.season_start_window?(Date.new(2027, 5, 14))
+    assert TransferRequest.season_start_window?(Date.new(2027, 12, 31)), 'über den Jahreswechsel'
+    assert TransferRequest.season_start_window?(Date.new(2028, 2, 28))
+    assert_not TransferRequest.season_start_window?(Date.new(2028, 3, 1))
+
+    @setting.update!(deadlines: { 'transfer_effective_date' => '05-01' })
+    Setting.flush_current_cache
+    assert_not TransferRequest.season_start_window?(Date.new(2027, 6, 1)), 'gleicher Tag: kein Fenster'
+  end
 end

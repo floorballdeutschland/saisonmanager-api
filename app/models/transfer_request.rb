@@ -159,19 +159,33 @@ class TransferRequest < ApplicationRecord
   end
 
   # Frühester Vollzug nach § 7.24.a LZO (api#891 Abschnitt 5): Ein Transfer,
-  # der im Fenster 01.05.–31.07. beantragt wurde, wird frühestens zum 01.08.
-  # wirksam. Maßgeblich ist der Antragszeitpunkt in deutscher Zeit, die Termine
+  # der ab Beginn der Transferperiode bis zum Vortag des Vollzugstermins
+  # beantragt wurde (Vorgabe 01.05.–31.07.), wird frühestens zum Vollzugstermin
+  # (Vorgabe 01.08.) wirksam. Maßgeblich ist der Antragszeitpunkt in deutscher Zeit, die Termine
   # kommen aus den Fristen (#1062). nil, wenn die Regel nicht greift (Antrag
   # außerhalb des Fensters, Freigabe).
   #
   # Gilt nicht für die Direktzuweisung: Sie ist der Weg für Sonderfälle und legt
   # ihren Vorgang selbst an, ohne diese Methode zu fragen.
+  # Antragsfenster dazu: vom Beginn der Transferperiode bis zum Vortag des
+  # frühesten Vollzugs (Staging-Test 24.12.2026: eigene Termine dafür wiederholten
+  # nur diese beiden Werte). Fallen beide auf denselben Tag, gibt es kein Fenster.
+  def self.season_start_window?(date)
+    from = Setting.deadline('transfer_period_start')
+    effective = Setting.deadline('transfer_effective_date')
+    return false if from == effective
+
+    month, day = effective.split('-').map(&:to_i)
+    # 2025 ist kein Schaltjahr: Der Vortag des 01.03. ist der 28.02.
+    to = (Date.new(2025, month, day) - 1).strftime('%m-%d')
+    Setting.month_day_in_window?(date.strftime('%m-%d'), from, to)
+  end
+
   def earliest_effective_date
     return nil unless request_type == 'transfer'
 
     requested_on = Setting.berlin_date(created_at || Time.current)
-    return nil unless Setting.date_in_window?(requested_on, 'transfer_effective_window_start',
-                                              'transfer_effective_window_end')
+    return nil unless TransferRequest.season_start_window?(requested_on)
 
     date = Setting.deadline_date('transfer_effective_date', requested_on.year)
     date = date.next_year if date <= requested_on
