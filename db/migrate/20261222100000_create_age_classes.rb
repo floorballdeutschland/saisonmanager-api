@@ -30,7 +30,10 @@ class CreateAgeClasses < ActiveRecord::Migration[7.2]
       { key:, kind: 'born_from', years: key.delete('U').to_i - 1, reference_day: '01-01', created_at: now,
         updated_at: now }
     end
-    rows += %w[Herren Damen Ü30].map { |key| { key:, kind: 'none', reference_day: '01-01', created_at: now, updated_at: now } }
+    # Gleiche Schlüssel in jeder Zeile, sonst verweigert insert_all! (years: nil).
+    rows += %w[Herren Damen Ü30].map do |key|
+      { key:, kind: 'none', years: nil, reference_day: '01-01', created_at: now, updated_at: now }
+    end
     Class.new(ActiveRecord::Base) { self.table_name = 'age_classes' }.insert_all!(rows)
   end
 
