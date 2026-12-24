@@ -28,20 +28,18 @@ module SettingDeadlines
                                  label: 'Transferperiode: Beginn' },
     'transfer_period_end' => { kind: :date, default: '01-15', source: 'SPO § 2',
                                label: 'Transferperiode: Ende' },
-    'transfer_effective_window_start' => { kind: :date, default: '05-01', source: 'LZO § 7.24.a',
-                                           label: 'Transfer zum Saisonbeginn: Anträge ab' },
-    'transfer_effective_window_end' => { kind: :date, default: '07-31', source: 'LZO § 7.24.a',
-                                         label: 'Transfer zum Saisonbeginn: Anträge bis' },
+    # Antragsfenster: Beginn der Transferperiode bis Vortag (TransferRequest).
     'transfer_effective_date' => { kind: :date, default: '08-01', source: 'LZO § 7.24.a',
-                                   label: 'Transfer zum Saisonbeginn: Vollzug frühestens am' },
+                                   label: 'Transfer zum Saisonbeginn: Vollzug frühestens am ' \
+                                          '(Antrag ab Beginn der Transferperiode)' },
     'gf_role_swap_end' => { kind: :date, default: '02-28', source: 'SPO § 2',
                             label: 'Tausch Erst-/Zweitlizenz bis' },
     'second_license_request_end' => { kind: :date, default: '02-28', source: 'LZO § 6.5',
                                       label: 'Zweitlizenz-Antrag bis (#1063)' },
     'license_valid_until' => { kind: :date, default: '07-31', source: 'SPO § 2',
-                               label: 'Spielerlizenz gültig bis (Saisonende)' },
+                               label: 'Spielerlizenz gültig bis Saisonwechsel, längstens' },
     'secondary_club_valid_until' => { kind: :date, default: '07-31', source: 'SPO § 2',
-                                      label: 'Zweitverein / Freigabe gültig bis' },
+                                      label: 'Zweitverein / Freigabe gültig bis Saisonwechsel, längstens' },
     'license_end_fd' => { kind: :date, default: '02-28', source: 'SPO § 2',
                           label: 'Ende der Lizenzierung FD-Spielbetrieb (Antrag bis)' },
     'fd_rounds_license_end' => { kind: :date, default: '02-28', source: 'SPO § 23.16, LZO § 4.13/4.14',
@@ -77,12 +75,16 @@ module SettingDeadlines
                                label: 'Scan der Spieltagsdokumente (nur Hinweis)' }
   }.freeze
 
+  # Entfallen (24.12.2026): beim Speichern verworfen statt als unbekannt abgelehnt.
+  REMOVED_DEADLINE_KEYS = %w[transfer_effective_window_start transfer_effective_window_end].freeze
+
   BERLIN = 'Europe/Berlin'.freeze
   # Wert einer Frist mit `until_game_start`: keine Frist, bis Spielbeginn
   # (leer heißt dagegen Vorgabe).
   UNTIL_GAME_START = 'until_game_start'.freeze
 
   included do
+    before_validation :drop_removed_deadline_keys
     validate :deadlines_valid
   end
 
@@ -148,10 +150,11 @@ module SettingDeadlines
     # Liegt ein Kalendertag im Fenster von MM-DD bis MM-DD (über den
     # Jahreswechsel möglich, z. B. 16.01. bis 30.04. oder 01.05. bis 15.01.)?
     def date_in_window?(date, from_key, to_key)
-      md = date.strftime('%m-%d')
-      from = deadline(from_key)
-      to = deadline(to_key)
-      from <= to ? md.between?(from, to) : (md >= from || md <= to)
+      month_day_in_window?(date.strftime('%m-%d'), deadline(from_key), deadline(to_key))
+    end
+
+    def month_day_in_window?(month_day, from, to)
+      from <= to ? month_day.between?(from, to) : (month_day >= from || month_day <= to)
     end
 
     # Sperrfenster für Transferanträge: vom Tag nach dem Ende der Periode bis zum
@@ -193,6 +196,12 @@ module SettingDeadlines
   end
 
   private
+
+  def drop_removed_deadline_keys
+    return unless deadlines.is_a?(Hash) && deadlines.keys.intersect?(REMOVED_DEADLINE_KEYS)
+
+    self.deadlines = deadlines.except(*REMOVED_DEADLINE_KEYS)
+  end
 
   def deadlines_valid
     return unless will_save_change_to_deadlines?
