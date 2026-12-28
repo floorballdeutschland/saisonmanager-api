@@ -840,6 +840,78 @@ class PlayerTest < ActiveSupport::TestCase
     assert_includes status_ids, License::APPROVED
   end
 
+  # Fund 30 (Staging-Test 28.12.2026): Ein jüngerer „beantragt“-Eintrag der
+  # Dublette stufte die erteilte Lizenz des Masters zurück.
+  test 'merge_into! laesst die erteilte Lizenz des Masters erteilt, juengerer Antrag der Dublette wird abgelegt' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::REQUESTED, created_at: 1.day.ago.iso8601 }])
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+
+    assert_equal License::APPROVED, License.current_status_id(license)
+    assert_equal([License::APPROVED], license['history'].map { |h| h['license_status_id'] })
+    assert_equal([License::REQUESTED], license['merge_dropped_history'].map { |h| h['license_status_id'] })
+  end
+
+  test 'merge_into! laesst die erteilte Lizenz der Dublette erteilt, juengerer Antrag des Masters wird abgelegt' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::REQUESTED, created_at: 1.day.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+
+    assert_equal License::APPROVED, License.current_status_id(license)
+    assert_equal([License::REQUESTED], license['merge_dropped_history'].map { |h| h['license_status_id'] })
+  end
+
+  test 'merge_into! uebernimmt kein Express-Kennzeichen der abgelegten Seite' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::REQUESTED, created_at: 1.day.ago.iso8601 }])
+    secondary.update_column(:licenses, secondary.licenses.map { |l| l.merge('express' => true) })
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+    assert_not license['express'], 'der nie erteilte Expressantrag kostet keinen Zuschlag'
+
+    other_team = create(:team, league:)
+    master2 = create(:player, with_licenses: [{ team: other_team, status: License::REQUESTED,
+                                                created_at: 1.day.ago.iso8601 }])
+    master2.update_column(:licenses, master2.licenses.map { |l| l.merge('express' => true) })
+    secondary2 = create(:player, with_licenses: [{ team: other_team, status: License::APPROVED,
+                                                   created_at: 3.days.ago.iso8601 }])
+    secondary2.merge_into!(master2, user.id)
+    license2 = master2.reload.licenses.find { |l| l['team_id'] == other_team.id }
+    assert_not license2['express']
+  end
+
+  test 'merge_into! fuehrt zwei erteilte Lizenzen ohne Ablage zusammen' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 1.day.ago.iso8601 }])
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+
+    assert_equal 2, license['history'].size
+    assert_nil license['merge_dropped_history']
+  end
+
   test 'merge_into! haelt Lizenzen unterschiedlicher Saisons desselben Teams getrennt' do
     league = create(:league, :current_season)
     team   = create(:team, league:)
