@@ -20,7 +20,8 @@ class GfQuota
                      keyword_init: true)
   CLASS_FALLBACK = { '1fbl' => '1. FBL', '2fbl' => '2. FBL', 'rl' => 'Regionalliga', 'vl' => 'Verbandsliga',
                      'll' => 'Landesliga' }.freeze
-  Entry = Struct.new(:player_id, :team_ids, keyword_init: true)
+  # roles: Team-ID => Rolle (erstlizenz | zweitlizenz) der Lizenz an diesem Team.
+  Entry = Struct.new(:player_id, :team_ids, :roles, keyword_init: true)
 
   # Regeln für das Team (Hauptrunde) oder nil ohne Spielbetrieb.
   def self.rules_for(team)
@@ -61,7 +62,13 @@ class GfQuota
   def entries
     # Nur erteilte Kombinationen; offene Zweitlizenz-Anträge zählen erst mit der
     # Erteilung (geprüft wird dann erneut, siehe GfRoleAssignment).
-    @entries ||= (pair_entries + granted_request_entries).uniq(&:player_id).reject { |e| not_counted?(e) }
+    @entries ||= all_entries.reject { |e| not_counted?(e) }
+  end
+
+  # Personen mit Kombination, die nicht zählen (U19-Spielberechtigte, wenn der
+  # Spielbetrieb das festlegt).
+  def not_counted_entries
+    all_entries.select { |e| not_counted?(e) }
   end
 
   def used
@@ -104,13 +111,14 @@ class GfQuota
     return [] if rules.nil? || @team.nil?
 
     result = []
+    # „Kontingent nach … überschritten: …“ (Fund 21, Staging-Test 28.12.2026).
     if rules.limit && used > rules.limit
-      result << "Kontingent #{paragraph}: #{@team.name} hat #{used} Personen mit zwei GF-Ligalizenzen " \
-                "(höchstens #{rules.limit})."
+      result << "Kontingent nach #{paragraph_phrase} überschritten: #{@team.name} hat #{used} Personen mit zwei " \
+                "GF-Lizenzen (höchstens #{rules.limit})."
     end
     if rules.top_limit && top_used > rules.top_limit
-      result << "Kontingent #{paragraph}: #{@team.name} hat #{top_used} Personen mit Lizenzen in #{top_label} " \
-                "(höchstens #{rules.top_limit})."
+      result << "Kontingent nach #{paragraph_phrase} überschritten: #{@team.name} hat #{top_used} Personen mit " \
+                "Lizenzen in #{top_label} (höchstens #{rules.top_limit})."
     end
     result
   end
@@ -124,11 +132,16 @@ class GfQuota
   end
 
   # Für die Teamseite: Stand und gezählte Personen des eigenen Teams.
+  #
+  # Je Person die Rolle hier und am anderen Team samt Liga und Spielbetrieb;
+  # `not_counted` listet die nicht gezählten U19-Spielberechtigten (Fund 18/19,
+  # Staging-Test 28.12.2026).
   def summary
     return { team_id: @team&.id, rules: nil } if rules.nil?
 
-    players = Player.where(id: entries.map(&:player_id)).index_by(&:id)
-    teams = Team.where(id: entries.flat_map(&:team_ids)).index_by(&:id)
+    skipped = not_counted_entries
+    players = Player.where(id: (entries + skipped).map(&:player_id)).index_by(&:id)
+    teams = Team.where(id: (entries + skipped).flat_map(&:team_ids)).includes(league: :game_operation).index_by(&:id)
     {
       team_id: @team.id, team_name: @team.name,
       rules: rules.to_h.except(:national).merge(source: rules.national ? 'fd' : 'lv'),
@@ -136,17 +149,37 @@ class GfQuota
       top_limit: rules.top_limit, top_used:, top_label:, open_requests:,
       persons: entries.map do |e|
         other_id = (e.team_ids - [@team.id]).first
-        p = players[e.player_id]
-        { player_id: e.player_id, name: [p&.first_name, p&.last_name].compact.join(' '),
-          other_team_name: teams[other_id]&.name, top: top?(e.team_ids) }
-      end
+        person_json(e, players, teams).merge(
+          role_here: e.roles&.dig(@team.id), other_role: e.roles&.dig(other_id), other_team_id: other_id,
+          top: top?(e.team_ids)
+        )
+      end,
+      not_counted: skipped.map { |e| person_json(e, players, teams).merge(reason: 'u19') }
     }
   end
 
   private
 
+  def all_entries
+    @all_entries ||= (pair_entries + granted_request_entries).uniq(&:player_id)
+  end
+
+  def person_json(entry, players, teams)
+    other = teams[(entry.team_ids - [@team.id]).first]
+    league = other&.main_round_league
+    go = league&.game_operation
+    p = players[entry.player_id]
+    { player_id: entry.player_id, name: [p&.first_name, p&.last_name].compact.join(' '),
+      other_team_name: other&.name, other_league_name: league&.name,
+      other_game_operation: go&.short_name.presence || go&.name }
+  end
+
   def paragraph
     rules&.national ? '§ 6.6 LZO' : 'Ordnung des Landesverbands'
+  end
+
+  def paragraph_phrase
+    rules&.national ? '§ 6.6 LZO' : 'der Ordnung des Landesverbands'
   end
 
   def top_label
@@ -158,7 +191,8 @@ class GfQuota
 
     GfLicensePair.active.where(season_id: @season_id, not_counted: false)
                  .where('erst_team_id = :id OR zweit_team_id = :id', id: @team.id).map do |pair|
-      Entry.new(player_id: pair.player_id, team_ids: [pair.erst_team_id, pair.zweit_team_id].compact)
+      Entry.new(player_id: pair.player_id, team_ids: [pair.erst_team_id, pair.zweit_team_id].compact,
+                roles: { pair.erst_team_id => 'erstlizenz', pair.zweit_team_id => 'zweitlizenz' }.compact)
     end
   end
 
@@ -173,7 +207,8 @@ class GfQuota
     requests = GfLicenseRequest.second_licenses.where(status: 'approved', season_id: @season_id)
                                .where('team_id = :id OR existing_team_id = :id', id: @team.id).includes(:player)
     requests.select { |r| awaiting_pair?(r) }.map do |r|
-      Entry.new(player_id: r.player_id, team_ids: [r.team_id, r.existing_team_id].compact)
+      Entry.new(player_id: r.player_id, team_ids: [r.team_id, r.existing_team_id].compact,
+                roles: { r.team_id => r.requested_role, r.existing_team_id => r.role_for(r.existing_license_id) })
     end
   end
 

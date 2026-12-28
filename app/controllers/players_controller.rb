@@ -310,7 +310,7 @@ class PlayersController < ApplicationController
       if guardian_email && consent_league
         PlayerMailer.guardian_privacy_info(player, team, consent_league, guardian_email).deliver_later
       end
-      render json: { success: true }
+      render json: gf_license_request_response
     else
       # Erfolg ist bewusst `when :ok`, nicht der else-Zweig: Ein künftig
       # ergänztes Abbruch-Symbol ohne eigenen Zweig würde sonst als Erfolg
@@ -365,8 +365,7 @@ class PlayersController < ApplicationController
       free_refusal = gf_free_rejection_refusal(free_of_charge, player, license)
       return render json: { message: free_refusal }, status: :forbidden if free_refusal
 
-      blocked = License.change_blocked_reason(license, params[:license_status_id].to_i, params[:reason],
-                                              free_of_charge:)
+      blocked = license_change_blocked_reason(player.id, license, free_of_charge)
       return render json: { message: blocked }, status: :unprocessable_entity if blocked
 
       # Erst-/Zweitlizenz bei der Genehmigung (api#891): Pflicht, wenn die zweite
@@ -1472,15 +1471,29 @@ class PlayersController < ApplicationController
       last_name: player[:last_name],
       adult_on: adult_on(player[:birthdate], today),
       team_license: {
-        license: { gf_role: team_license[:license]['gf_role'] },
+        license: { gf_role: team_license[:license]['gf_role'],
+                   gf_exception: user_license_gf_exception(team_license[:license]) },
         last_status_id: team_license[:last_status_id],
         last_status_code: team_license[:last_status_code],
         approved_at: team_license[:approved_at],
         requested_at: team_license[:requested_at],
         released_at: team_license[:released_at],
-        suspension: team_license[:suspension]&.slice(:scope_summary, :valid_until, :games_total, :remaining_games)
+        suspension: team_license[:suspension]&.slice(:scope_summary, :valid_until, :games_total, :remaining_games),
+        # Spielberechtigung (§ 6.8, api#892) und Overage-Regel: beides zeigt die
+        # öffentliche Lizenzliste schon, der Verein braucht es erst recht.
+        playability: team_license[:playability],
+        female_overage: team_license[:female_overage]
       }
     }
+  end
+
+  # Ausnahme der FD-Administration (dritte GF-Lizenz, § 6.3.c): Grund und
+  # Datum, ohne die Person, die sie erteilt hat.
+  def user_license_gf_exception(license)
+    exception = license['gf_exception']
+    return nil unless exception.is_a?(Hash)
+
+    { reason: exception['reason'], created_at: exception['created_at'] }
   end
 
   # Fuer das Minderjaehrigen-Symbol am gewaehlten Spieltag statt des

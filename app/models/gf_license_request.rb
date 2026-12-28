@@ -52,6 +52,10 @@ class GfLicenseRequest < ApplicationRecord
     Setting.current&.gf_license_requests_enabled ? true : false
   end
 
+  # Grund am Antrag beim Saisonwechsel (Fund 32, Staging-Test 28.12.2026); an
+  # der Lizenz steht er mit dem Präfix „Zweitlizenz-Antrag: “.
+  SEASON_END_REASON = 'Der Antrag wurde bis zum Saisonwechsel nicht abgeschlossen.'.freeze
+
   # Offene Anträge älterer Saisons als `to_season_id` (Saisonwechsel nach vorn).
   def self.open_before(to_season_id)
     open.select { |r| ReleaseSeasonSwitch.forward?(r.season_id, to_season_id) }
@@ -65,7 +69,7 @@ class GfLicenseRequest < ApplicationRecord
   def self.close_season_end!(to_season_id, user:)
     open_before(to_season_id).each do |request|
       GfLicenseRequestFlow.new(request.player, user:, ph: {})
-                          .refuse!(request, 'Saisonwechsel: Der Antrag wurde in seiner Saison nicht abgeschlossen.')
+                          .refuse!(request, SEASON_END_REASON)
     end
   end
 
@@ -142,9 +146,11 @@ class GfLicenseRequest < ApplicationRecord
 
   def as_summary_json
     {
-      id:, kind:, status:, status_label: STATUS_LABELS[status], player_id:, season_id: season_id.to_s, female:,
+      id:, kind:, status:, status_label: STATUS_LABELS[status], open: open?, player_id:, season_id: season_id.to_s,
+      female:,
       player_name: [player&.first_name, player&.last_name].compact.join(' '),
-      license_id:, team_id:, team_name: team&.name, league_name: team&.league&.name,
+      # league_id: Liga der neuen Lizenz, für den Weg in die Lizenzverwaltung (Fund 15).
+      license_id:, team_id:, team_name: team&.name, league_id: team&.league_id, league_name: team&.league&.name,
       existing_license_id:, existing_team_id:, existing_team_name: existing_team&.name,
       existing_league_name: existing_team&.league&.name,
       requested_role:, requesting_club_id:, created_at: created_at&.iso8601,

@@ -48,8 +48,12 @@ class GfRoleAssignment
     pair = player.gf_active_pair(season_id, female) || adopt_legacy_pair(season_id, female)
 
     return restore_after_reset(pair, license, requested_role) if pair&.includes_license?(license_id(license))
+
     if pair || others.size > 1
-      return grant_exception!(license) ? nil : third_license_message
+      return third_license_message unless grant_exception!(license)
+
+      close_request_on_exception(license)
+      return nil
     end
 
     # Zweitlizenz-Antrag im SM (#1063): Die Rolle kommt aus dem Antrag und wird
@@ -176,6 +180,7 @@ class GfRoleAssignment
     approved_self = player.gf_base_status(license) == License::APPROVED
     swaps = player.gf_swap_count(season_id, female)
     authority = pair ? GfRoleAuthority.for_pair(pair) : nil
+    swap_blocked = profile_swap_blocked_reason(pair, in_pair, approved_self, season_id, female)
 
     {
       gf_league_competition: true,
@@ -194,7 +199,9 @@ class GfRoleAssignment
       # Darf dieses Konto als zuständige SBK handeln (Abschnitt 8)? Ohne Paar
       # entscheidet der Spielbetrieb der Lizenz (gf_role_editable).
       gf_authority_permitted: authority ? GfRoleAuthority.permitted?(ph, authority) : nil,
-      gf_may_swap: in_pair && approved_self ? swap_blocked_reason(pair, season_id, female, check_form: false).nil? : false,
+      gf_may_swap: swap_blocked.nil?,
+      # Warum die Tausch-Knöpfe gesperrt sind (Fund 1); nil, wenn getauscht werden darf.
+      gf_swap_blocked_reason: swap_blocked,
       # Tausch durch die SBK nur mit Eingangsdatum des Formulars (#1062 Teil B);
       # mit dem Tauschantrag im SM (#1063) entfällt beides.
       gf_swap_form_required: !admin? && !GfLicenseRequest.enabled?,
@@ -205,9 +212,15 @@ class GfRoleAssignment
 
   # Zweitlizenz-Antrag (#1063): Rolle aus dem Antrag statt Auswahl bei der
   # Erteilung, Stand der Zustimmungen.
+  #
+  # Ein erteilter Antrag entfällt, sobald ein Paar mit beiden Lizenzen besteht,
+  # aktiv oder aufgelöst (Fund 26, Staging-Test 28.12.2026): Nach dem Auflösen
+  # stand sonst an beiden Lizenzen „erteilt, beantragt als …“, an der
+  # bestehenden mit der Rolle der neuen.
   def request_flags(license, pair)
     request = pair.nil? && second_license_request(license)
     return {} unless request
+    return {} if request.status == 'approved' && request_paired?(request)
 
     role = request.role_for(license_id(license))
     { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
@@ -219,6 +232,19 @@ class GfRoleAssignment
                                  else
                                    admin?
                                  end }
+  end
+
+  # Grund, warum im Profil nicht getauscht werden kann, oder nil (Fund 1).
+  def profile_swap_blocked_reason(pair, in_pair, approved_self, season_id, female)
+    return 'Zu dieser Lizenz besteht keine Kombination aus Erst- und Zweitlizenz.' unless in_pair
+    return 'Nur erteilte Lizenzen tragen eine Erst-/Zweitlizenz.' unless approved_self
+
+    swap_blocked_reason(pair, season_id, female, check_form: false)
+  end
+
+  def request_paired?(request)
+    ids = [request.license_id, request.existing_license_id].compact.map(&:to_s)
+    ids.size == 2 && GfLicensePair.exists?(player_id: player.id, erst_license_id: ids, zweit_license_id: ids)
   end
 
   # Korrektur (#1061): Frist, Grund einer Sperre, nächstes Spiel und der Verlauf
@@ -368,6 +394,17 @@ class GfRoleAssignment
 
     GfLicenseRequestFlow.new(player, user:, ph:)
                         .quota_reasons(request.team, request.existing_team, request.season_id).first
+  end
+
+  # Als Ausnahme erteilt (dritte GF-Lizenz, Fund 27): Ein offener
+  # Zweitlizenz-Antrag an der Lizenz endet als normaler Lizenzantrag, sonst
+  # bliebe er ohne Gegenstand offen und sperrte weitere Anträge.
+  def close_request_on_exception(license)
+    request = second_license_request(license)
+    return unless request&.open? && request.license_id.to_s == license_id(license).to_s
+
+    license.delete(GfLicenseRequest::LICENSE_KEY)
+    request.close!('converted', by: user&.id, reason: 'Als Ausnahme der FD-Administration erteilt (weitere GF-Lizenz).')
   end
 
   # Erteilung über die Lizenzliste: Der antragstellende Verein bekommt die

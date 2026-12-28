@@ -1,0 +1,72 @@
+# Rechte der Vereinsseite an Zweitlizenz- und Tauschanträgen (#1063):
+# zurückziehen, Zustimmung der Person hochladen bzw. erneut senden, Dokument
+# herunterladen. Geteilt von der Vereinsliste (GfLicenseRequestsController) und
+# der Liste für SBK und Admin, die dem Admin dieselben Knöpfe zeigt (Fund 6,
+# Staging-Test 28.12.2026). Erwartet `ph` im Controller.
+module GfRequestClubFlags
+  extend ActiveSupport::Concern
+  include LicenseAccessScope
+
+  private
+
+  # Anträge der Saison `season_id` (genau diese, Fund 31), ohne Angabe der
+  # laufenden und kommender Saisons; ohne `all=true` nur offene.
+  def gf_requests_scope
+    requests = GfLicenseRequest.includes(:consents, :player)
+    requests = if params[:season_id].present?
+                 requests.where(season_id: params[:season_id].to_i)
+               else
+                 requests.where(season_id: Setting.current_season_id.to_i..)
+               end
+    requests = requests.where(status: GfLicenseRequest::OPEN_STATUSES) unless params[:all] == 'true'
+    requests.order(created_at: :desc)
+  end
+
+  # Flags der Vereinsseite: am Antrag `may_withdraw`, je Zustimmung
+  # `may_upload`, `may_resend`, `may_download`.
+  def club_request_flags(request)
+    { may_withdraw: request.open? && requester?(request) }
+  end
+
+  def club_consent_flags(consent, request)
+    { may_upload: may_upload?(consent, request), may_resend: may_resend?(consent, request),
+      may_download: consent.document.attached? && document_viewer?(consent) }
+  end
+
+  def club_side?(team)
+    gf_club_side?(ph, team)
+  end
+
+  def request_teams(request)
+    Team.where(id: [request.team_id, request.existing_team_id].compact).to_a
+  end
+
+  def requester?(request)
+    return true if ph[:admin].present?
+
+    team = Team.find_by(id: request.team_id)
+    requesting = request.swap? ? request_teams(request) : [team].compact
+    requesting.any? { |t| club_side?(t) && t.all_club_ids.include?(request.requesting_club_id) } ||
+      Array(ph[:vm]).include?(request.requesting_club_id)
+  end
+
+  # Hochladen nur ohne Adresse der Person (Admin ausgenommen); neu senden mit
+  # neuer Adresse geht immer, solange die Zustimmung offen ist.
+  def may_upload?(consent, request)
+    may_resend?(consent, request) && (consent.email.blank? || ph[:admin].present?)
+  end
+
+  def may_resend?(consent, request)
+    request.open? && consent.status == 'pending' && consent.party == 'person' && requester?(request)
+  end
+
+  def document_viewer?(consent)
+    request = consent.gf_license_request
+    return true if ph[:admin].present? || requester?(request)
+
+    sbk = Array(ph[:sbk]).flatten.map(&:to_i)
+    return false if sbk.empty?
+
+    sbk.include?(0) || request_teams(request).any? { |t| sbk.include?(t.league&.game_operation_id.to_i) }
+  end
+end

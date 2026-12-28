@@ -31,10 +31,20 @@ class GfLicenseRequestMailer < ApplicationMailer
     templated_mail(to: recipient, placeholders: placeholders)
   end
 
-  # An den antragstellenden Verein: Antrag beendet (erteilt, abgelehnt,
-  # zurückgezogen, getauscht).
+  # An die SBK, die die neue Lizenz erteilt: Alle Zustimmungen liegen vor, der
+  # Zweitlizenz-Antrag wartet auf ihre Entscheidung (Fund 17).
+  def ready_for_decision(request, recipient)
+    setup(request)
+    templated_mail(to: recipient, placeholders: placeholders.merge(team_name: request.team&.name.to_s))
+  end
+
+  # An den antragstellenden Verein, bei Erteilung bzw. Tausch an alle
+  # beteiligten Vereine: Antrag beendet (erteilt, abgelehnt, zurückgezogen,
+  # getauscht). Bei Ablehnung und Rückzug eines Zweitlizenz-Antrags mit den
+  # Kosten der neuen Lizenz (Fund 33).
   def request_closed(request, recipients)
     setup(request)
+    @fee_text, @express_waived = closing_costs(request)
     templated_mail(to: recipients, placeholders: placeholders.merge(status: @status_label))
   end
 
@@ -45,6 +55,19 @@ class GfLicenseRequestMailer < ApplicationMailer
     @player = request.player
     @kind_label = KIND_LABELS[request.kind]
     @status_label = GfLicenseRequest::STATUS_LABELS[request.status]
+    @requests_url = "#{FrontendUrl.base}/verwaltung/zweitlizenz-antraege"
+  end
+
+  # „kostenfrei“/„kostenpflichtig“ und ob der Express-Zuschlag entfällt, aus dem
+  # jüngsten Verlaufseintrag der neuen Lizenz (wie der Verlauf im Profil).
+  def closing_costs(request)
+    return [nil, false] unless request.second_license? && %w[rejected withdrawn].include?(request.status)
+
+    entry = LicenseEffectiveStatus.current_entry(@player&.license_by_id(request.license_id))
+    return [nil, false] unless entry && [License::DENIED, License::WITHDRAWN].include?(entry['license_status_id'].to_i)
+
+    free = entry['license_status_id'].to_i == License::DENIED && entry[License::FREE_REJECTION_KEY] == true
+    [free ? 'kostenfrei' : 'kostenpflichtig', entry[License::EXPRESS_WAIVED_KEY] == true]
   end
 
   def placeholders

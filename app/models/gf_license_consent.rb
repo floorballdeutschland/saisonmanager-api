@@ -10,6 +10,8 @@ class GfLicenseConsent < ApplicationRecord
     'person' => 'Person', 'home_club' => 'Stammverein', 'other_club' => 'Verein der anderen Lizenz',
     'game_operation' => 'SBK des anderen Spielbetriebs'
   }.freeze
+  STATUS_LABELS = { 'pending' => 'ausstehend', 'given' => 'zugestimmt', 'refused' => 'abgelehnt',
+                    'void' => 'entfällt' }.freeze
 
   belongs_to :gf_license_request
   has_one_attached :document
@@ -44,12 +46,20 @@ class GfLicenseConsent < ApplicationRecord
     GameOperation.find_by(id: game_operation_id)
   end
 
+  # Beim Tausch entscheiden die SBKs beider Spielbetriebe, einen „anderen“
+  # gibt es dort nicht (Fund 25, Staging-Test 28.12.2026).
   def label
     name = case party
            when 'home_club', 'other_club' then club&.name
            when 'game_operation' then game_operation&.name
            end
-    [PARTY_LABELS[party], name].compact.join(': ')
+    party_label = party == 'game_operation' && gf_license_request&.swap? ? 'SBK des Spielbetriebs' : PARTY_LABELS[party]
+    [party_label, name].compact.join(': ')
+  end
+
+  # Eine offene Zustimmung eines beendeten Antrags entfällt (Fund 14).
+  def effective_status
+    status == 'pending' && gf_license_request && !gf_license_request.open? ? 'void' : status
   end
 
   def decide!(given, by: nil, via: 'sm', reason: nil)
@@ -65,7 +75,8 @@ class GfLicenseConsent < ApplicationRecord
   # `with_recipients`: Empfängeradressen nur für Admin und SBK („Erneut
   # senden“), nicht für Vereine (Review 23.12.2026).
   def as_summary_json(with_recipients: false)
-    json = { id:, party:, label:, club_id:, game_operation_id:, status:, via:, decided_at: decided_at&.iso8601,
+    json = { id:, party:, label:, club_id:, game_operation_id:, status:, effective_status:,
+             status_label: STATUS_LABELS[effective_status], via:, decided_at: decided_at&.iso8601,
              reason:, email_present: email.present?, document: document.attached?,
              last_sent_at: last_sent_at&.iso8601 }
     with_recipients ? json.merge(recipient_json) : json

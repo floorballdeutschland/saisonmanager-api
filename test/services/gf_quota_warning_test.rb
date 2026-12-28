@@ -34,6 +34,9 @@ class GfQuotaWarningTest < ActiveSupport::TestCase
     messages = GfQuotaWarning.new(siebte).messages
     assert_equal 1, messages.size
     assert_match(/Bundesligateam hat 7 Personen/, messages.first)
+    # Fund 21 (Staging-Test 28.12.2026): flüssiger Warntext.
+    assert_equal 'Kontingent nach § 6.6 LZO überschritten: Bundesligateam hat 7 Personen mit zwei GF-Lizenzen ' \
+                 '(höchstens 6).', messages.first
   end
 
   test 'U19-Spielberechtigte zählen nicht mit' do
@@ -55,5 +58,35 @@ class GfQuotaWarningTest < ActiveSupport::TestCase
     GfLicensePair.last.update!(dissolved_at: Time.current, dissolved_reason: 'transfer')
     neue = pair(@team, @team_rl)
     assert_empty GfQuotaWarning.new(neue).messages
+  end
+
+  test 'Fund 21: Warntext für Ligen eines Landesverbands' do
+    @lv.state_association.update!(gf_quota_limit: 1)
+    2.times { pair(@team_rl, create(:team, league: @rl2, club: create(:club))) }
+    warnings = GfQuota.new(@team_rl).warnings
+    assert_equal 1, warnings.size
+    assert_match(/\AKontingent nach der Ordnung des Landesverbands überschritten: /, warnings.first)
+  end
+
+  # Fund 18/19 (Staging-Test 28.12.2026): Tabelle mit Rollen, Liga und
+  # Spielbetrieb; nicht gezählte U19-Spielberechtigte eigens.
+  test 'Kontingent-Übersicht nennt Rollen, andere Liga und nicht gezählte U19' do
+    adult = pair(@team, @team_rl)
+    junior = pair(@team_rl, @team, birthdate: Date.new(2008, 3, 1))
+    summary = GfQuota.new(@team).summary
+
+    person = summary[:persons].sole
+    assert_equal adult.player_id, person[:player_id]
+    assert_equal 'erstlizenz', person[:role_here]
+    assert_equal 'zweitlizenz', person[:other_role]
+    assert_equal @team_rl.id, person[:other_team_id]
+    assert_equal @rl.name, person[:other_league_name]
+    assert_equal @lv.short_name.presence || @lv.name, person[:other_game_operation]
+
+    skipped = summary[:not_counted].sole
+    assert_equal junior.player_id, skipped[:player_id]
+    assert_equal 'u19', skipped[:reason]
+    assert_equal @team_rl.name, skipped[:other_team_name]
+    assert_equal @rl.name, skipped[:other_league_name]
   end
 end

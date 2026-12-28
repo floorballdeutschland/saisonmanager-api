@@ -9,7 +9,7 @@
   <li>Mannschaften: <%= @request.team&.name %> (<%= @request.team&.league&.name %>) und <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
 </ul>
 
-<p>Entscheiden könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“.</p>
+<p>Entscheiden könnt ihr im Saisonmanager unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.</p>
 
 <p>
   Das Saisonmanager-Team<br>

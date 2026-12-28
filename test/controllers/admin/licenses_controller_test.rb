@@ -329,6 +329,22 @@ module Admin
       assert_nil go1_row['gf_role'], 'ohne Zuordnung bleibt gf_role leer'
     end
 
+    # Fund 28 (Staging-Test 28.12.2026): Die Begründung einer Ausnahme war nirgends sichtbar.
+    test 'Begründung einer Ausnahme steht an der Zeile, ohne Ausnahme nil' do
+      license = @player_go1.licenses.first
+      license['gf_exception'] = { 'reason' => 'Dritte Lizenz geduldet', 'created_by' => @admin.id,
+                                  'created_at' => Time.current.iso8601, 'until_season_id' => '18' }
+      @player_go1.update_column(:licenses, [license])
+
+      login_as(@admin)
+      get '/api/v2/admin/licenses', params: { season_id: '18' }
+      assert_response :success
+      rows = JSON.parse(response.body)
+
+      assert_equal 'Dritte Lizenz geduldet', rows.find { |r| r['team_id'] == @team_go1.id }['gf_exception_reason']
+      assert_nil rows.find { |r| r['team_id'] == @team_go2.id }['gf_exception_reason']
+    end
+
     # -------------------------------------------------------------------------
     # Dokumente: saisonübergreifend am Spieler, per_season, Altersauflösung
     # -------------------------------------------------------------------------
