@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-29
+
 ### Neu
 
 - „Team-Feedback: einzeln“ lässt sich nach Liga, abgebender Mannschaft und genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
@@ -22,6 +24,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Livestream-Wächter: Fehlt bei offenem Spielbericht kurz das Signal, während die nächste Partie bald beginnt, wird die laufende Übertragung nicht mehr sofort beendet, sondern erst nach 15 Minuten ohne Signal.
 - Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“, und „die nächste Partie beginnt gleich“ wird erst ab 15 Minuten vor dem Anwurf gemeldet. Beginnen zwei Partien über denselben Schlüssel zur selben Zeit, wird das gemeldet und nichts beendet.
 - Livestream-Wächter: Läuft eine Partie über die Übertragung einer späteren Partie, nennt die Meldung jetzt beide und fragt nach der falsch gestarteten Übertragung.
+
+### Verbessert
+
+- Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
+- Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
+- Abhängigkeiten aktualisiert, darunter Sicherheitsfixes in `rack` 3.2.9 und `websocket-driver` 0.9.2; dazu `websocket-extensions` 0.3.0, `addressable` 2.10.0 und `public_suffix` 7.1.0.
 
 ## [2.15.0] - 2026-12-14
 
@@ -75,11 +83,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 - Liga-Kopie aus der Vorsaison scheiterte, sobald eine mitkopierte Mannschaft ein Kürzel über 8 Zeichen trug (Altbestand vor #427). Solche Kürzel werden jetzt nicht übernommen, sondern leer gelassen; `POST admin/leagues/:id/copy` nennt die betroffenen Mannschaften in `warnings`. Bewusst nicht abgeschnitten, damit aus „BW96 III“ nicht „BW96 II“ wird.
 - Ein Spiel einer Mannschaft gegen sich selbst wird abgelehnt (#921), beim Speichern eines Spiels wie beim Spielplan-Import. Geprüft wird nur, wenn sich Heim- oder Gastteam ändert; bestehende Altfälle bleiben für Bericht und Live-Erfassung speicherbar.
-
-### Verbessert
-
-- Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
-- Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
 
 ## [2.12.0] - 2026-12-10
 
