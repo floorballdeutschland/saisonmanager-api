@@ -8,7 +8,15 @@
 </p>
 
 <p>
-  <% if @fallback %>
+  <% if @escalation && @link_sent_before %>
+    Der Link zum Kalibrieren ging vor mehr als 24 Stunden an den Verein bzw. an die Konten, mit denen am Tablet
+    erfasst wurde, kalibriert ist bis jetzt nicht. Ihr bekommt einen eigenen Link, um es zu übernehmen. Der
+    bisherige Link bleibt gültig; wer zuerst kalibriert, gilt.
+  <% elsif @escalation %>
+    Seit mehr als 24 Stunden ist das Spiel nicht kalibriert, und außer euch hat niemand einen Link: Beim Beenden
+    des Tabletmodus wurde keiner angefordert, und kein Konto, mit dem am Tablet erfasst wurde, hat eine Adresse.
+    Ihr bekommt deshalb den Link, um es zu übernehmen.
+  <% elsif @fallback %>
     Beim Beenden des Tabletmodus hat niemand den Link zum Bearbeiten angefordert. Du bekommst ihn,
     weil die Szenen am Tablet mit deinem Konto erfasst wurden, entweder direkt oder über einen
     Spielsekretariats-Link, den du ausgestellt hast.
@@ -34,7 +42,10 @@
 
 <p>
   Der Link gilt bis <%= @expires_at.in_time_zone('Europe/Berlin').strftime('%d.%m.%Y %H:%M') %> Uhr.
-  <% if @fallback %>
+  <% if @escalation %>
+    Diese Mail geht an den Bundesligarat, nicht an den Verein. Gebt den Link bitte nicht weiter, denn wer ihn hat,
+    kann die Auswahl ändern.
+  <% elsif @fallback %>
     Diese Mail geht nicht an den Verein, sondern nur an die Konten, mit denen am Tablet erfasst wurde.
     Gib den Link bitte nicht weiter, außer an die Person, die über deinen Spielsekretariats-Link am Tablet saß.
     Wer ihn hat, kann die Auswahl ändern.
