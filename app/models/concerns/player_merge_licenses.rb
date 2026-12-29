@@ -43,17 +43,9 @@ module PlayerMergeLicenses
   # den Paaren umgeschrieben. Hat der Master im selben Wettbewerb schon einen
   # offenen Antrag derselben Art, endet der der Dublette (Review 23.12.2026).
   def _move_gf_license_requests!(master, id_map, user_id)
-    dropped = Array(@merge_dropped_request_ids).to_set(&:to_s)
+    # Anträge neben einer erteilten Lizenz (Fund 30) hat
+    # _close_merge_dropped_requests! vorher geschlossen; sie ziehen nur mit.
     GfLicenseRequest.where(player_id: id).find_each do |request|
-      # Die Lizenz war schon erteilt (Fund 30): Der Antrag endet, die Lizenz
-      # bleibt (_close_merge_dropped_requests!).
-      if dropped.include?(request.id.to_s)
-        request.close!('withdrawn', by: user_id, reason: MERGE_DROPPED_REQUEST_REASON) if request.open?
-        request.update!(player_id: master.id,
-                        license_id: id_map.fetch(request.license_id, request.license_id),
-                        existing_license_id: id_map.fetch(request.existing_license_id, request.existing_license_id))
-        next
-      end
       if request.open? &&
          GfLicenseRequest.open.exists?(player_id: master.id, kind: request.kind, season_id: request.season_id,
                                        female: request.female)
@@ -164,51 +156,58 @@ module PlayerMergeLicenses
   end
 
   # Ist genau eine der beiden Lizenzen (gleiches Team, gleiche Saison) erteilt
-  # und die andere beantragt, bleibt sie erteilt (Fund 30, Staging-Test
-  # 28.12.2026): Ein jüngerer „beantragt“-Eintrag der anderen Seite stand sonst
-  # nach dem Sortieren oben und stufte die erteilte Lizenz zurück. Die Einträge
-  # der beantragten Seite, die nach der Erteilung liegen, wandern deshalb nicht in `history`,
-  # sondern nach `merge_dropped_history` (nachvollziehbar, aber ohne Wirkung).
-  # Maßgeblich ist der Basisstatus ohne Sperrstempel. Symmetrisch, weil
-  # swap_merge_master! dieselbe Funktion in Gegenrichtung nutzt.
+  # und die andere ein nie erteilter Antrag, bleibt sie erteilt (Fund 30,
+  # Staging-Test 28.12.2026): Ein jüngerer „beantragt“-Eintrag der anderen
+  # Seite stand sonst nach dem Sortieren oben und stufte die erteilte Lizenz
+  # zurück. Die Einträge der beantragten Seite, die nach der Erteilung liegen,
+  # wandern deshalb nicht in `history`, sondern nach `merge_dropped_history`
+  # (nachvollziehbar, aber ohne Wirkung); Sperrstempel bleiben im Verlauf.
+  # Antragsverweis und offener Zweitlizenz-Antrag der beantragten Seite enden
+  # in jedem Fall, auch wenn ihr Antrag vor der Erteilung lag: Die Lizenz ist
+  # erteilt, der Antrag hat keinen Gegenstand mehr.
   #
-  # Gibt :master bzw. :secondary zurück, wenn die Seite gekürzt wurde, sonst nil.
-  # Der offene Zweitlizenz-Antrag der gekürzten Seite endet (siehe
-  # _close_merge_dropped_requests!).
+  # Maßgeblich ist der Basisstatus ohne Sperrstempel. Eine spätere Entscheidung
+  # der anderen Seite (gelöscht, abgelehnt, zurückgezogen, Transfer) gilt wie
+  # bisher, ebenso alles an einer Seite, die schon einmal erteilt war (etwa die
+  # weitergeschriebene Kopie am alten Master, swap_merge_master!). Symmetrisch,
+  # weil swap_merge_master! dieselbe Funktion in Gegenrichtung nutzt.
+  #
+  # Gibt die beantragte Seite (:master bzw. :secondary) zurück, sonst nil.
   def _merge_split_unapproved!(existing, lic)
     master_base = LicenseEffectiveStatus.base_entry(existing)
     secondary_base = LicenseEffectiveStatus.base_entry(lic)
-    master_approved = master_base && master_base['license_status_id'].to_i == License::APPROVED
-    secondary_approved = secondary_base && secondary_base['license_status_id'].to_i == License::APPROVED
+    master_approved = _merge_base_status(master_base) == License::APPROVED
+    secondary_approved = _merge_base_status(secondary_base) == License::APPROVED
     return nil if master_approved == secondary_approved
 
     approved = master_approved ? master_base : secondary_base
     loser = master_approved ? lic : existing
-    # Nur ein offener Antrag der anderen Seite tritt zurück. Eine spätere
-    # Entscheidung (gelöscht, abgelehnt, zurückgezogen, Transfer) gilt wie
-    # bisher auch für die erteilte Lizenz.
-    return nil unless (master_approved ? secondary_base : master_base)&.dig('license_status_id').to_i == License::REQUESTED
-
-    # Steht die Erteilung auch im Verlauf der anderen Seite, ist das dieselbe
-    # Lizenz, nur weitergeschrieben (Kopie am alten Master, siehe
-    # swap_merge_master!): Ihre späteren Einträge, etwa der Saisonwechsel, gelten.
-    identity = ->(h) { [h['created_at'].to_s, h['license_status_id'].to_s] }
-    return nil if Array(loser['history']).any? { |h| identity.call(h) == identity.call(approved) }
+    return nil unless approved
+    return nil unless _merge_base_status(master_approved ? secondary_base : master_base) == License::REQUESTED
+    return nil if License.ever_approved?(loser)
 
     approved_key = LicenseEffectiveStatus.sort_key(approved)
-    later, kept = Array(loser['history']).partition { |h| (LicenseEffectiveStatus.sort_key(h) <=> approved_key).to_i.positive? }
-    return nil if later.empty?
-
+    later, kept = Array(loser['history']).partition do |h|
+      h['license_status_id'].to_i != License::SUSPENDED &&
+        (LicenseEffectiveStatus.sort_key(h) <=> approved_key).to_i.positive?
+    end
     loser['history'] = kept
-    existing['merge_dropped_history'] = Array(existing['merge_dropped_history']) + Array(lic['merge_dropped_history']) + later
+    existing['merge_dropped_history'] =
+      (Array(existing['merge_dropped_history']) + Array(lic['merge_dropped_history']) + later)
+      .uniq { |h| [h['created_at'].to_s, h['license_status_id'].to_s] }
+    existing.delete('merge_dropped_history') if existing['merge_dropped_history'].empty?
     request_id = loser[GfLicenseRequest::LICENSE_KEY]
     (@merge_dropped_request_ids ||= []) << request_id.to_s if request_id.present?
     master_approved ? :secondary : :master
   end
 
-  # Offene Zweitlizenz-Anträge der beim Zusammenführen gekürzten Lizenzseite
-  # (siehe _merge_split_unapproved!) enden: Die Lizenz war schon erteilt. Die
-  # Lizenz selbst bleibt unberührt.
+  def _merge_base_status(entry)
+    entry ? entry['license_status_id'].to_i : nil
+  end
+
+  # Offene Zweitlizenz-Anträge der beantragten Seite neben einer erteilten
+  # Lizenz (siehe _merge_split_unapproved!) enden: Die Lizenz war schon
+  # erteilt. Die Lizenz selbst bleibt unberührt. Vor dem Umhängen der Anträge.
   def _close_merge_dropped_requests!(master, user_id)
     ids = Array(@merge_dropped_request_ids).uniq
     @merge_dropped_request_ids = nil
@@ -224,8 +223,9 @@ module PlayerMergeLicenses
   # Gültigkeit und Express-Kennzeichen der Dublette gingen verloren (api#1065).
   # Über einen Merge ließe sich so der Tauschzähler aus #891 zurücksetzen.
   #
-  # Express-Kennzeichen nur von der Seite, die gilt: Der Expressantrag einer
-  # gekürzten Seite (Fund 30) wurde nie erteilt und kostet keinen Zuschlag.
+  # `dropped_side`: die beantragte Seite neben einer erteilten Lizenz (Fund 30,
+  # _merge_split_unapproved!). Von ihr kommen weder Express-Kennzeichen (ihr
+  # Antrag wurde nie erteilt, ein Zuschlag fällt nicht an) noch Antragsverweis.
   def _merge_license_extras!(existing, lic, dropped_side: nil)
     history = Array(existing['gf_role_history']) + Array(lic['gf_role_history'])
     if history.any?
@@ -243,15 +243,18 @@ module PlayerMergeLicenses
     end
     # Antragsverweis (#1063): Ein mitgezogener offener Antrag zeigt nach dem
     # Umschreiben auf diese Lizenz; ohne Verweis gälte sie als spielberechtigt.
+    # Der Verweis der beantragten Seite neben einer erteilten Lizenz entfällt,
+    # ihr Antrag endet (_close_merge_dropped_requests!).
     key = GfLicenseRequest::LICENSE_KEY
-    # Gekürzte Seite (Fund 30): Ihr Antragsverweis bleibt weg, sonst gälte die
-    # erteilte Lizenz als „noch nicht spielberechtigt“.
     existing.delete(key) if dropped_side == :master
-    existing['merge_dropped_history'] = Array(existing['merge_dropped_history']) + Array(lic['merge_dropped_history']) if
-      dropped_side.nil? && lic['merge_dropped_history'].present?
+    if dropped_side.nil? && lic['merge_dropped_history'].present?
+      existing['merge_dropped_history'] = (Array(existing['merge_dropped_history']) + lic['merge_dropped_history'])
+                                          .uniq { |h| [h['created_at'].to_s, h['license_status_id'].to_s] }
+    end
     existing[key] = lic[key] if dropped_side.nil? && existing[key].blank? && lic[key].present?
   end
 
   private :_merged_license_id_map, :_move_gf_pairs!, :_move_gf_license_requests!, :_remap_copy_sources!,
-          :_merge_licenses, :_merge_split_unapproved!, :_close_merge_dropped_requests!, :_merge_license_extras!
+          :_merge_licenses, :_merge_split_unapproved!, :_merge_base_status, :_close_merge_dropped_requests!,
+          :_merge_license_extras!
 end

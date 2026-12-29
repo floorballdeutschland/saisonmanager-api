@@ -568,8 +568,10 @@ class Player < ApplicationRecord
                                 release_club_ids: -> { _approved_release_club_ids(master) })
     master.save!(validate: false)
     _move_gf_pairs!(master, gf_id_map, user_id)
-    _move_gf_license_requests!(master, gf_id_map, user_id)
+    # Erst die Anträge neben einer erteilten Lizenz schließen (Fund 30), dann
+    # umhängen: sonst endet ein solcher Antrag als „Profile zusammengeführt“.
     _close_merge_dropped_requests!(master, user_id)
+    _move_gf_license_requests!(master, gf_id_map, user_id)
 
     _rewrite_player_game_references(master.id)
     skipped_associations.concat(_repoint_player_associations(master.id))

@@ -1215,6 +1215,9 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_not_equal License::WITHDRAWN, License.current_status_id(merged)
     assert_not License.free_rejection?(merged)
     assert_nil merged[GfLicenseRequest::LICENSE_KEY], 'kein Verweis auf den beendeten Antrag'
+    dup_request = GfLicenseRequest.find_by(player_id: master.id, team_id: @team_b.id)
+    assert_equal 'Die Lizenz war bereits erteilt (Zusammenführung).', dup_request.decision_reason,
+                 'vor dem Umhängen geschlossen, nicht als „Profile zusammengeführt“'
   end
 
   # Fund 30 (Staging-Test 28.12.2026): Die erteilte Lizenz des Masters fiel
@@ -1240,6 +1243,28 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_equal 'Die Lizenz war bereits erteilt (Zusammenführung).', dup_request.decision_reason
     assert_equal master.id, dup_request.player_id
     assert_nil GfPlayability.check(master, merged, @vl, @team_b)
+  end
+
+  # Review zu Fund 30 (29.12.2026): Lag der Antrag vor der Erteilung, blieb er
+  # offen und sein Verweis stand an der erteilten Lizenz.
+  test 'Zusammenführen: Antrag vor der Erteilung endet trotzdem, kein Verweis an der erteilten Lizenz' do
+    master = member
+    dup = member
+    login_as(@vm_b)
+    request_second(dup)
+    assert_response :success
+    dup_request = GfLicenseRequest.sole
+    master_b = { 'id' => SecureRandom.uuid, 'team_id' => @team_b.id, 'season_id' => '18',
+                 'history' => [{ 'license_status_id' => License::APPROVED, 'created_at' => 1.minute.from_now.iso8601 }] }
+    master.update_columns(licenses: master.licenses + [master_b])
+
+    dup.reload.merge_into!(master.reload, @admin.id)
+    merged = master.reload.licenses.find { |l| l['id'] == master_b['id'] }
+    assert_equal License::APPROVED, License.current_status_id(merged)
+    assert_nil merged[GfLicenseRequest::LICENSE_KEY]
+    assert_nil merged['merge_dropped_history'], 'nichts lag nach der Erteilung'
+    assert_equal 'withdrawn', dup_request.reload.status
+    assert_equal 'Die Lizenz war bereits erteilt (Zusammenführung).', dup_request.decision_reason
   end
 
   test 'Zusammenführen: erteilte Lizenz der Dublette schlägt den offenen Antrag des Masters' do
