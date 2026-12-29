@@ -158,16 +158,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Die Lizenzübersicht des Vereins zählt Kopien getrennt (`copies`), nicht in `total`.
   - Sperren für die Vorrundenmannschaft oder ihre Liga gelten auch für die Kopie in der Fortführung.
 - Ligen mit Modus brauchen Feldgröße und Altersklasse, im Modus Liga die Ligaklasse (#891). Geprüft beim Anlegen und Ändern dieser Felder, Altligen ausgenommen. Fortführungen übernehmen Feldgröße, Altersklasse, Ligaklasse und `female` aus der Vorrunde. `League` und `Team` haben PaperTrail.
-- **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels im FD-Spielbetrieb 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel. Spiele der Landesverbände sind nicht betroffen.
-- „Team-Feedback: einzeln“ lässt sich nach Liga, abgebender Mannschaft und genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
-
-### Behoben
-- Livestream-Wächter: Sendet ein Ausrichter im Pokal zwei Partien nacheinander über denselben Streamschlüssel, gibt die erste Übertragung den Schlüssel jetzt frei, wenn für die weiteren Partien eine Übertragung angelegt ist. Bisher galt das als mehrdeutig, weil jede Pokalpartie einen eigenen Spieltag hat; die automatische Übergabe fiel aus und wurde alle fünf Minuten gemeldet.
-- Livestream-Wächter: Fehlt bei offenem Spielbericht kurz das Signal, während die nächste Partie bald beginnt, wird die laufende Übertragung nicht mehr sofort beendet, sondern erst nach 15 Minuten ohne Signal.
-- Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“, und „die nächste Partie beginnt gleich“ wird erst ab 15 Minuten vor dem Anwurf gemeldet. Beginnen zwei Partien über denselben Schlüssel zur selben Zeit, wird das gemeldet und nichts beendet.
-- Livestream-Wächter: Läuft eine Partie über die Übertragung einer späteren Partie, nennt die Meldung jetzt beide und fragt nach der falsch gestarteten Übertragung.
-- „Team-Feedback: einzeln“: Die Notenschwelle lässt sich über die ganze Skala von 1 bis 10 einstellen statt nur bis 6, und in schmalen Auswahlfeldern verdeckt der Pfeil den Text nicht mehr.
-- Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
 
 ### Verbessert
 - Kopier-Knopf „Lizenzen aus Vorrunde übernehmen“ (#1065): kopiert nur noch an Mannschaften mit gespeichertem Vorrundenteam und nennt die übrigen in der Antwort (`unmapped`), statt über Verein und Namen zu raten. Mannschaften, die selbst weiterspielen, werden gezählt (`same_team`). Die Kopie merkt sich ihre Quelllizenz (`copied_from_license_id`), damit Fristen am ursprünglichen Antrag hängen (#1062).
@@ -183,8 +173,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
 - Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
 - Lizenzantrag (#891): Mitgliedschaft und Antragssperre werden vor den GF-Grenzen und der Kopie in einer Fortführung geprüft; die Absage nennt so keine Lizenzen fremder Personen mehr. Die für eine Kombination zuständige SBK bearbeitet die Erst-/Zweitlizenz auch an der Partnerlizenz im anderen Spielbetrieb.
+
+## [2.16.0] - 2026-12-29
+
+### Neu
+
+- „Team-Feedback: einzeln“ lässt sich nach Liga, abgebender Mannschaft und genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
+- **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels im FD-Spielbetrieb 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel. Spiele der Landesverbände sind nicht betroffen.
+
+### Behoben
+
+- „Team-Feedback: einzeln“: Die Notenschwelle lässt sich über die ganze Skala von 1 bis 10 einstellen statt nur bis 6, und in schmalen Auswahlfeldern verdeckt der Pfeil den Text nicht mehr.
+- Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
+- Livestream-Wächter: Sendet ein Ausrichter im Pokal zwei Partien nacheinander über denselben Streamschlüssel, gibt die erste Übertragung den Schlüssel jetzt frei, wenn für die weiteren Partien eine Übertragung angelegt ist. Bisher galt das als mehrdeutig, weil jede Pokalpartie einen eigenen Spieltag hat; die automatische Übergabe fiel aus und wurde alle fünf Minuten gemeldet.
+- Livestream-Wächter: Fehlt bei offenem Spielbericht kurz das Signal, während die nächste Partie bald beginnt, wird die laufende Übertragung nicht mehr sofort beendet, sondern erst nach 15 Minuten ohne Signal.
+- Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“, und „die nächste Partie beginnt gleich“ wird erst ab 15 Minuten vor dem Anwurf gemeldet. Beginnen zwei Partien über denselben Schlüssel zur selben Zeit, wird das gemeldet und nichts beendet.
+- Livestream-Wächter: Läuft eine Partie über die Übertragung einer späteren Partie, nennt die Meldung jetzt beide und fragt nach der falsch gestarteten Übertragung.
+
+### Verbessert
+
 - Staging bekommt keine Klarnamen mehr: Neuer Task `staging:pseudonymize`, den der Staging-Refresh direkt nach dem Restore ausführt. Ersetzt werden Nachnamen (überall gleich, auch im Spielbericht-Schnappschuss, in den Schiri-, Zeitnehmer- und Trainerfeldern, in Korrekturanträgen und in den Trefferhinweisen der Kursanmeldung), Tag und Monat der Geburtsdaten (das Jahr bleibt), Mailadressen außer denen der Benutzerkonten (`vorname.ersatzname.kürzel@staging.saisonmanager.de`), Schiri-Straßen und Hausnummern, Telefonnummern, IP-Adressen und Freitexte, auch Freitext-Gründe in der Lizenzhistorie und freie Antworten bei Kursanmeldungen. Feste Gründe, die der Code auswertet, bleiben. `versions`, `email_logs` und `stream_credentials` werden geleert. Danach rechnet der Task eine Stichprobe nach (Spieler, Schiris, Kursanmeldungen, Spielberichte) und bricht bei jeder Abweichung ab. Läuft nur gegen die Staging-DB.
 - Dateien auf Staging: `staging:storage_keep_list` nennt die Logos, Banner und Vorlagen, die echt kopiert werden; `staging:storage_placeholders` ersetzt alle anderen Dateien (Lizenzdokumente, Scans, Protestunterlagen, Berichte) durch kleine Platzhalter mit neutralem Dateinamen. Anzahl und Prüfstatus bleiben gleich.
+- Abhängigkeiten aktualisiert, darunter Sicherheitsfixes in `rack` 3.2.9 und `websocket-driver` 0.9.2; dazu `websocket-extensions` 0.3.0, `addressable` 2.10.0 und `public_suffix` 7.1.0.
 
 ## [2.15.0] - 2026-12-14
 
