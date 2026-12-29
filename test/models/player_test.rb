@@ -840,6 +840,136 @@ class PlayerTest < ActiveSupport::TestCase
     assert_includes status_ids, License::APPROVED
   end
 
+  # Fund 30 (Staging-Test 28.12.2026): Ein jüngerer „beantragt“-Eintrag der
+  # Dublette stufte die erteilte Lizenz des Masters zurück.
+  test 'merge_into! laesst die erteilte Lizenz des Masters erteilt, juengerer Antrag der Dublette wird abgelegt' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::REQUESTED, created_at: 1.day.ago.iso8601 }])
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+
+    assert_equal License::APPROVED, License.current_status_id(license)
+    assert_equal([License::APPROVED], license['history'].map { |h| h['license_status_id'] })
+    assert_equal([License::REQUESTED], license['merge_dropped_history'].map { |h| h['license_status_id'] })
+  end
+
+  test 'merge_into! laesst die erteilte Lizenz der Dublette erteilt, juengerer Antrag des Masters wird abgelegt' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::REQUESTED, created_at: 1.day.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+
+    assert_equal License::APPROVED, License.current_status_id(license)
+    assert_equal([License::REQUESTED], license['merge_dropped_history'].map { |h| h['license_status_id'] })
+  end
+
+  test 'merge_into! uebernimmt kein Express-Kennzeichen der abgelegten Seite' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::REQUESTED, created_at: 1.day.ago.iso8601 }])
+    secondary.update_column(:licenses, secondary.licenses.map { |l| l.merge('express' => true) })
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+    assert_not license['express'], 'der nie erteilte Expressantrag kostet keinen Zuschlag'
+
+    other_team = create(:team, league:)
+    master2 = create(:player, with_licenses: [{ team: other_team, status: License::REQUESTED,
+                                                created_at: 1.day.ago.iso8601 }])
+    master2.update_column(:licenses, master2.licenses.map { |l| l.merge('express' => true) })
+    secondary2 = create(:player, with_licenses: [{ team: other_team, status: License::APPROVED,
+                                                   created_at: 3.days.ago.iso8601 }])
+    secondary2.merge_into!(master2, user.id)
+    license2 = master2.reload.licenses.find { |l| l['team_id'] == other_team.id }
+    assert_not license2['express']
+  end
+
+  # Review zu Fund 30 (29.12.2026)
+  test 'merge_into! verkraftet eine Lizenz ohne Verlauf' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+    master = create(:player, with_licenses: [{ team: }])
+    master.update_column(:licenses, master.licenses.map { |l| l.merge('history' => []) })
+    secondary = create(:player, with_licenses: [{ team:, status: License::DENIED }])
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+    assert_equal License::DENIED, License.current_status_id(license)
+    assert_nil license['merge_dropped_history']
+  end
+
+  test 'merge_into! kuerzt nicht, wenn die beantragte Seite schon einmal erteilt war' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 10.days.ago.iso8601 }])
+    secondary.update_column(:licenses, secondary.licenses.map do |l|
+      l.merge('history' => l['history'] + [{ 'license_status_id' => License::REQUESTED,
+                                             'created_at' => 1.day.ago.iso8601 }])
+    end)
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+    assert_equal License::REQUESTED, License.current_status_id(license), 'wie bisher: zurückgesetzt bleibt zurückgesetzt'
+    assert_nil license['merge_dropped_history']
+  end
+
+  test 'merge_into! laesst Sperrstempel der beantragten Seite im Verlauf' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 5.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::REQUESTED, created_at: 3.days.ago.iso8601 }])
+    stamp = { 'license_status_id' => License::SUSPENDED, 'created_at' => 1.day.ago.iso8601 }
+    secondary.update_column(:licenses, secondary.licenses.map { |l| l.merge('history' => l['history'] + [stamp]) })
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+    assert_equal([License::APPROVED, License::SUSPENDED], license['history'].map { |h| h['license_status_id'] })
+    assert_equal([License::REQUESTED], license['merge_dropped_history'].map { |h| h['license_status_id'] })
+  end
+
+  test '_merge_licenses legt keinen Eintrag doppelt in merge_dropped_history ab' do
+    team_id = 4711
+    late = { 'license_status_id' => License::REQUESTED, 'created_at' => 1.day.ago.iso8601 }
+    master = { 'id' => 'm', 'team_id' => team_id, 'season_id' => '18', 'merge_dropped_history' => [late],
+               'history' => [{ 'license_status_id' => License::APPROVED, 'created_at' => 3.days.ago.iso8601 }] }
+    secondary = { 'id' => 's', 'team_id' => team_id, 'season_id' => '18', 'history' => [late] }
+
+    merged = Player.new.send(:_merge_licenses, [secondary], [master]).sole
+    assert_equal 1, merged['merge_dropped_history'].size
+  end
+
+  test 'merge_into! fuehrt zwei erteilte Lizenzen ohne Ablage zusammen' do
+    league = create(:league, :current_season)
+    team   = create(:team, league:)
+    user   = create(:user)
+
+    master = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 3.days.ago.iso8601 }])
+    secondary = create(:player, with_licenses: [{ team:, status: License::APPROVED, created_at: 1.day.ago.iso8601 }])
+
+    secondary.merge_into!(master, user.id)
+    license = master.reload.licenses.find { |l| l['team_id'] == team.id }
+
+    assert_equal 2, license['history'].size
+    assert_nil license['merge_dropped_history']
+  end
+
   test 'merge_into! haelt Lizenzen unterschiedlicher Saisons desselben Teams getrennt' do
     league = create(:league, :current_season)
     team   = create(:team, league:)

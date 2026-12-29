@@ -134,8 +134,15 @@ module GfLicenseWithdrawals
     license = index && licenses[index]
     return 'Lizenz nicht gefunden.' unless license
 
+    license_change_blocked_reason(assignment.player.id, license, free_of_charge) ||
+      assignment.transition_blocked_reason(license, params[:license_status_id].to_i)
+  end
+
+  # Regeln je Zielstatus (License.change_blocked_reason) und Grund-Pflicht beim
+  # Ablehnen eines Zweitlizenz-Antrags (Fund 10). Absagetext oder nil.
+  def license_change_blocked_reason(player_id, license, free_of_charge)
     target = params[:license_status_id].to_i
-    License.change_blocked_reason(license, target, params[:reason], free_of_charge:) ||
-      assignment.transition_blocked_reason(license, target)
+    gf_denial_reason_refusal(player_id, license, target, params[:reason]) ||
+      License.change_blocked_reason(license, target, params[:reason], free_of_charge:)
   end
 end

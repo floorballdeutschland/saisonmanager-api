@@ -111,12 +111,18 @@ class GfRoleCorrection
   def events(season_id, female)
     events = GfLicensePair.competition_events(player.id, season_id, female).includes(:gf_license_pair).to_a
     users = User.where(id: events.flat_map { |e| [e.created_by, e.reclassified_by] }.compact.uniq).index_by(&:id)
-    ops = GameOperation.where(id: events.filter_map(&:game_operation_id).uniq).index_by(&:id)
+    op_ids = events.flat_map { |e| [e.game_operation_id] + request_game_operation_ids(e) }.compact.uniq
+    ops = GameOperation.where(id: op_ids).index_by(&:id)
+    op_name = ->(id) { ops[id]&.short_name.presence || ops[id]&.name }
     events.sort_by { |e| [e.effective_at, e.id] }.reverse.map do |e|
       {
         entry_id: e.entry_id, kind: e.kind, at: e.effective_at&.iso8601, reason: e.reason,
         by: user_label(users[e.created_by]),
-        game_operation: ops[e.game_operation_id]&.short_name.presence || ops[e.game_operation_id]&.name,
+        game_operation: op_name.call(e.game_operation_id),
+        # Tausch per Antrag im SM (#1063) mit den SBKs der Zustimmungen (Fund 24);
+        # eine Zuordnung aus einem erteilten Zweitlizenz-Antrag ist kein Tausch.
+        via_request: e.kind == 'swap' && e.data.is_a?(Hash) && e.data['gf_license_request_id'].present?,
+        request_game_operations: request_game_operation_ids(e).filter_map { |id| op_name.call(id) },
         erst_license_id: e.erst_license_id, zweit_license_id: e.zweit_license_id,
         reclassified_as: e.reclassified_as, reclassified_reason: e.reclassified_reason,
         reclassified_at: e.reclassified_at&.iso8601, reclassified_by: user_label(users[e.reclassified_by]),
@@ -128,6 +134,11 @@ class GfRoleCorrection
   # --- intern -------------------------------------------------------------------
 
   private
+
+  def request_game_operation_ids(event)
+    data = event.data
+    data.is_a?(Hash) ? Array(data['game_operation_ids']).map(&:to_i) : []
+  end
 
   def license_id(license)
     Player.license_entry_id(license)

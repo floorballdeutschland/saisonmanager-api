@@ -1,7 +1,7 @@
 # Zweitlizenz- und Tauschanträge für Vereine (VM/TM) und das Kontingent auf der
 # Teamseite (#1063).
 class GfLicenseRequestsController < ApplicationController
-  include LicenseAccessScope
+  include GfRequestClubFlags
 
   # Schalter aus: Neue Anträge entstehen nicht mehr, offene laufen weiter
   # (Liste, Zustimmungen, Rückzug, Upload; Festlegung 23.12.2026).
@@ -11,9 +11,7 @@ class GfLicenseRequestsController < ApplicationController
   # Eigene Anträge (antragstellender Verein bzw. Mannschaft) und Zustimmungen,
   # die beim eigenen Verein ausstehen.
   def index
-    requests = GfLicenseRequest.includes(:consents, :player).where(season_id: Setting.current_season_id.to_i..)
-    requests = requests.where(status: GfLicenseRequest::OPEN_STATUSES) unless params[:all] == 'true'
-    visible = requests.order(created_at: :desc).select { |r| visible?(r) }
+    visible = gf_requests_scope.select { |r| visible?(r) }
     render json: visible.map { |r| request_json(r) }
   end
 
@@ -38,6 +36,12 @@ class GfLicenseRequestsController < ApplicationController
     end
 
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    # Erneut beantragen einer Kopie, einer Ausnahme-Lizenz oder einer Lizenz
+    # aus vergangener Saison: Das Wiedereinstellen legt dort weder einen Antrag
+    # an noch sagt es ab, also auch keine Sperre hier (Review 29.12.2026).
+    reopened = player.license_by_id(params[:license_id]) if params[:license_id].present?
+    return render json: { second_license: false } if reopened && flow.rules_exempt?(reopened)
+
     result = flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
     # Erneut beantragen (`license_id`): Hängt schon ein Antrag an der Lizenz,
     # entsteht kein neuer; die Seite fragt dann nicht nach.
@@ -198,10 +202,6 @@ class GfLicenseRequestsController < ApplicationController
     @ph ||= current_user.permission_hash
   end
 
-  def club_side?(team)
-    gf_club_side?(ph, team)
-  end
-
   def strict_given
     case params[:given]
     when true, 'true' then true
@@ -219,16 +219,6 @@ class GfLicenseRequestsController < ApplicationController
     return 'Die Datei ist größer als 10 MB.' if file.size > UPLOAD_MAX_BYTES
 
     nil
-  end
-
-  def document_viewer?(consent)
-    request = consent.gf_license_request
-    return true if ph[:admin].present? || requester?(request)
-
-    sbk = Array(ph[:sbk]).flatten.map(&:to_i)
-    return false if sbk.empty?
-
-    sbk.include?(0) || request_teams(request).any? { |t| sbk.include?(t.league&.game_operation_id.to_i) }
   end
 
   def require_enabled
@@ -260,29 +250,6 @@ class GfLicenseRequestsController < ApplicationController
     Team.where(id: [pair.erst_team_id, pair.zweit_team_id]).to_a
   end
 
-  def request_teams(request)
-    Team.where(id: [request.team_id, request.existing_team_id].compact).to_a
-  end
-
-  def requester?(request)
-    return true if ph[:admin].present?
-
-    team = Team.find_by(id: request.team_id)
-    requesting = request.swap? ? request_teams(request) : [team].compact
-    requesting.any? { |t| club_side?(t) && t.all_club_ids.include?(request.requesting_club_id) } ||
-      Array(ph[:vm]).include?(request.requesting_club_id)
-  end
-
-  # Hochladen nur ohne Adresse der Person (Admin ausgenommen); neu senden mit
-  # neuer Adresse geht immer, solange die Zustimmung offen ist.
-  def may_upload?(consent, request)
-    may_resend?(consent, request) && (consent.email.blank? || ph[:admin].present?)
-  end
-
-  def may_resend?(consent, request)
-    request.open? && consent.status == 'pending' && consent.party == 'person' && requester?(request)
-  end
-
   def club_consent_allowed?(consent)
     return true if ph[:admin].present?
     return true if Array(ph[:vm]).include?(consent.club_id)
@@ -299,16 +266,14 @@ class GfLicenseRequestsController < ApplicationController
     request.consents.any? { |c| %w[home_club other_club].include?(c.party) && club_consent_allowed?(c) }
   end
 
+  # Zustimmen/Ablehnen nur, solange der Antrag offen ist (Fund 14).
   def request_json(request)
-    request.as_summary_json.merge(
-      may_withdraw: request.open? && requester?(request),
+    request.as_summary_json.merge(club_request_flags(request)).merge(
       consents: request.consents.sort_by(&:id).map do |c|
         c.as_summary_json.merge(
-          may_decide: c.status == 'pending' && %w[home_club other_club].include?(c.party) && club_consent_allowed?(c),
-          may_upload: may_upload?(c, request),
-          may_resend: may_resend?(c, request),
-          may_download: c.document.attached? && document_viewer?(c)
-        )
+          may_decide: request.open? && c.status == 'pending' && %w[home_club other_club].include?(c.party) &&
+                      club_consent_allowed?(c)
+        ).merge(club_consent_flags(c, request))
       end
     )
   end

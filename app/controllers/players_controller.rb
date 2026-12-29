@@ -88,6 +88,8 @@ class PlayersController < ApplicationController
       resolve_club_actor_names!(hash)
       annotate_license_scopes!(hash)
       annotate_gf_flags!(hash, result)
+      annotate_licenses_free!(hash)
+      redact_gf_exceptions!(hash)
       # Ob DIESES Konto DIESES Profil deaktivieren darf. Aus derselben Quelle
       # wie die Prüfung beim Schreiben, denn die Rollenliste im Browser
       # (`player_deactivate`) kann die Frage nicht beantworten: Sie gilt global,
@@ -310,7 +312,7 @@ class PlayersController < ApplicationController
       if guardian_email && consent_league
         PlayerMailer.guardian_privacy_info(player, team, consent_league, guardian_email).deliver_later
       end
-      render json: { success: true }
+      render json: gf_license_request_response
     else
       # Erfolg ist bewusst `when :ok`, nicht der else-Zweig: Ein künftig
       # ergänztes Abbruch-Symbol ohne eigenen Zweig würde sonst als Erfolg
@@ -365,8 +367,7 @@ class PlayersController < ApplicationController
       free_refusal = gf_free_rejection_refusal(free_of_charge, player, license)
       return render json: { message: free_refusal }, status: :forbidden if free_refusal
 
-      blocked = License.change_blocked_reason(license, params[:license_status_id].to_i, params[:reason],
-                                              free_of_charge:)
+      blocked = license_change_blocked_reason(player.id, license, free_of_charge)
       return render json: { message: blocked }, status: :unprocessable_entity if blocked
 
       # Erst-/Zweitlizenz bei der Genehmigung (api#891): Pflicht, wenn die zweite
@@ -1459,12 +1460,15 @@ class PlayersController < ApplicationController
   # build_license_items kuenftig ergaenzt. Admin und SBK haben fuer die volle
   # Sicht admin/leagues/:id/licenses.
   def user_license_list(teams, today: Time.find_zone('Europe/Berlin').today)
+    ph = current_user.permission_hash
+    own = Team.where(id: teams.map { |t| t[:id] }).select { |t| gf_club_side?(ph, t) }.to_set(&:id)
     teams.map do |team|
-      team.merge(players: team[:players].map { |player| user_license_list_player(player, today) })
+      own_side = own.include?(team[:id])
+      team.merge(players: team[:players].map { |player| user_license_list_player(player, today, own_side:) })
     end
   end
 
-  def user_license_list_player(player, today)
+  def user_license_list_player(player, today, own_side: false)
     team_license = player.fetch(:team_license)
     {
       id: player[:id],
@@ -1472,13 +1476,18 @@ class PlayersController < ApplicationController
       last_name: player[:last_name],
       adult_on: adult_on(player[:birthdate], today),
       team_license: {
-        license: { gf_role: team_license[:license]['gf_role'] },
+        license: { gf_role: team_license[:license]['gf_role'],
+                   gf_exception: user_license_gf_exception(team_license[:license], own_side) },
         last_status_id: team_license[:last_status_id],
         last_status_code: team_license[:last_status_code],
         approved_at: team_license[:approved_at],
         requested_at: team_license[:requested_at],
         released_at: team_license[:released_at],
-        suspension: team_license[:suspension]&.slice(:scope_summary, :valid_until, :games_total, :remaining_games)
+        suspension: team_license[:suspension]&.slice(:scope_summary, :valid_until, :games_total, :remaining_games),
+        # Spielberechtigung (§ 6.8, api#892) und Overage-Regel: beides zeigt die
+        # öffentliche Lizenzliste schon, der Verein braucht es erst recht.
+        playability: team_license[:playability],
+        female_overage: team_license[:female_overage]
       }
     }
   end

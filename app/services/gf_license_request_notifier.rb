@@ -12,12 +12,14 @@ class GfLicenseRequestNotifier
     request.consents.each { |consent| ask(consent) unless consent.party == 'game_operation' }
     ask_sbks(request)
     express_ready(request)
+    ready_for_decision(request)
   end
 
   def self.after_consent(request)
     if request.open?
       ask_sbks(request)
       express_ready(request)
+      ready_for_decision(request)
     else
       closed(request)
     end
@@ -62,8 +64,34 @@ class GfLicenseRequestNotifier
     express_ready(request, converted: true)
   end
 
+  # Zweitlizenz-Antrag mit allen Zustimmungen: Die SBK, die die neue Lizenz
+  # erteilt, erfährt einmal, dass er bei ihr liegt (Fund 17, Staging-Test
+  # 28.12.2026). Merker `ready_notified`. Ging eben schon die Express-Mail an
+  # dieselbe Adresse, genügt die.
+  def self.ready_for_decision(request)
+    return unless request.second_license? && request.status == 'ready' && !request.data['ready_notified']
+
+    recipient = decision_sbk_email(request)
+    return if recipient.blank?
+
+    express_league = request.data['express_notified'] && League.find_by(id: request.data['express_league_id'])
+    unless express_league&.state_association&.effective_sbk_email == recipient
+      GfLicenseRequestMailer.ready_for_decision(request, recipient).deliver_later
+    end
+    request.update_columns(data: request.data.merge('ready_notified' => true))
+  end
+
+  # SBK des Spielbetriebs der neuen Lizenz (Liga der Hauptrunde).
+  def self.decision_sbk_email(request)
+    request.team&.main_round_league&.state_association&.effective_sbk_email.presence
+  end
+
+  # Abschluss an den antragstellenden Verein; bei Erteilung bzw. Tausch an alle
+  # beteiligten Vereine (Fund 9, Staging-Test 28.12.2026): Auch Stammverein und
+  # Verein der anderen Lizenz müssen von der neuen Zuordnung erfahren.
   def self.closed(request)
-    to = Array(Club.find_by(id: request.requesting_club_id)&.notification_emails).compact_blank
+    club_ids = request.status == 'approved' ? request.involved_club_ids : [request.requesting_club_id]
+    to = Club.where(id: club_ids.compact).flat_map { |club| Array(club.notification_emails) }.compact_blank.uniq
     GfLicenseRequestMailer.request_closed(request, to).deliver_later if to.any?
   end
 

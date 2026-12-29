@@ -15,6 +15,16 @@ class GfLicenseRequestFlow
     ph[:admin].present?
   end
 
+  # Kopien, Ausnahmen der FD-Administration und vergangene Saisons: Dort gelten
+  # die GF-Regeln nicht (wie GfRoleAssignment#competition_context). Beim
+  # erneuten Beantragen entsteht weder ein Antrag noch eine Absage.
+  def rules_exempt?(license)
+    return false unless license.is_a?(Hash)
+    return true if player.gf_copy?(license) || player.gf_exception?(license)
+
+    license['season_id'].blank? || license['season_id'].to_i < Setting.current_season_id.to_i
+  end
+
   # --- Zweitlizenz-Antrag ------------------------------------------------------
 
   # Wettbewerb einer Mannschaft als [season_id, female] oder nil.
@@ -41,19 +51,41 @@ class GfLicenseRequestFlow
     return { second_license: false } unless existing
 
     existing_team = player.gf_team_of(existing)
+    third = third_license_reason(team, season_id)
     {
       second_license: true,
+      # Dritte GF-Lizenz (Fund 27): kein Zweitlizenz-Antrag, auch keine
+      # Übersteuerung; die Ausnahme erteilt der Admin beim Erteilen.
+      third_license: third.present?,
+      # Adresse der Person bzw. der Erziehungsberechtigten hinterlegt (Fund 3);
+      # die Kontaktadresse eines beteiligten Vereins zählt nicht.
+      person_email_on_file: person_email(guardian_email, consent_club_ids(team, existing_team)).present?,
       existing: { license_id: Player.license_entry_id(existing), team_id: existing_team&.id,
                   team_name: existing_team&.name, league_name: existing_team&.league&.name,
                   status_id: player.gf_base_status(existing),
                   status: License::NAMES[player.gf_base_status(existing)] },
-      blocked: blocked_reasons(team, existing, season_id),
+      blocked: third ? [third] : blocked_reasons(team, existing, season_id),
       consents: planned_consents(team, existing_team, guardian_email).map { |c| GfLicenseConsent.new(c).label },
       open_requests: open_requests_hint(team, existing_team, season_id),
       deadline: Setting.deadline_in_season('second_license_request_end', season_id)&.iso8601,
       # Der Admin darf die Sperren mit Begründung übergehen (`gf_override_reason`).
-      override_allowed: admin?
+      override_allowed: admin? && third.nil?
     }
+  end
+
+  # Hat die Person im Wettbewerb an anderen Teams schon zwei erteilte
+  # GF-Lizenzen, ist die neue eine dritte (Fund 27): kein Zweitlizenz-Antrag.
+  # Absagetext oder nil.
+  def third_license_reason(team, season_id)
+    key = self.class.competition_key(team, season_id)
+    return nil unless key
+
+    approved = player.gf_league_licenses(*key).reject { |l| l['team_id'].to_i == team.id }
+    return nil if approved.size < 2
+
+    names = approved.first(2).map { |l| player.gf_team_of(l)&.name || '?' }
+    "Die Person hat bereits zwei erteilte GF-Lizenzen (#{names.join(' / ')}). Eine weitere ist nicht zulässig; " \
+      'eine Ausnahme erteilt nur die FD-Administration.'
   end
 
   # `measured_on`: Tag, an dem die Frist gemessen wird (Vorgabe heute; beim
@@ -72,12 +104,12 @@ class GfLicenseRequestFlow
 
   # Frist für Zweitlizenz-Anträge (§ 6.5), gemessen am Tag `measured_on`
   # (Vorgabe heute). Absagetext oder nil.
+  # Die Fundstelle nur einmal (Fund 13, Staging-Test 28.12.2026).
   def deadline_reason(season_id, measured_on: nil)
     deadline = Setting.deadline_in_season('second_license_request_end', season_id)
     return nil unless deadline && (measured_on || Setting.berlin_today) > deadline
 
-    "Die Frist für Zweitlizenz-Anträge ist abgelaufen (#{Setting.deadline_label('second_license_request_end')}, " \
-      '§ 6.5 LZO).'
+    "Die Frist für Zweitlizenz-Anträge ist am #{deadline.strftime('%d.%m.%Y')} abgelaufen (§ 6.5 LZO)."
   end
 
   def quota_reasons(team, existing_team, season_id)
@@ -97,7 +129,10 @@ class GfLicenseRequestFlow
   # Legt den Antrag an und markiert die neue Lizenz (im Speicher; der Aufrufer
   # speichert den Spieler). Gibt den Antrag zurück, nil, wenn im Wettbewerb
   # schon einer offen ist (eindeutiger Index).
-  def create_second_license_request!(license, team, existing, role, guardian_email: nil)
+  # `without_email`: Zustimmung der Person ohne Adresse, der Verein lädt sie
+  # hoch (Fund 3).
+  def create_second_license_request!(license, team, existing, role, guardian_email: nil, explicit_email: nil,
+                                     without_email: false)
     season_id, female = self.class.competition_key(team, license['season_id'] || license[:season_id])
     existing_team = player.gf_team_of(existing)
     request = create_unique_request(
@@ -108,10 +143,29 @@ class GfLicenseRequestFlow
     )
     return nil unless request
 
-    planned_consents(team, existing_team, guardian_email).each { |attrs| request.consents.create!(attrs) }
+    consents = planned_consents(team, existing_team, guardian_email, explicit_email:)
+    consents.find { |c| c[:party] == 'person' }&.store(:email, nil) if without_email
+    consents.each { |attrs| request.consents.create!(attrs) }
     request.refresh_status!
     license[GfLicenseRequest::LICENSE_KEY] = request.id
     request
+  end
+
+  # Adresse, an die die Anfrage an die Person ginge (Fund 3): angegebene
+  # Adresse, sonst die hinterlegte; die Kontaktadresse eines beteiligten
+  # Vereins nie. nil = keine Mail, der Verein lädt die Zustimmung hoch.
+  def planned_person_email(team, existing_team, guardian_email, explicit_email = nil)
+    person_email(guardian_email, consent_club_ids(team, existing_team), explicit: explicit_email)
+  end
+
+  # Angegebene Adresse der Person (Fund 3): Absagetext, wenn sie die
+  # Kontaktadresse eines beteiligten Vereins ist, sonst nil.
+  def person_email_refusal(explicit_email, team, existing_team)
+    email = explicit_email.to_s.strip.presence
+    return nil unless email && GfClubAddresses.new(consent_club_ids(team, existing_team)).contact?(email)
+
+    'Die angegebene Adresse ist eine Kontaktadresse des Vereins, nicht die der Person bzw. der ' \
+      'Erziehungsberechtigten. Bitte deren Adresse angeben oder die unterschriebene Zustimmung hochladen.'
   end
 
   # --- Tauschantrag ------------------------------------------------------------
@@ -317,8 +371,13 @@ class GfLicenseRequestFlow
       return nil
     end
 
-    pair.swap!(created_by: user&.id, game_operation_id: GfRoleAuthority.for_pair(pair)&.game_operation_id,
-               data: { 'gf_license_request_id' => request.id, 'requested_on' => request.created_at.to_date.iso8601 })
+    # Über den Antrag entscheiden die SBKs beider Spielbetriebe: am Ereignis
+    # kein einzelner zuständiger Spielbetrieb, sondern die der Zustimmungen
+    # (Fund 24, Staging-Test 28.12.2026; vorher stand dort „FD“).
+    go_ids = request.consents.select { |c| c.party == 'game_operation' }.filter_map(&:game_operation_id).uniq
+    pair.swap!(created_by: user&.id, game_operation_id: nil,
+               data: { 'gf_license_request_id' => request.id, 'requested_on' => request.created_at.to_date.iso8601,
+                       'game_operation_ids' => go_ids })
     player.apply_gf_pair_roles(pair, user&.id, source: 'swap')
     return player.errors.full_messages.to_sentence.presence || 'Speichern fehlgeschlagen.' unless player.save
 
@@ -338,11 +397,11 @@ class GfLicenseRequestFlow
 
   # Zustimmungen ohne doppelte: Der antragstellende Verein (alle Vereine seiner
   # Mannschaft, auch einer SG) stimmt mit dem Antrag zu.
-  def planned_consents(team, other_team, guardian_email, sbk_for_both: false)
+  def planned_consents(team, other_team, guardian_email, sbk_for_both: false, explicit_email: nil)
     done = team.all_club_ids.dup
     home = player.home_club(Date.current)
-    club_ids = done + Array(other_team&.all_club_ids) + [home&.id]
-    list = [{ party: 'person', email: person_email(guardian_email, club_ids) }]
+    list = [{ party: 'person', email: person_email(guardian_email, consent_club_ids(team, other_team),
+                                                   explicit: explicit_email) }]
     if home && done.exclude?(home.id)
       list << { party: 'home_club', club_id: home.id }
       done << home.id
@@ -367,11 +426,20 @@ class GfLicenseRequestFlow
     player.birthdate.present? && player.birthdate > 18.years.ago.to_date
   end
 
-  def person_email(guardian_email, club_ids = [])
-    email = (minor? ? guardian_email.presence || guardian_email_on_file : player.email).to_s.strip.presence
+  # `explicit`: beim Antrag angegebene Adresse der Person bzw. der
+  # Erziehungsberechtigten (Fund 3), vor der hinterlegten.
+  def person_email(guardian_email, club_ids = [], explicit: nil)
+    email = explicit.to_s.strip.presence ||
+            (minor? ? guardian_email.presence || guardian_email_on_file : player.email).to_s.strip.presence
     return nil if email && GfClubAddresses.new(club_ids).contact?(email)
 
     email
+  end
+
+  # Vereine, deren Kontaktadressen nicht als Adresse der Person gelten: beide
+  # Mannschaften (mit SG-Partnern) und der Stammverein.
+  def consent_club_ids(team, other_team)
+    team.all_club_ids + Array(other_team&.all_club_ids) + [player.home_club(Date.current)&.id]
   end
 
   def guardian_email_on_file

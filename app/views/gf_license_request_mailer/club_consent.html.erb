@@ -2,7 +2,7 @@
 
 <p>
   Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> wurde ein <%= @kind_label %> gestellt.
-  Euer Verein (<%= @consent.club&.name %>) muss zustimmen (<%= @consent.label %>).
+  Euer Verein (<%= @consent.club&.name %>) muss als <%= GfLicenseConsent::PARTY_LABELS[@consent.party] %> zustimmen.
 </p>
 
 <ul>
@@ -12,7 +12,7 @@
   <% end %>
 </ul>
 
-<p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“.</p>
+<p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.</p>
 
 <p>
   Das Saisonmanager-Team<br>

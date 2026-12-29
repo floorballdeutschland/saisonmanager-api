@@ -3,7 +3,7 @@
 <p>
   Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> bestehen im
   Großfeld-Erwachsenenbereich <%= @anomaly_text %>. Der Saisonmanager ändert daran nichts
-  automatisch; bitte legen Sie die Zuordnung im Spielerprofil fest.
+  automatisch; bitte legt die Zuordnung im <a href="<%= @profile_url %>">Spielerprofil</a> fest.
 </p>
 
 <% if @teams.any? %>

@@ -962,11 +962,26 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' }
       ]
     },
+    'GfLicenseRequestMailer#ready_for_decision' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'ready_for_decision',
+      description: 'Zweitlizenz-Antrag (#1063): An die SBK, die die neue Lizenz erteilt, sobald alle ' \
+                   'Zustimmungen vorliegen (einmal je Antrag; entfällt, wenn die Express-Mail schon an ' \
+                   'dieselbe Adresse ging).',
+      default_subject: '{{kind}} bereit zur Entscheidung: {{player_name}} ({{team_name}})',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“' },
+        { key: 'team_name', description: 'Mannschaft der neuen Lizenz' }
+      ]
+    },
     'GfLicenseRequestMailer#request_closed' => {
       mailer_class: 'GfLicenseRequestMailer',
       action_name: 'request_closed',
       description: 'Zweitlizenz-/Tauschantrag (#1063): An den antragstellenden Verein, wenn der Antrag ' \
-                   'endet (erteilt, abgelehnt, zurückgezogen, getauscht).',
+                   'endet (abgelehnt, zurückgezogen); bei Erteilung bzw. Tausch an alle beteiligten Vereine.',
       default_subject: '{{kind}} {{status}}: {{player_name}}',
       default_from: nil,
       default_reply_to: nil,

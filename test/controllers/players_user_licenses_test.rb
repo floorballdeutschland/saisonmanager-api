@@ -49,8 +49,9 @@ class PlayersUserLicensesTest < ActionDispatch::IntegrationTest
     players.each do |p|
       assert_empty p.keys - ALLOWED_PLAYER_KEYS, "unerwartete Felder: #{p.keys - ALLOWED_PLAYER_KEYS}"
       assert_empty p['team_license'].keys - %w[license last_status_id last_status_code
-                                               approved_at requested_at released_at suspension]
-      assert_equal ['gf_role'], p['team_license']['license'].keys
+                                               approved_at requested_at released_at suspension
+                                               playability female_overage]
+      assert_equal %w[gf_role gf_exception], p['team_license']['license'].keys
     end
 
     body = response.body
@@ -164,5 +165,51 @@ class PlayersUserLicensesTest < ActionDispatch::IntegrationTest
     login_as(create(:user, :vm, club_id: create(:club).id))
     get "/api/v2/user/leagues/#{@league.id}/licenses.json"
     assert_response :forbidden
+  end
+
+  # Fund 4 (Staging-Test 28.12.2026): Der Hinweis „noch nicht spielberechtigt“
+  # fehlte in der Vereinsliste, die öffentliche Liste zeigte ihn.
+  test 'Vereinsliste liefert die Spielberechtigung und die Ausnahme der Lizenz' do
+    license = @minor.licenses.first
+    license[GfLicenseRequest::LICENSE_KEY] = 4711
+    @minor.update_column(:licenses, [license])
+    adult_license = @adult.licenses.first
+    adult_license['gf_exception'] = { 'reason' => 'Geduldeter Fall', 'created_by' => 1,
+                                      'created_at' => '2026-11-01T10:00:00+01:00',
+                                      'until_season_id' => adult_license['season_id'] }
+    @adult.update_column(:licenses, [adult_license])
+
+    travel_to Time.zone.parse('2026-11-13 12:00') do
+      login_as(@vm)
+      get "/api/v2/user/leagues/#{@league.id}/licenses.json"
+    end
+    assert_response :success
+
+    by_id = players_of(JSON.parse(response.body), @other_team).index_by { |p| p['id'] }
+    assert_equal 'gf_second_license_pending', by_id.fetch(@minor.id)['team_license']['playability']['code']
+    assert_nil by_id.fetch(@adult.id)['team_license']['playability']
+    assert_equal false, by_id.fetch(@adult.id)['team_license']['female_overage']
+    # Fremder Verein: nur das Datum, keine Begründung (api#906).
+    assert_equal({ 'created_at' => '2026-11-01T10:00:00+01:00' },
+                 by_id.fetch(@adult.id)['team_license']['license']['gf_exception'])
+    assert_nil by_id.fetch(@minor.id)['team_license']['license']['gf_exception']
+  end
+
+  test 'Begründung der Ausnahme nur für die eigene Vereinsseite' do
+    adult_license = @adult.licenses.first
+    adult_license['gf_exception'] = { 'reason' => 'Geduldeter Fall', 'created_by' => 1,
+                                      'created_at' => '2026-11-01T10:00:00+01:00',
+                                      'until_season_id' => adult_license['season_id'] }
+    @adult.update_column(:licenses, [adult_license])
+    other_vm = create(:user, :vm, club_id: @other_club.id)
+
+    travel_to Time.zone.parse('2026-11-13 12:00') do
+      login_as(other_vm)
+      get "/api/v2/user/leagues/#{@league.id}/licenses.json"
+    end
+    assert_response :success
+    exception = players_of(JSON.parse(response.body), @other_team)
+                .find { |p| p['id'] == @adult.id }['team_license']['license']['gf_exception']
+    assert_equal({ 'reason' => 'Geduldeter Fall', 'created_at' => '2026-11-01T10:00:00+01:00' }, exception)
   end
 end

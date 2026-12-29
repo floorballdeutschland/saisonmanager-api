@@ -17,6 +17,9 @@ module PlayerGfLicenseRequests
     before_save :sync_gf_license_requests, if: :sync_gf_license_requests?
   end
 
+  # Grund am Antrag, wenn die neue Lizenz nicht mehr am Profil steht.
+  LICENSE_GONE_REASON = 'Die beantragte Lizenz ist entfernt worden.'.freeze
+
   private
 
   def sync_gf_license_requests?
@@ -62,13 +65,19 @@ module PlayerGfLicenseRequests
   # Antrag (GfSecondLicenseRequests#gf_withdraw_via_request). Express wie beim
   # Abschluss über den Antrag
   # (GfLicenseRequestFlow#waive_unsent_express!).
+  #
+  # Entscheider und Grund kommen aus dem jüngsten Verlaufseintrag der Lizenz
+  # (Fund 16, Staging-Test 28.12.2026); sonst stand der Antrag ohne beides da.
   def close_with_new_license(request, new_license, new_status)
     if new_license
       new_license.delete(GfLicenseRequest::LICENSE_KEY)
       waive_unsent_express_on_list(request, new_license)
     end
+    entry = new_license && LicenseEffectiveStatus.current_entry(new_license)
     request.update_columns(status: new_status == License::WITHDRAWN ? 'withdrawn' : 'rejected',
-                           decided_at: Time.current, updated_at: Time.current)
+                           decided_at: Time.current, updated_at: Time.current,
+                           decided_by: entry&.dig('created_by').presence&.to_i,
+                           decision_reason: entry ? entry['reason'].presence : LICENSE_GONE_REASON)
     request.void_links!
     GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.closed(request.reload) }
   end

@@ -42,9 +42,9 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     player.reload.licenses.find { |l| l['team_id'].to_i == team.id }
   end
 
-  def request_second(player, team = @team_b, role: 'zweitlizenz')
+  def request_second(player, team = @team_b, role: 'zweitlizenz', **extra)
     post "/api/v2/user/players/#{player.id}/request_license",
-         params: { team_id: team.id, gf_requested_role: role }.compact, as: :json
+         params: { team_id: team.id, gf_requested_role: role }.merge(extra).compact, as: :json
   end
 
   def approve(player, team)
@@ -419,7 +419,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
   test 'ohne Mail-Adresse: Verein lädt die Zustimmung der Person hoch; Admin bricht ab' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player)
+    request_second(player, gf_person_consent_upload: true)
     request = GfLicenseRequest.sole
     person = request.consents.find_by(party: 'person')
     assert_nil person.email
@@ -494,7 +494,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
   test 'Tausch, Rückzug und Upload nur durch den Verein, nicht durch die SBK' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player)
+    request_second(player, gf_person_consent_upload: true)
     request = GfLicenseRequest.sole
     person = request.consents.find_by(party: 'person')
 
@@ -514,7 +514,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     without = member(email: nil)
     login_as(@vm_b)
     request_second(with_mail)
-    request_second(without)
+    request_second(without, gf_person_consent_upload: true)
     mail_request, upload_request = GfLicenseRequest.order(:id).to_a
     pdf = -> { Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4'), 'application/pdf', original_filename: 'z.pdf') }
 
@@ -736,7 +736,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
   test 'Verein sendet die Anfrage an die Person an eine neue Adresse; dann kein Upload' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player)
+    request_second(player, gf_person_consent_upload: true)
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     get '/api/v2/user/gf_license_requests'
     row = response.parsed_body.first['consents'].find { |c| c['id'] == person.id }
@@ -791,7 +791,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     @vm_b.update!(email: 'eltern-und-vm@example.org')
     player = member(email: 'Info@verein-b.example.org')
     login_as(@vm_b)
-    request_second(player)
+    request_second(player, gf_person_consent_upload: true)
     assert_response :success
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     assert_nil person.email, 'ohne Adresse lädt der Verein die Zustimmung hoch'
@@ -899,7 +899,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
   test 'Upload: scheitert die Entscheidung, hängt keine Datei an der Zustimmung' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player)
+    request_second(player, gf_person_consent_upload: true)
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4 test'), 'application/pdf', original_filename: 'z.pdf')
     GfLicenseRequestFlow.class_eval do
@@ -1215,6 +1215,75 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_not_equal License::WITHDRAWN, License.current_status_id(merged)
     assert_not License.free_rejection?(merged)
     assert_nil merged[GfLicenseRequest::LICENSE_KEY], 'kein Verweis auf den beendeten Antrag'
+    dup_request = GfLicenseRequest.find_by(player_id: master.id, team_id: @team_b.id)
+    assert_equal 'Die Lizenz war bereits erteilt (Zusammenführung).', dup_request.decision_reason,
+                 'vor dem Umhängen geschlossen, nicht als „Profile zusammengeführt“'
+  end
+
+  # Fund 30 (Staging-Test 28.12.2026): Die erteilte Lizenz des Masters fiel
+  # durch den jüngeren Antrag der Dublette auf „beantragt“ zurück.
+  test 'Zusammenführen: erteilte Lizenz des Masters bleibt erteilt, Antrag der Dublette endet' do
+    master = member
+    dup = member
+    master_b = { 'id' => SecureRandom.uuid, 'team_id' => @team_b.id, 'season_id' => '18',
+                 'history' => [{ 'license_status_id' => License::APPROVED, 'created_at' => 1.month.ago.iso8601 }] }
+    master.update_columns(licenses: master.licenses + [master_b])
+    login_as(@vm_b)
+    request_second(dup)
+    assert_response :success
+    dup_request = GfLicenseRequest.sole
+
+    dup.reload.merge_into!(master.reload, @admin.id)
+    merged = master.reload.licenses.find { |l| l['id'] == master_b['id'] }
+    assert_equal License::APPROVED, License.current_status_id(merged)
+    assert_nil merged[GfLicenseRequest::LICENSE_KEY]
+    assert_equal([License::REQUESTED], merged['merge_dropped_history'].map { |h| h['license_status_id'] })
+    dup_request.reload
+    assert_equal 'withdrawn', dup_request.status
+    assert_equal 'Die Lizenz war bereits erteilt (Zusammenführung).', dup_request.decision_reason
+    assert_equal master.id, dup_request.player_id
+    assert_nil GfPlayability.check(master, merged, @vl, @team_b)
+  end
+
+  # Review zu Fund 30 (29.12.2026): Lag der Antrag vor der Erteilung, blieb er
+  # offen und sein Verweis stand an der erteilten Lizenz.
+  test 'Zusammenführen: Antrag vor der Erteilung endet trotzdem, kein Verweis an der erteilten Lizenz' do
+    master = member
+    dup = member
+    login_as(@vm_b)
+    request_second(dup)
+    assert_response :success
+    dup_request = GfLicenseRequest.sole
+    master_b = { 'id' => SecureRandom.uuid, 'team_id' => @team_b.id, 'season_id' => '18',
+                 'history' => [{ 'license_status_id' => License::APPROVED, 'created_at' => 1.minute.from_now.iso8601 }] }
+    master.update_columns(licenses: master.licenses + [master_b])
+
+    dup.reload.merge_into!(master.reload, @admin.id)
+    merged = master.reload.licenses.find { |l| l['id'] == master_b['id'] }
+    assert_equal License::APPROVED, License.current_status_id(merged)
+    assert_nil merged[GfLicenseRequest::LICENSE_KEY]
+    assert_nil merged['merge_dropped_history'], 'nichts lag nach der Erteilung'
+    assert_equal 'withdrawn', dup_request.reload.status
+    assert_equal 'Die Lizenz war bereits erteilt (Zusammenführung).', dup_request.decision_reason
+  end
+
+  test 'Zusammenführen: erteilte Lizenz der Dublette schlägt den offenen Antrag des Masters' do
+    master = member
+    dup = member
+    dup_b = { 'id' => SecureRandom.uuid, 'team_id' => @team_b.id, 'season_id' => '18',
+              'history' => [{ 'license_status_id' => License::APPROVED, 'created_at' => 1.month.ago.iso8601 }] }
+    dup.update_columns(licenses: dup.licenses + [dup_b])
+    login_as(@vm_b)
+    request_second(master)
+    assert_response :success
+    master_request = GfLicenseRequest.sole
+
+    dup.reload.merge_into!(master.reload, @admin.id)
+    merged = lic(master, @team_b)
+    assert_equal License::APPROVED, License.current_status_id(merged)
+    assert_nil merged[GfLicenseRequest::LICENSE_KEY]
+    assert_equal 'withdrawn', master_request.reload.status
+    assert_equal 'Die Lizenz war bereits erteilt (Zusammenführung).', master_request.decision_reason
   end
 
   test 'Zusammenführen: Kopie folgt der Hauptrundenlizenz des Masters' do

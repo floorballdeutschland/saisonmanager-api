@@ -7,6 +7,7 @@
 # Begründung übergehen.
 module GfSecondLicenseRequests
   extend ActiveSupport::Concern
+  include GfPersonEmailParams
 
   # Absage im Lizenzantrag; rollt die Transaktion zurück und wird als 422
   # beantwortet.
@@ -37,24 +38,45 @@ module GfSecondLicenseRequests
     existing = flow.existing_license(team, league.season_id)
     return nil unless existing
 
+    # Dritte GF-Lizenz (Fund 27): Der Verein bekommt die Absage, der Admin
+    # stellt einen normalen Antrag ohne Zweitlizenz-Antrag; die Ausnahme
+    # begründet er beim Erteilen (GfRoleAssignment#on_approve).
+    third = flow.third_license_reason(team, league.season_id)
+    return ph[:admin].present? ? nil : third if third
+
     role = params[:gf_requested_role].presence
     unless PlayerGfRoles::GF_ROLES.include?(role)
       return 'Die Person hat im Wettbewerb bereits eine Ligalizenz. Bitte festlegen, ob die neue Lizenz ' \
              'Erst- oder Zweitlizenz sein soll.'
     end
 
-    address = flow.guardian_email_refusal(guardian_email, [team, player.gf_team_of(existing)])
+    existing_team = player.gf_team_of(existing)
+    address = flow.guardian_email_refusal(guardian_email, [team, existing_team])
     return address if address
 
     reasons = flow.blocked_reasons(team, existing, league.season_id)
     override = ph[:admin].present? && params[:gf_override_reason].present?
     return reasons.join(' ') if reasons.any? && !override
 
-    @gf_created_request = flow.create_second_license_request!(new_license, team, existing, role, guardian_email:)
+    address = gf_person_email_refusal(flow, team, existing_team, guardian_email)
+    return address if address
+
+    @gf_created_request = flow.create_second_license_request!(new_license, team, existing, role, guardian_email:,
+                                                              explicit_email: gf_person_email_param,
+                                                              without_email: gf_person_consent_upload?)
     return GF_OPEN_REQUEST_REFUSAL unless @gf_created_request
 
     @gf_created_request.update!(data: { 'override_reason' => params[:gf_override_reason] }) if override && reasons.any?
     nil
+  end
+
+  # Erfolgsantwort des Lizenzantrags (Fund 3): mit angelegtem Antrag samt
+  # Zustimmungen, damit die Oberfläche die Zustimmung der Person hochladen kann.
+  def gf_license_request_response
+    return { success: true } unless @gf_created_request
+
+    consents = @gf_created_request.consents.reload.sort_by(&:id).map { |c| { id: c.id, party: c.party, status: c.status } }
+    { success: true, gf_license_request: { id: @gf_created_request.id, consents: } }
   end
 
   # Nach dem Speichern: Mails. Scheiterte das Speichern des Spielers, ist der
@@ -87,13 +109,18 @@ module GfSecondLicenseRequests
     ph = current_user.permission_hash
     target = gf_reopened_target(license)
     return nil if ph[:admin].present? || target.nil?
-    return nil if player.gf_copy?(license) || player.gf_exception?(license)
-    return nil if license['season_id'].blank? || license['season_id'].to_i < Setting.current_season_id.to_i
+
+    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    return nil if flow.rules_exempt?(license)
 
     team = Team.find_by(id: license['team_id'])
-    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
     existing = team && flow.existing_license(team, license['season_id'])
     return nil unless existing
+
+    # Dritte GF-Lizenz (Fund 27): kein neuer Zweitlizenz-Antrag, sondern die
+    # Absage; den Admin nimmt die Prüfung oben aus.
+    third = flow.third_license_reason(team, license['season_id'])
+    return third if third
     # Eine abgelehnte Reaktivierung nach Transfer bleibt eine Reaktivierung
     # (Festlegung 23.12.2026): dieselbe Kombination, keine neuen Zustimmungen,
     # nur die Frist, gemessen an der Reaktivierung (wie request_license).
@@ -197,6 +224,25 @@ module GfSecondLicenseRequests
     @gf_created_request.update_columns(data: @gf_created_request.data.merge('express_league_id' => express_league.id))
     false
   end
+
+  # Ablehnen eines offenen Zweitlizenz-Antrags nur mit Grund (Fund 10,
+  # Staging-Test 28.12.2026): Der Grund geht an den Antrag und in die Mails an
+  # Person und Vereine. Absagetext oder nil.
+  def gf_denial_reason_refusal(player_id, license, target, reason)
+    return nil unless target == License::DENIED && reason.to_s.strip.empty? && license.is_a?(Hash)
+    return nil unless gf_open_second_license_request?(player_id, license)
+
+    GF_DENIAL_REASON_REFUSAL
+  end
+
+  def gf_open_second_license_request?(player_id, license)
+    request_id = license[GfLicenseRequest::LICENSE_KEY]
+    return true if request_id.present? && GfLicenseRequest.second_licenses.open.exists?(id: request_id)
+
+    GfLicenseRequest.second_licenses.open.exists?(player_id:, license_id: Player.license_entry_id(license).to_s)
+  end
+
+  GF_DENIAL_REASON_REFUSAL = 'Bitte einen Grund für die Ablehnung angeben.'.freeze
 
   # Kostenfrei ablehnen: Admin immer, eine SBK nur beim offenen
   # Zweitlizenz-Antrag mit vollem Kontingent (#1063).

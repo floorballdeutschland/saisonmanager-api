@@ -165,6 +165,8 @@ module Admin
               # Bei einer Kopie die Rolle der Quelllizenz (api#891 Abschnitt 7).
               gf_role:              Player.gf_role_of(lic, player_data[:licenses]),
               copied_from_license_id: lic[License::COPIED_FROM_KEY],
+              # Begründung einer Ausnahme der FD-Administration (dritte GF-Lizenz).
+              gf_exception_reason:  (lic['gf_exception']['reason'].presence if lic['gf_exception'].is_a?(Hash)),
               license_status_id:    last_status_id,
               license_status:       License::NAMES[last_status_id],
               # Der Status ohne Sperre und die Sperre selbst (#605). Bis dahin
