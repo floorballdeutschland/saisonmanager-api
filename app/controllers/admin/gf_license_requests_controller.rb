@@ -131,6 +131,13 @@ module Admin
       request_go_ids(request).any? { |id| go_permitted?(id) }
     end
 
+    # `may_decide_club` (Review 29.12.2026): Der Admin entscheidet eine offene
+    # Vereinszustimmung über user/gf_license_consents/:id/decide; für alle
+    # anderen false.
+    def may_decide_club?(consent, request, admin)
+      admin && request.open? && consent.status == 'pending' && %w[home_club other_club].include?(consent.party)
+    end
+
     def visible_requests
       gf_requests_scope.select { |r| sbk_visible?(r) }
     end
@@ -148,7 +155,8 @@ module Admin
           consent = c.as_summary_json(with_recipients: true).merge(
             may_decide: request.open? && c.status == 'pending' && c.party == 'game_operation' &&
                         go_permitted?(c.game_operation_id) && request.club_consents_complete?,
-            may_resend: c.status == 'pending' && request.open? && resend_allowed
+            may_resend: c.status == 'pending' && request.open? && resend_allowed,
+            may_decide_club: may_decide_club?(c, request, admin)
           )
           admin ? consent.merge(club_consent_flags(c, request).slice(:may_upload, :may_download)) : consent
         end,

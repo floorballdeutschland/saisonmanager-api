@@ -143,6 +143,19 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     assert_equal @vl.id, GfLicenseRequest.sole.as_summary_json[:league_id]
   end
 
+  test 'Review 29.12.2026: Team des Antrags wird nur einmal geladen' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    queries = 0
+    counter = ->(*, payload) { queries += 1 if payload[:sql].include?('"teams"') && !payload[:cached] }
+    ActiveSupport::Notifications.subscribed(counter, 'sql.active_record') { 3.times { request.team } }
+    assert_equal 1, queries
+    request.team_id = @team_a.id
+    assert_equal @team_a, request.team, 'nach Änderung der team_id neu geladen'
+  end
+
   test 'Fund 6/12: Admin-Liste mit Umschlag und Vereins-Flags' do
     player = create(:player, clubs: [{ 'club_id' => @club_a.id, 'home_club' => true,
                                        'created_at' => 1.year.ago.iso8601 },
@@ -163,6 +176,10 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     person = entry['consents'].find { |c| c['party'] == 'person' }
     assert_equal true, person['may_upload']
     assert_equal false, person['may_download']
+    # Review 29.12.2026: Vereinszustimmungen entscheidet der Admin selbst.
+    assert_equal false, person['may_decide_club']
+    home = entry['consents'].find { |c| c['party'] == 'home_club' }
+    assert_equal true, home['may_decide_club']
 
     get '/api/v2/admin/gf_license_requests'
     assert_kind_of Array, response.parsed_body
@@ -173,6 +190,13 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     assert_equal true, body['sbk']
     assert_equal false, body['admin']
     assert_not body['requests'].sole.key?('may_withdraw'), 'Vereins-Flags nur für den Admin'
+    assert(body['requests'].sole['consents'].all? { |c| c['may_decide_club'] == false }, 'SBK: immer false')
+
+    GfLicenseRequest.sole.close!('withdrawn', by: @admin.id)
+    login_as(@admin)
+    get '/api/v2/admin/gf_license_requests', params: { envelope: 'true', all: 'true' }
+    home = response.parsed_body['requests'].sole['consents'].find { |c| c['party'] == 'home_club' }
+    assert_equal false, home['may_decide_club'], 'beendeter Antrag: nichts zu entscheiden'
   end
 
   test 'Fund 12: ohne SBK- oder Admin-Recht mit Umschlag 200 und leere Liste, ohne 403' do
@@ -376,6 +400,47 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     assert_nil lic(player, team_c)[GfLicenseRequest::LICENSE_KEY]
   end
 
+  # Review 29.12.2026: Auch das erneute Beantragen (Wiedereinstellen) darf bei
+  # zwei erteilten GF-Lizenzen keinen neuen Zweitlizenz-Antrag anlegen.
+  test 'Fund 27: Wiedereinstellen bei zwei erteilten GF-Lizenzen gibt die Absage' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    first = GfLicenseRequest.sole
+    travel 2.hours
+    post "/api/v2/user/gf_license_requests/#{first.id}/withdraw", as: :json
+    assert_response :success
+
+    team_c = create(:team, league: @vl, club: @club_a, name: 'Team C')
+    third = create(:player, with_licenses: [{ team: team_c }]).licenses.first
+    player.update_columns(licenses: player.reload.licenses + [third])
+
+    travel 1.second
+    post "/api/v2/user/players/#{player.id}/reenable_license_request",
+         params: { license_id: lic(player, @team_b)['id'] }, as: :json
+    assert_response :unprocessable_entity
+    assert_equal 'Die Person hat bereits zwei erteilte GF-Lizenzen (Team A / Team C). Eine weitere ist nicht ' \
+                 'zulässig; eine Ausnahme erteilt nur die FD-Administration.', response.parsed_body['message']
+    assert_equal [first.id], GfLicenseRequest.pluck(:id)
+  end
+
+  # Review 29.12.2026: Eine Zuordnung aus einem erteilten Zweitlizenz-Antrag ist
+  # kein „Tausch per Antrag“.
+  test 'Fund 24: via_request nur beim Tausch, nicht bei der Zuordnung aus einem Antrag' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    give_all_club_and_person_consents(GfLicenseRequest.sole)
+    login_as(@sbk)
+    handle(player, @team_b, License::APPROVED)
+    assert_response :success
+
+    events = GfRoleCorrection.new(player.reload, user: @admin, ph: { admin: [0] }).events(18, false)
+    assign = events.find { |e| e[:kind] == 'assign' }
+    assert assign, 'Zuordnung aus dem Antrag'
+    assert_equal false, assign[:via_request]
+  end
+
   test 'Fund 13: Fristtext nennt § 6.5 nur einmal' do
     player = member
     travel_to(Time.zone.local(2026, 3, 2, 12)) do
@@ -425,6 +490,24 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     assert_response :success
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     assert_nil person.email
+
+    file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4 test'), 'application/pdf', original_filename: 'z.pdf')
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
+    assert_response :success
+    assert_equal 'given', person.reload.status
+  end
+
+  # Review 29.12.2026: Mit Upload-Kennzeichen keine Adresse, keine Mail an die
+  # Person, auch wenn eine Adresse hinterlegt ist (sonst wäre der Upload gesperrt).
+  test 'Fund 3: Upload-Kennzeichen schlägt die hinterlegte Adresse, keine Mail an die Person' do
+    player = member
+    login_as(@vm_b)
+    clear_enqueued_jobs
+    request_second(player, gf_person_consent_upload: true)
+    assert_response :success
+    person = GfLicenseRequest.sole.consents.find_by(party: 'person')
+    assert_nil person.email
+    assert_empty mails_to(:person_consent)
 
     file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4 test'), 'application/pdf', original_filename: 'z.pdf')
     post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }

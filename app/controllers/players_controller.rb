@@ -88,6 +88,7 @@ class PlayersController < ApplicationController
       resolve_club_actor_names!(hash)
       annotate_license_scopes!(hash)
       annotate_gf_flags!(hash, result)
+      annotate_licenses_free!(hash)
       # Ob DIESES Konto DIESES Profil deaktivieren darf. Aus derselben Quelle
       # wie die Prüfung beim Schreiben, denn die Rollenliste im Browser
       # (`player_deactivate`) kann die Frage nicht beantworten: Sie gilt global,
@@ -1458,12 +1459,15 @@ class PlayersController < ApplicationController
   # build_license_items kuenftig ergaenzt. Admin und SBK haben fuer die volle
   # Sicht admin/leagues/:id/licenses.
   def user_license_list(teams, today: Time.find_zone('Europe/Berlin').today)
+    ph = current_user.permission_hash
+    own = Team.where(id: teams.map { |t| t[:id] }).select { |t| gf_club_side?(ph, t) }.to_set(&:id)
     teams.map do |team|
-      team.merge(players: team[:players].map { |player| user_license_list_player(player, today) })
+      own_side = own.include?(team[:id])
+      team.merge(players: team[:players].map { |player| user_license_list_player(player, today, own_side:) })
     end
   end
 
-  def user_license_list_player(player, today)
+  def user_license_list_player(player, today, own_side: false)
     team_license = player.fetch(:team_license)
     {
       id: player[:id],
@@ -1472,7 +1476,7 @@ class PlayersController < ApplicationController
       adult_on: adult_on(player[:birthdate], today),
       team_license: {
         license: { gf_role: team_license[:license]['gf_role'],
-                   gf_exception: user_license_gf_exception(team_license[:license]) },
+                   gf_exception: user_license_gf_exception(team_license[:license], own_side) },
         last_status_id: team_license[:last_status_id],
         last_status_code: team_license[:last_status_code],
         approved_at: team_license[:approved_at],
@@ -1487,13 +1491,15 @@ class PlayersController < ApplicationController
     }
   end
 
-  # Ausnahme der FD-Administration (dritte GF-Lizenz, § 6.3.c): Grund und
-  # Datum, ohne die Person, die sie erteilt hat.
-  def user_license_gf_exception(license)
+  # Ausnahme der FD-Administration (dritte GF-Lizenz, § 6.3.c): das Datum für
+  # alle, die Begründung nur für die eigene Vereinsseite (VM/TM der Mannschaft,
+  # Admin). Die Liste sehen alle Vereine der Liga, deshalb hat api#906 dort alle
+  # Begründungen entfernt.
+  def user_license_gf_exception(license, own_side)
     exception = license['gf_exception']
     return nil unless exception.is_a?(Hash)
 
-    { reason: exception['reason'], created_at: exception['created_at'] }
+    own_side ? { reason: exception['reason'], created_at: exception['created_at'] } : { created_at: exception['created_at'] }
   end
 
   # Fuer das Minderjaehrigen-Symbol am gewaehlten Spieltag statt des

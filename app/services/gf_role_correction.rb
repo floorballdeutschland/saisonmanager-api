@@ -119,8 +119,9 @@ class GfRoleCorrection
         entry_id: e.entry_id, kind: e.kind, at: e.effective_at&.iso8601, reason: e.reason,
         by: user_label(users[e.created_by]),
         game_operation: op_name.call(e.game_operation_id),
-        # Über einen Antrag im SM (#1063); beim Tausch die SBKs der Zustimmungen (Fund 24).
-        via_request: e.data.is_a?(Hash) && e.data['gf_license_request_id'].present?,
+        # Tausch per Antrag im SM (#1063) mit den SBKs der Zustimmungen (Fund 24);
+        # eine Zuordnung aus einem erteilten Zweitlizenz-Antrag ist kein Tausch.
+        via_request: e.kind == 'swap' && e.data.is_a?(Hash) && e.data['gf_license_request_id'].present?,
         request_game_operations: request_game_operation_ids(e).filter_map { |id| op_name.call(id) },
         erst_license_id: e.erst_license_id, zweit_license_id: e.zweit_license_id,
         reclassified_as: e.reclassified_as, reclassified_reason: e.reclassified_reason,

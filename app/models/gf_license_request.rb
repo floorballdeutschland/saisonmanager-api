@@ -132,12 +132,19 @@ class GfLicenseRequest < ApplicationRecord
     consents.where.not(token_digest: nil).update_all(token_digest: nil)
   end
 
+  # Gemerkt: as_summary_json und die Mails fragen mehrfach (Review 29.12.2026).
   def team
-    Team.find_by(id: team_id)
+    return @team if defined?(@team) && @team_for == team_id
+
+    @team_for = team_id
+    @team = Team.find_by(id: team_id)
   end
 
   def existing_team
-    Team.find_by(id: existing_team_id)
+    return @existing_team if defined?(@existing_team) && @existing_team_for == existing_team_id
+
+    @existing_team_for = existing_team_id
+    @existing_team = Team.find_by(id: existing_team_id)
   end
 
   def missing_text

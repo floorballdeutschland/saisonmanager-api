@@ -48,6 +48,18 @@ module LicenseScopeAnnotation
     end
   end
 
+  # Lizenz in einer kostenfreien Liga (#1005, League#license_fee_exempt): Das
+  # Profil zeigt „kostenfrei“ (Fund 21). Wie in der Abrechnung zählt nur die
+  # Liga der Mannschaft selbst, nicht eine Pokalliga über cup_leagues.
+  def annotate_licenses_free!(hash)
+    licenses = Array(hash[:licenses]).select { |lic| lic.is_a?(Hash) }
+    league_ids = licenses.filter_map { |lic| lic[:league].is_a?(Hash) ? lic[:league][:id] : nil }.uniq
+    exempt = League.where(id: league_ids, license_fee_exempt: true).pluck(:id).to_set
+    licenses.each do |lic|
+      lic[:licenses_free] = lic[:league].is_a?(Hash) && exempt.include?(lic[:league][:id])
+    end
+  end
+
   # Erst-/Zweitlizenz je Lizenz (api#891): Pflicht und Erlaubnis beim Erteilen,
   # Rolle aus der Kombination, Tauschzähler, Tauschfrist, Zuständigkeit, ob
   # dieses Konto tauschen darf. Die API entscheidet, das Frontend zeigt an.

@@ -7,6 +7,7 @@
 # Begründung übergehen.
 module GfSecondLicenseRequests
   extend ActiveSupport::Concern
+  include GfPersonEmailParams
 
   # Absage im Lizenzantrag; rollt die Transaktion zurück und wird als 422
   # beantwortet.
@@ -61,34 +62,13 @@ module GfSecondLicenseRequests
     return address if address
 
     @gf_created_request = flow.create_second_license_request!(new_license, team, existing, role, guardian_email:,
-                                                              explicit_email: gf_person_email_param)
+                                                              explicit_email: gf_person_email_param,
+                                                              without_email: gf_person_consent_upload?)
     return GF_OPEN_REQUEST_REFUSAL unless @gf_created_request
 
     @gf_created_request.update!(data: { 'override_reason' => params[:gf_override_reason] }) if override && reasons.any?
     nil
   end
-
-  # Adresse der Person bzw. der Erziehungsberechtigten (Fund 3): angegeben
-  # (`gf_person_email`), hinterlegt oder die Zustimmung wird gleich hochgeladen
-  # (`gf_person_consent_upload`). Absagetext oder nil.
-  def gf_person_email_refusal(flow, team, existing_team, guardian_email)
-    email = gf_person_email_param
-    return 'Bitte eine gültige E-Mail-Adresse der Person angeben.' if email && !email.match?(URI::MailTo::EMAIL_REGEXP)
-
-    refusal = flow.person_email_refusal(email, team, existing_team)
-    return refusal if refusal
-    return nil if flow.planned_person_email(team, existing_team, guardian_email, email).present?
-    return nil if [true, 'true'].include?(params[:gf_person_consent_upload])
-
-    GF_PERSON_EMAIL_REFUSAL
-  end
-
-  def gf_person_email_param
-    params[:gf_person_email].is_a?(String) ? params[:gf_person_email].strip.presence : nil
-  end
-
-  GF_PERSON_EMAIL_REFUSAL = 'Bitte eine Adresse der Person bzw. der Erziehungsberechtigten angeben oder die ' \
-                            'Zustimmung hochladen.'.freeze
 
   # Erfolgsantwort des Lizenzantrags (Fund 3): mit angelegtem Antrag samt
   # Zustimmungen, damit die Oberfläche die Zustimmung der Person hochladen kann.
@@ -136,6 +116,11 @@ module GfSecondLicenseRequests
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
     existing = team && flow.existing_license(team, license['season_id'])
     return nil unless existing
+
+    # Dritte GF-Lizenz (Fund 27): kein neuer Zweitlizenz-Antrag, sondern die
+    # Absage; den Admin nimmt die Prüfung oben aus.
+    third = flow.third_license_reason(team, license['season_id'])
+    return third if third
     # Eine abgelehnte Reaktivierung nach Transfer bleibt eine Reaktivierung
     # (Festlegung 23.12.2026): dieselbe Kombination, keine neuen Zustimmungen,
     # nur die Frist, gemessen an der Reaktivierung (wie request_license).

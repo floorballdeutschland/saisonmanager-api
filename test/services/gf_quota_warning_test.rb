@@ -89,4 +89,32 @@ class GfQuotaWarningTest < ActiveSupport::TestCase
     assert_equal @team_rl.name, skipped[:other_team_name]
     assert_equal @rl.name, skipped[:other_league_name]
   end
+
+  # Review 29.12.2026: keine Abfragen je Person für Liga und Spielbetrieb.
+  test 'Personenzeilen der Übersicht fragen Liga und Spielbetrieb nicht nach' do
+    team_rl2 = create(:team, league: @rl2, club: create(:club))
+    # Fortführung mit gespeichertem Vorrundenteam: zählt mit der Liga der Hauptrunde.
+    playoff = create(:league, game_operation: @lv, league_modus: 'league', league_class_id: 'rl',
+                              league_ids_preround: [@rl.id])
+    playoff_team = create(:team, league: playoff, club: @team_rl.club, preround_team: @team_rl)
+    pair(@team, playoff_team)
+    2.times { pair(@team, team_rl2) }
+    2.times { pair(@team, @team_2fbl) }
+    quota = GfQuota.new(@team)
+    entries = quota.send(:all_entries)
+    players = Player.where(id: entries.map(&:player_id)).index_by(&:id)
+    teams = quota.send(:summary_teams, entries)
+    rows = nil
+    queries = count_queries { rows = entries.map { |e| quota.send(:person_json, e, players, teams) } }
+    assert_equal 0, queries
+    assert_equal [@bl2.name, @rl.name, @rl2.name], rows.map { |r| r[:other_league_name] }.uniq.sort
+    assert(rows.all? { |r| r[:other_game_operation].present? })
+  end
+
+  def count_queries(&)
+    count = 0
+    counter = ->(*, payload) { count += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) || payload[:cached] }
+    ActiveSupport::Notifications.subscribed(counter, 'sql.active_record', &)
+    count
+  end
 end

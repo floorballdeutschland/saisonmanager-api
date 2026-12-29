@@ -111,6 +111,24 @@ class PlayersGfRoleScopeTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Fund 21 (Staging-Test 28.12.2026): Das Profil zeigt „kostenfrei“ an
+  # Lizenzen kostenfreier Ligen (#1005).
+  test 'admin_player weist je Lizenz licenses_free aus' do
+    free_league = create(:league, :current_season, game_operation: @game_operation, license_fee_exempt: true)
+    free_team = create(:team, league: free_league, club: @club)
+    paid_team = create(:team, league: @league, club: @club)
+    player = create(:player,
+                    clubs: [{ 'club_id' => @club.id, 'home_club' => true, 'created_at' => 1.day.ago.iso8601 }],
+                    with_licenses: [{ team: free_team, status: License::REQUESTED },
+                                    { team: paid_team, status: License::REQUESTED }])
+
+    login_as(create(:user, :admin))
+    get "/api/v2/admin/players/#{player.id}.json", params: { all_licenses: 'true' }
+    assert_response :success
+    free = JSON.parse(response.body)['licenses'].to_h { |l| [l['team_id'].to_i, l['licenses_free']] }
+    assert_equal({ free_team.id => true, paid_team.id => false }, free)
+  end
+
   def gf_role_flags(response)
     JSON.parse(response.body)['licenses'].to_h { |l| [l['team_id'].to_i, l['gf_role_editable']] }
   end

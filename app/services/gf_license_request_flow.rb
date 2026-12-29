@@ -119,7 +119,10 @@ class GfLicenseRequestFlow
   # Legt den Antrag an und markiert die neue Lizenz (im Speicher; der Aufrufer
   # speichert den Spieler). Gibt den Antrag zurück, nil, wenn im Wettbewerb
   # schon einer offen ist (eindeutiger Index).
-  def create_second_license_request!(license, team, existing, role, guardian_email: nil, explicit_email: nil)
+  # `without_email`: Zustimmung der Person ohne Adresse, der Verein lädt sie
+  # hoch (Fund 3).
+  def create_second_license_request!(license, team, existing, role, guardian_email: nil, explicit_email: nil,
+                                     without_email: false)
     season_id, female = self.class.competition_key(team, license['season_id'] || license[:season_id])
     existing_team = player.gf_team_of(existing)
     request = create_unique_request(
@@ -130,7 +133,9 @@ class GfLicenseRequestFlow
     )
     return nil unless request
 
-    planned_consents(team, existing_team, guardian_email, explicit_email:).each { |attrs| request.consents.create!(attrs) }
+    consents = planned_consents(team, existing_team, guardian_email, explicit_email:)
+    consents.find { |c| c[:party] == 'person' }&.store(:email, nil) if without_email
+    consents.each { |attrs| request.consents.create!(attrs) }
     request.refresh_status!
     license[GfLicenseRequest::LICENSE_KEY] = request.id
     request

@@ -141,7 +141,7 @@ class GfQuota
 
     skipped = not_counted_entries
     players = Player.where(id: (entries + skipped).map(&:player_id)).index_by(&:id)
-    teams = Team.where(id: (entries + skipped).flat_map(&:team_ids)).includes(league: :game_operation).index_by(&:id)
+    teams = summary_teams(entries + skipped)
     {
       team_id: @team.id, team_name: @team.name,
       rules: rules.to_h.except(:national).merge(source: rules.national ? 'fd' : 'lv'),
@@ -164,9 +164,17 @@ class GfQuota
     @all_entries ||= (pair_entries + granted_request_entries).uniq(&:player_id)
   end
 
+  # Liga und Spielbetrieb samt gespeichertem Vorrundenteam vorgeladen: Für
+  # eine Mannschaft ohne Vorrunde fragt main_round_league in person_json dann
+  # nicht mehr je Person nach (Review 29.12.2026).
+  def summary_teams(entries)
+    Team.where(id: entries.flat_map(&:team_ids))
+        .includes(league: :game_operation, preround_team: { league: :game_operation }).index_by(&:id)
+  end
+
   def person_json(entry, players, teams)
     other = teams[(entry.team_ids - [@team.id]).first]
-    league = other&.main_round_league
+    league = other && (@main_round_leagues ||= {}).fetch(other.id) { @main_round_leagues[other.id] = other.main_round_league }
     go = league&.game_operation
     p = players[entry.player_id]
     { player_id: entry.player_id, name: [p&.first_name, p&.last_name].compact.join(' '),
