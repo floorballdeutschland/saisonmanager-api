@@ -11,7 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
+- „Team-Feedback: einzeln“ lässt sich nach Liga, abgebender Mannschaft und genauen Schiedsrichternummern filtern, mehrere Nummern durch Komma getrennt. Die Filter gelten auch für die Themen-Auswertung.
 - **Kalibrierung geht nach 24 Stunden an den Bundesligarat**: Ist die Aufzeichnung eines Tablet-Spiels im FD-Spielbetrieb 24 Stunden nach dem ersten Link zum Kalibrieren noch nicht kalibriert, schickt der Wächter einen eigenen Link an `bundesligarat@floorball.de` (änderbar über `HIGHLIGHT_ESCALATION_EMAIL`). Der Link des Ausrichters bleibt gültig, wer zuerst kalibriert, gilt. Gab es niemanden zum Anschreiben (kein Tablet-Konto mit Adresse), läuft die Frist ab der Prüfung des Ersatzwegs. Je Übertragung höchstens einmal und nur in den ersten 14 Tagen nach dem Spiel. Spiele der Landesverbände sind nicht betroffen.
+
+### Behoben
+
+- „Team-Feedback: einzeln“: Die Notenschwelle lässt sich über die ganze Skala von 1 bis 10 einstellen statt nur bis 6, und in schmalen Auswahlfeldern verdeckt der Pfeil den Text nicht mehr.
+- Die Themen-Auswertung zeigt nach dem Aus- und Einblenden nicht mehr die Zahlen zum vorherigen Filter.
+- Livestream-Wächter: Sendet ein Ausrichter im Pokal zwei Partien nacheinander über denselben Streamschlüssel, gibt die erste Übertragung den Schlüssel jetzt frei, wenn für die weiteren Partien eine Übertragung angelegt ist. Bisher galt das als mehrdeutig, weil jede Pokalpartie einen eigenen Spieltag hat; die automatische Übergabe fiel aus und wurde alle fünf Minuten gemeldet.
+- Livestream-Wächter: Fehlt bei offenem Spielbericht kurz das Signal, während die nächste Partie bald beginnt, wird die laufende Übertragung nicht mehr sofort beendet, sondern erst nach 15 Minuten ohne Signal.
+- Livestream-Wächter: Eine frühere Partie desselben Tages gilt nicht mehr als „nächste Partie“, und „die nächste Partie beginnt gleich“ wird erst ab 15 Minuten vor dem Anwurf gemeldet. Beginnen zwei Partien über denselben Schlüssel zur selben Zeit, wird das gemeldet und nichts beendet.
+- Livestream-Wächter: Läuft eine Partie über die Übertragung einer späteren Partie, nennt die Meldung jetzt beide und fragt nach der falsch gestarteten Übertragung.
 
 ## [2.15.0] - 2026-12-14
 
