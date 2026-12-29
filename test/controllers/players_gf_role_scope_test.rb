@@ -129,6 +129,37 @@ class PlayersGfRoleScopeTest < ActionDispatch::IntegrationTest
     assert_equal({ free_team.id => true, paid_team.id => false }, free)
   end
 
+  # Review 29.12.2026 (api#906): Das Profil sehen auch VM anderer Vereine der
+  # Person. Die Begründung einer Ausnahme nur für die eigene Vereinsseite der
+  # Lizenz, wer sie erteilt hat nur für den Admin.
+  test 'admin_player zeigt die Begründung einer Ausnahme nur der eigenen Vereinsseite' do
+    other_club = create(:club, game_operation: @game_operation)
+    team = create(:team, league: @league, club: @club)
+    admin = create(:user, :admin)
+    player = create(:player,
+                    clubs: [{ 'club_id' => @club.id, 'home_club' => true, 'created_at' => 1.year.ago.iso8601 },
+                            { 'club_id' => other_club.id, 'created_at' => 1.day.ago.iso8601 }],
+                    with_licenses: [{ team:, status: License::APPROVED }])
+    created_at = 1.day.ago.iso8601
+    licenses = player.licenses
+    licenses.first['gf_exception'] = { 'reason' => 'geduldeter Fall', 'created_by' => admin.id,
+                                       'created_at' => created_at }
+    player.update_columns(licenses:)
+
+    exception_for = lambda do |user|
+      login_as(user)
+      get "/api/v2/admin/players/#{player.id}.json", params: { all_licenses: 'true' }
+      assert_response :success
+      JSON.parse(response.body)['licenses'].first['gf_exception']
+    end
+
+    assert_equal({ 'reason' => 'geduldeter Fall', 'created_by' => admin.id, 'created_at' => created_at },
+                 exception_for.call(admin))
+    assert_equal({ 'reason' => 'geduldeter Fall', 'created_at' => created_at },
+                 exception_for.call(create(:user, :vm, club_id: @club.id)))
+    assert_equal({ 'created_at' => created_at }, exception_for.call(create(:user, :vm, club_id: other_club.id)))
+  end
+
   def gf_role_flags(response)
     JSON.parse(response.body)['licenses'].to_h { |l| [l['team_id'].to_i, l['gf_role_editable']] }
   end

@@ -36,6 +36,12 @@ class GfLicenseRequestsController < ApplicationController
     end
 
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    # Erneut beantragen einer Kopie, einer Ausnahme-Lizenz oder einer Lizenz
+    # aus vergangener Saison: Das Wiedereinstellen legt dort weder einen Antrag
+    # an noch sagt es ab, also auch keine Sperre hier (Review 29.12.2026).
+    reopened = player.license_by_id(params[:license_id]) if params[:license_id].present?
+    return render json: { second_license: false } if reopened && flow.rules_exempt?(reopened)
+
     result = flow.precheck(team, league.season_id, guardian_email: params[:guardian_email])
     # Erneut beantragen (`license_id`): Hängt schon ein Antrag an der Lizenz,
     # entsteht kein neuer; die Seite fragt dann nicht nach.

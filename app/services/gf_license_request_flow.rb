@@ -15,6 +15,16 @@ class GfLicenseRequestFlow
     ph[:admin].present?
   end
 
+  # Kopien, Ausnahmen der FD-Administration und vergangene Saisons: Dort gelten
+  # die GF-Regeln nicht (wie GfRoleAssignment#competition_context). Beim
+  # erneuten Beantragen entsteht weder ein Antrag noch eine Absage.
+  def rules_exempt?(license)
+    return false unless license.is_a?(Hash)
+    return true if player.gf_copy?(license) || player.gf_exception?(license)
+
+    license['season_id'].blank? || license['season_id'].to_i < Setting.current_season_id.to_i
+  end
+
   # --- Zweitlizenz-Antrag ------------------------------------------------------
 
   # Wettbewerb einer Mannschaft als [season_id, female] oder nil.

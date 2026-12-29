@@ -109,11 +109,11 @@ module GfSecondLicenseRequests
     ph = current_user.permission_hash
     target = gf_reopened_target(license)
     return nil if ph[:admin].present? || target.nil?
-    return nil if player.gf_copy?(license) || player.gf_exception?(license)
-    return nil if license['season_id'].blank? || license['season_id'].to_i < Setting.current_season_id.to_i
+
+    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    return nil if flow.rules_exempt?(license)
 
     team = Team.find_by(id: license['team_id'])
-    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
     existing = team && flow.existing_license(team, license['season_id'])
     return nil unless existing
 

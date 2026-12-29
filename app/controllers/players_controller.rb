@@ -89,6 +89,7 @@ class PlayersController < ApplicationController
       annotate_license_scopes!(hash)
       annotate_gf_flags!(hash, result)
       annotate_licenses_free!(hash)
+      redact_gf_exceptions!(hash)
       # Ob DIESES Konto DIESES Profil deaktivieren darf. Aus derselben Quelle
       # wie die Prüfung beim Schreiben, denn die Rollenliste im Browser
       # (`player_deactivate`) kann die Frage nicht beantworten: Sie gilt global,
@@ -1489,17 +1490,6 @@ class PlayersController < ApplicationController
         female_overage: team_license[:female_overage]
       }
     }
-  end
-
-  # Ausnahme der FD-Administration (dritte GF-Lizenz, § 6.3.c): das Datum für
-  # alle, die Begründung nur für die eigene Vereinsseite (VM/TM der Mannschaft,
-  # Admin). Die Liste sehen alle Vereine der Liga, deshalb hat api#906 dort alle
-  # Begründungen entfernt.
-  def user_license_gf_exception(license, own_side)
-    exception = license['gf_exception']
-    return nil unless exception.is_a?(Hash)
-
-    own_side ? { reason: exception['reason'], created_at: exception['created_at'] } : { created_at: exception['created_at'] }
   end
 
   # Fuer das Minderjaehrigen-Symbol am gewaehlten Spieltag statt des

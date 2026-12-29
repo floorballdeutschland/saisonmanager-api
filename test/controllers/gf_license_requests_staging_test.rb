@@ -400,6 +400,34 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     assert_nil lic(player, team_c)[GfLicenseRequest::LICENSE_KEY]
   end
 
+  # Review 29.12.2026: Eine zurückgezogene Ausnahme-Lizenz darf der Verein
+  # erneut beantragen; die Vorabprüfung sperrt sie nicht als dritte Lizenz.
+  test 'Fund 27: Vorabprüfung beim erneuten Beantragen einer Ausnahme-Lizenz sperrt nicht' do
+    player = two_approved_player
+    team_c = create(:team, league: @vl, club: @club_a, name: 'Team C')
+    license = { 'id' => SecureRandom.uuid, 'team_id' => team_c.id, 'season_id' => '18',
+                'gf_exception' => { 'reason' => 'geduldeter Fall', 'created_by' => @admin.id,
+                                    'created_at' => 1.day.ago.iso8601 },
+                'history' => [{ 'license_status_id' => License::REQUESTED, 'created_at' => 3.days.ago.iso8601 },
+                              { 'license_status_id' => License::APPROVED, 'created_at' => 2.days.ago.iso8601 },
+                              { 'license_status_id' => License::WITHDRAWN, 'created_at' => 1.hour.ago.iso8601 }] }
+    player.update_columns(licenses: player.licenses + [license])
+
+    login_as(@vm_a)
+    get "/api/v2/user/players/#{player.id}/gf_second_license_check", params: { team_id: team_c.id }
+    assert_equal true, response.parsed_body['third_license'], 'neue Lizenz bleibt gesperrt'
+
+    get "/api/v2/user/players/#{player.id}/gf_second_license_check",
+        params: { team_id: team_c.id, license_id: license['id'] }
+    assert_response :success
+    assert_equal({ 'second_license' => false }, response.parsed_body)
+
+    post "/api/v2/user/players/#{player.id}/reenable_license_request",
+         params: { license_id: license['id'] }, as: :json
+    assert_response :success
+    assert_equal 0, GfLicenseRequest.count
+  end
+
   # Review 29.12.2026: Auch das erneute Beantragen (Wiedereinstellen) darf bei
   # zwei erteilten GF-Lizenzen keinen neuen Zweitlizenz-Antrag anlegen.
   test 'Fund 27: Wiedereinstellen bei zwei erteilten GF-Lizenzen gibt die Absage' do
