@@ -264,6 +264,8 @@ class StreamWatchdogTest < ActiveSupport::TestCase
   end
 
   test 'GEGENPROBE: nächstes Heimspiel erst in zwei Stunden -- keine Übergabe' do
+    # Bericht zu, sonst sperrte schon der offene Bericht und nicht das Zeitfenster.
+    @game.update!(game_status: 'match_record_closed')
     spiel_anlegen('22:00')
     satz_anlegen(signal_lost_at: nil)
 
