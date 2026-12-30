@@ -574,8 +574,9 @@ class LeaguesController < ApplicationController
   end
 
   # PUT admin/leagues/:id/continuation_teams (api#1065)
-  # mappings: { "<team_id>" => <preround_team_id oder null> }. Nur eigene
-  # Mannschaften dieser Liga, nur Teams aus den Quellligen.
+  # mappings: { "<team_id>" => <preround_team_id, null oder "new"> }. Nur eigene
+  # Mannschaften dieser Liga, nur Teams aus den Quellligen. "new" kennzeichnet
+  # eine neue Mannschaft ohne Vorrunde (#1079): Sie zeigt dann auf sich selbst.
   def update_continuation_teams
     league = find_league_or_not_found or return
     return unless authorize_league_update!(league)
@@ -589,6 +590,8 @@ class LeaguesController < ApplicationController
       mappings.each do |team_id, preround_id|
         team = own[team_id.to_i]
         next errors << "Mannschaft #{team_id} gehört nicht mit ihrer Hauptliga zu dieser Liga" unless team
+
+        next team.update!(preround_team_id: team.id) if preround_id.to_s == 'new'
 
         pre = preround_id.presence&.to_i
         next errors << "Mannschaft #{pre} ist kein Team einer Quellliga" if pre && !allowed.include?(pre)

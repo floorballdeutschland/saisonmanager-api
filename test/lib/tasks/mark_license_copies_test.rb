@@ -61,4 +61,86 @@ class MarkLicenseCopiesTest < ActiveSupport::TestCase
     assert_nil lic(@other, @team_p)[License::COPIED_FROM_KEY], 'ohne erteilte Quelle bleibt sie eigene'
     assert_match(/übersprungen: 1/, out)
   end
+
+  # Mehrstufig (#1079): Hauptrunde → Zwischenrunde → Endrunde, je eigene Mannschaften.
+  def three_stages
+    go = @team_h.league.game_operation
+    zwischen = create(:league, game_operation: go, league_modus: 'league', continuation_type: 'placement',
+                               league_ids_preround: [@team_h.league_id])
+    end_lg = create(:league, game_operation: go, league_modus: 'playoff', continuation_type: 'playoff',
+                             league_ids_preround: [zwischen.id])
+    team_z = create(:team, league: zwischen, club: @team_h.club, name: 'Nord ZR', preround_team: @team_h)
+    team_e = create(:team, league: end_lg, club: @team_h.club, name: 'Nord ER', preround_team: team_z)
+    [team_z, team_e]
+  end
+
+  test 'mehrstufig: Quelle ist die Hauptrunde, auch für die Zwischenrunde' do
+    team_z, team_e = three_stages
+    player = create(:player, clubs: [{ 'club_id' => @team_h.club_id, 'home_club' => true }],
+                             with_licenses: [{ team: @team_h }, { team: team_z }, { team: team_e }])
+
+    run_task(apply: true)
+    haupt_id = lic(player, @team_h)['id'].to_s
+    assert_equal haupt_id, lic(player, team_z)[License::COPIED_FROM_KEY]
+    assert_equal haupt_id, lic(player, team_e)[License::COPIED_FROM_KEY]
+    assert_nil lic(player, @team_h)[License::COPIED_FROM_KEY]
+  end
+
+  test 'mehrstufig: erste erteilte Lizenz in der Zwischenrunde ist die Quelle' do
+    team_z, team_e = three_stages
+    player = create(:player, clubs: [{ 'club_id' => @team_h.club_id, 'home_club' => true }],
+                             with_licenses: [{ team: team_z }, { team: team_e }])
+
+    out = run_task(apply: true)
+    assert_nil lic(player, team_z)[License::COPIED_FROM_KEY], 'ohne Hauptrundenlizenz bleibt sie eigene'
+    assert_equal lic(player, team_z)['id'].to_s, lic(player, team_e)[License::COPIED_FROM_KEY]
+    assert_no_match(/übersprungen.*Team #{team_e.id}/, out)
+  end
+
+  test 'neu ohne Vorrunde: keine Kopie, auch wenn die Heuristik ein Team fände' do
+    neu = create(:team, league: @team_p.league, club: @team_h.club, name: 'Nord 2')
+    neu.update!(preround_team_id: neu.id)
+    player = create(:player, clubs: [{ 'club_id' => @team_h.club_id, 'home_club' => true }],
+                             with_licenses: [{ team: @team_h }, { team: neu }])
+
+    run_task(apply: true)
+    assert_nil lic(player, neu)[License::COPIED_FROM_KEY]
+    assert_equal neu, neu.main_round_team
+  end
+
+  test 'zwei Mannschaften eines Vereins auf demselben Vorrundenteam bleiben außen vor und werden gemeldet' do
+    playoff = @team_p.league
+    a = create(:team, league: playoff, club: @team_h.club, name: 'Erste')
+    b = create(:team, league: playoff, club: @team_h.club, name: 'Zweite')
+    player = create(:player, clubs: [{ 'club_id' => @team_h.club_id, 'home_club' => true }],
+                             with_licenses: [{ team: @team_h }, { team: a }, { team: b }])
+
+    out = run_task(apply: true)
+    assert_match(/Zuordnung nötig.*: 2/, out)
+    assert_nil lic(player, a)[License::COPIED_FROM_KEY]
+    assert_nil lic(player, b)[License::COPIED_FROM_KEY]
+    assert_equal lic(@player, @team_h)['id'].to_s, lic(@player, @team_p)[License::COPIED_FROM_KEY],
+                 'gespeicherte Zuordnung bleibt unberührt'
+  end
+
+  test 'Kettenprüfung meldet Stufen, Lücken, Namen und Mehrdeutigkeit' do
+    team_z, team_e = three_stages
+    team_z.update_columns(preround_team_id: nil)
+    playoff = @team_p.league
+    create(:team, league: playoff, club: @team_h.club, name: 'Erste')
+    create(:team, league: playoff, club: @team_h.club, name: 'Zweite')
+    create(:league, game_operation: @team_h.league.game_operation, name: 'Meisterrunde Süd')
+
+    ENV['SEASON'] = '18'
+    Rake::Task['leagues:check_continuation_chains'].reenable
+    out = capture_io { Rake::Task['leagues:check_continuation_chains'].invoke }.first
+    ENV.delete('SEASON')
+
+    assert_match(/^A  Ketten mit drei oder mehr Stufen: 1/, out)
+    assert_match(/Team #{team_e.id}.*← \[gespeichert\].*← \[Heuristik\]/, out)
+    assert_match(/^B  .*: 2$/, out)
+    assert_match(/^  Team #{team_z.id} .*mark_copies nimmt Team #{@team_h.id}$/, out)
+    assert_match(/^E  .*: 1\n  Liga \d+ Meisterrunde Süd: ohne Art, ohne Quellligen/, out)
+    assert_match(/^F  .*: 2/, out)
+  end
 end

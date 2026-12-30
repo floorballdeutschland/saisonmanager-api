@@ -168,20 +168,50 @@ class Team < ApplicationRecord
 
   # Mannschaft der Hauptrunde (api#891): Eine eigene Mannschaft einer
   # Fortführung führt über ihr Vorrundenteam (gespeichert, sonst Heuristik,
-  # #1065) zurück, rekursiv bei mehrstufigen Fortführungen. Eine Mannschaft,
-  # die selbst weiterspielt (über cup_leagues), ist ihre eigene Hauptrunde.
-  # Ohne Vorrundenteam (neu eingestiegen) ebenso.
-  def main_round_team(seen = Set.new)
-    return self if id.nil? || seen.include?(id)
+  # #1065) zurück, rekursiv bei mehrstufigen Fortführungen (#1079). Eine
+  # Mannschaft, die selbst weiterspielt (über cup_leagues), ist ihre eigene
+  # Hauptrunde. Ohne Vorrundenteam (neu eingestiegen) ebenso.
+  def main_round_team
+    preround_chain.last
+  end
 
-    seen << id
+  # Die Kette bis zur Hauptrunde (#1079), beginnend mit dieser Mannschaft: je
+  # Stufe der unmittelbare Vorgänger, gespeichert vor Heuristik. Zyklen enden.
+  def preround_chain
+    preround_chain_steps.map(&:first)
+  end
+
+  # Wie preround_chain, je Stufe mit der Art der Zuordnung: nil für diese
+  # Mannschaft, sonst :stored oder :heuristic.
+  def preround_chain_steps
+    steps = [[self, nil]]
+    loop do
+      pre, kind = steps.last.first.immediate_preround_step
+      break if pre.nil? || steps.any? { |t, _| t.id == pre.id }
+
+      steps << [pre, kind]
+    end
+    steps
+  end
+
+  # Unmittelbarer Vorgänger in der Fortführung und wie er feststeht:
+  # [Team, :stored | :heuristic] oder [nil, nil].
+  def immediate_preround_step
+    return [nil, nil] if id.nil? || without_preround?
+
     lg = league
-    return self if lg.nil? || lg.preround_league_ids.empty?
+    return [nil, nil] if lg.nil? || lg.preround_league_ids.empty?
+    return [preround_team, :stored] if preround_team
 
-    pre = preround_team || lg.preround_team_matches(current_teams: [self])[id]
-    return self if pre.nil? || pre.id == id
+    pre = lg.preround_team_matches(current_teams: [self])[id]
+    pre.nil? || pre.id == id ? [nil, nil] : [pre, :heuristic]
+  end
 
-    pre.main_round_team(seen)
+  # Von der SBK als „neu, ohne Vorrunde“ gekennzeichnet (#1079): Das
+  # Vorrundenteam zeigt auf die Mannschaft selbst. Sie ist ihre eigene
+  # Hauptrunde, die Heuristik schlägt nichts vor.
+  def without_preround?
+    preround_team_id.present? && preround_team_id == id
   end
 
   # Hauptliga oder Pokalligen geändert: Rollen der Lizenzen neu abgleichen

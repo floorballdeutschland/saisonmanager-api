@@ -41,6 +41,9 @@ class GfRoleReconciliation < ActiveSupport::CurrentAttributes
       end
     end
     Rails.logger.info("GfRoleReconciliation #{reason}: #{changed} Profile geändert (Teams #{Array(team_ids).size})")
+    # Für Skripte, die den Abgleich nur über Callbacks auslösen (#1079,
+    # leagues:set_continuation_types).
+    ActiveSupport::Notifications.instrument('reconciled.gf_roles', changed:, reason:)
     changed
   end
 end

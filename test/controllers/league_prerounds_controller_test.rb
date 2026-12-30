@@ -170,6 +170,24 @@ class LeaguePreroundsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 'mapped', row['form']
   end
 
+  test 'update_continuation_teams kennzeichnet neue Mannschaften ohne Vorrunde (#1079)' do
+    create(:team, league: @staffel_a, club: create(:club), name: 'A')
+    own = create(:team, league: @folge, club: create(:club), name: 'Neu')
+    @folge.update!(league_ids_preround: [@staffel_a.id])
+
+    put "/api/v2/admin/leagues/#{@folge.id}/continuation_teams",
+        params: { mappings: { own.id.to_s => 'new' } }, as: :json
+    assert_response :success
+    assert_equal own.id, own.reload.preround_team_id
+    row = JSON.parse(response.body)['teams'].find { |r| r['team_id'] == own.id }
+    assert_equal 'new_team', row['form']
+
+    put "/api/v2/admin/leagues/#{@folge.id}/continuation_teams",
+        params: { mappings: { own.id.to_s => nil } }, as: :json
+    assert_response :success
+    assert_nil own.reload.preround_team_id
+  end
+
   test 'Art der Fortführung wird gespeichert und Playoff verlangt Quellligen' do
     save_league(continuation_type: 'playoff', league_ids_preround: [])
     assert_response :unprocessable_entity
