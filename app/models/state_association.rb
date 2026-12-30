@@ -51,6 +51,7 @@ class StateAssociation < ApplicationRecord
   validates :name, presence: true
   validate :parent_must_not_create_cycle
   validate :states_must_be_known
+  validate :license_deadline_must_exist
   validates :license_deadline, format: { with: /\A(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/,
                                          message: 'als MM-TT angeben' }, allow_blank: true
   validates :license_request_cutoff, format: { with: LicenseRequestCutoffs::WEEKDAY_TIME,
@@ -558,5 +559,17 @@ class StateAssociation < ApplicationRecord
       seen << node.id
       node = node.parent
     end
+  end
+
+  # „04-31“ passt zum Format, ist aber kein Tag: Die Frist fiele später still
+  # weg (LicenseDeadlineChecks#lv_license_period_end). Der 29.02. bleibt
+  # erlaubt, er wird dort auf den 28.02. gelegt (Review 30.12.2026).
+  def license_deadline_must_exist
+    return if license_deadline.blank? || errors.include?(:license_deadline)
+
+    month, day = license_deadline.split('-').map(&:to_i)
+    return if Date.valid_date?(2024, month, day)
+
+    errors.add(:license_deadline, 'ist kein gültiger Tag')
   end
 end

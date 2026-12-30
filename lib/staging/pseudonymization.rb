@@ -47,7 +47,9 @@ module Staging
       'api_key_applications' => %w[decision_note],
       # Zweitlizenz-/Tauschantrag (#1063): Gründe und Begründungen.
       'gf_license_consents' => %w[reason],
-      'gf_license_requests' => %w[decision_reason]
+      'gf_license_requests' => %w[decision_reason],
+      # Spielberechtigung durch die SBK FD (#1062), Review 30.12.2026.
+      'round_eligibility_grants' => %w[reason]
     }.freeze
 
     # Tabellen, die auf Staging leer sein sollen.
