@@ -87,6 +87,11 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
     sa = @lv.state_association
     sa.license_deadline = '31.03.'
     assert_not sa.valid?
+    sa.license_deadline = '04-31'
+    assert_not sa.valid?, 'Format passt, Tag gibt es nicht'
+    assert_includes sa.errors[:license_deadline], 'ist kein gültiger Tag'
+    sa.license_deadline = '02-29'
+    assert sa.valid?, '29.02. bleibt erlaubt'
     sa.license_deadline = ''
     assert sa.valid?
     assert_nil sa.license_deadline
@@ -191,6 +196,27 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
 
     release.update_columns(created_at: Time.find_zone('Europe/Berlin').local(2026, 1, 15, 22))
     assert_nil GfPlayability.check(player, lic(player, @team_fd), @fbl, @team_fd)
+  end
+
+  test 'späte Freigabe an den SG-Partner: Lizenz am SG-Team des Stammvereins bleibt spielberechtigt' do
+    sg = create(:team, league: @fbl, club: @club, syndicate: true, syndicate_clubs: [@club_b.id])
+    player = create(:player, clubs: [{ 'club_id' => @club.id, 'home_club' => true }], with_licenses: [{ team: sg }])
+    release = TransferRequest.new(player_id: player.id, requesting_club_id: @club_b.id, former_club_id: @club.id,
+                                  status: 'approved', created_by: @admin.id, season_id: 18, request_type: 'release')
+    release.save!(validate: false)
+    release.update_columns(created_at: Time.find_zone('Europe/Berlin').local(2026, 1, 16, 9))
+
+    assert_nil GfPlayability.check(player, lic(player, sg), @fbl, sg)
+  end
+
+  test 'Express gestrichen: Antrag bleibt bis zum Express-Schluss rechtzeitig' do
+    at = GfPlayability.end_of_game_day('2026-03-14')
+    waived = create(:player, with_licenses: [{ team: @team_fd, created_at: '2026-03-13T11:00:00+01:00' }])
+    waived.licenses.first['express'] = false
+    waived.licenses.first['history'] << { 'license_status_id' => License::APPROVED, License::EXPRESS_WAIVED_KEY => true,
+                                          'created_at' => '2026-03-13T12:30:00+01:00' }
+
+    assert_nil GfPlayability.check(waived, waived.licenses.first, @fbl, @team_fd, at:)
   end
 
   test 'Antragsschluss: nach Mittwoch 23:59 Uhr nicht rechtzeitig, Express bis Freitag 12:00 Uhr schon' do
@@ -360,6 +386,19 @@ class LicenseDeadlinesPartBTest < ActionDispatch::IntegrationTest
       assert_response :success
       assert_equal License::REQUESTED, License.current_status_id(lic(player, @team_fd))
     end
+  end
+
+  test 'Wieder einstellen durch einen fremden Verein: 403 vor der Fristprüfung' do
+    player = create(:player, clubs: [{ 'club_id' => @club.id, 'home_club' => true, 'created_at' => 1.year.ago.iso8601 }],
+                             with_licenses: [{ team: @team_fd, status: License::WITHDRAWN,
+                                               created_at: '2026-02-10T10:00:00+01:00' }])
+    login_as(create(:user, :vm, club_id: @club_b.id))
+    travel_to(Time.find_zone('Europe/Berlin').local(2026, 3, 13, 13)) do
+      post "/api/v2/user/players/#{player.id}/reenable_license_request",
+           params: { license_id: lic(player, @team_fd)['id'], express: true }, as: :json
+    end
+    assert_response :forbidden
+    assert_equal License::WITHDRAWN, License.current_status_id(lic(player, @team_fd))
   end
 
   # --- Einstellungen ----------------------------------------------------------

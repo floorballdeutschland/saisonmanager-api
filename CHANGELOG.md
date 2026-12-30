@@ -177,6 +177,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
 - Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
 - Lizenzantrag (#891): Mitgliedschaft und Antragssperre werden vor den GF-Grenzen und der Kopie in einer Fortführung geprüft; die Absage nennt so keine Lizenzen fremder Personen mehr. Die für eine Kombination zuständige SBK bearbeitet die Erst-/Zweitlizenz auch an der Partnerlizenz im anderen Spielbetrieb.
+- Schluss-Review GF-Paket (30.12.2026), Funde vor Prod:
+  - Spielsekretariat: Hat die SBK den Express-Zuschlag bei der Erteilung gestrichen, gilt der Antrag bis zum Express-Schluss weiter als rechtzeitig (vorher Hinweis „nicht rechtzeitig“).
+  - Spielsekretariat: Eine späte Freigabe an den SG-Partner macht die Lizenz am SG-Team mit dem Stammverein nicht mehr „nicht spielberechtigt im FD-Spielbetrieb“ (wie beim Widerruf der Freigabe).
+  - Ende der Lizenzierung im LV: Ein Datum, das es nicht gibt (etwa „04-31“), lehnt das Speichern ab, statt die Frist still wegfallen zu lassen. Der 29.02. bleibt erlaubt.
+  - Wieder einstellen: Die Rechteprüfung kommt vor der Fristprüfung; ein fremder Verein bekommt 403 statt einer Absage mit Liga und Terminen.
+  - Schalter „Zweitlizenz- und Tauschantrag im SM“ und FD-Kontingent ändert nur der bundesweite Admin, nicht ein auf einen Spielbetrieb beschränkter.
+  - Pseudonymisierung (staging): Begründungen der Spielberechtigung durch die SBK FD (`round_eligibility_grants.reason`) werden ersetzt.
 
 ## [2.16.0] - 2026-12-29
 

@@ -407,6 +407,11 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     put '/api/v2/admin/settings/gf_requests', params: { gf_quota_limit: 5 }, as: :json
     assert_response :forbidden
 
+    lv_admin = create(:user, permissions: [{ 'user_group_id' => 1, 'game_operation_id' => @team_b.league.game_operation_id }])
+    login_as(lv_admin)
+    put '/api/v2/admin/settings/gf_requests', params: { gf_license_requests_enabled: false }, as: :json
+    assert_response :forbidden, 'Admin eines Spielbetriebs ändert den bundesweiten Schalter nicht'
+
     login_as(@admin)
     put '/api/v2/admin/settings/gf_requests',
         params: { gf_license_requests_enabled: false, gf_quota_limit: '', gf_quota_top_classes: %w[1FBL] }, as: :json

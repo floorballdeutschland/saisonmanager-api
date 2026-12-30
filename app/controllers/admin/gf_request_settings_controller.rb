@@ -14,7 +14,9 @@ module Admin
     end
 
     def update
-      return forbidden if current_user.permission_hash[:admin].blank?
+      # Bundesweit: Ein auf einen Spielbetrieb beschränkter Admin ändert weder
+      # den Schalter für alle noch das FD-Kontingent (Review 30.12.2026).
+      return forbidden unless Array(current_user.permission_hash[:admin]).include?(0)
 
       setting = Setting.first
       attrs = params.permit(*FIELDS, gf_quota_top_classes: []).to_h

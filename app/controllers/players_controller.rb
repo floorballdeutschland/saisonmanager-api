@@ -674,6 +674,13 @@ class PlayersController < ApplicationController
     # Dublette, die Maske führt den Spieler nicht mehr unter „Neue Lizenz“).
     # Wer beim ersten Antrag den Express-Haken vergessen und deshalb
     # zurückgezogen hat, kam ohne diesen Weg nicht mehr zur Expresslizenz.
+    # Rechte vor den Fristen (Review 30.12.2026): Die Absage der Fristprüfung
+    # nennt Liga und Termine, das geht nur den Verein der Mannschaft etwas an.
+    # meta_user_license_change! prüft danach unter Sperre noch einmal.
+    reenable_team = license && Team.find_by(id: license['team_id'])
+    if reenable_team && !may_manage_team?(current_user.permission_hash, reenable_team)
+      return render json: { message: 'Keine Berechtigung für dieses Team!' }, status: :forbidden
+    end
     return if license && past_season_reenable_refused?(license, current_user.permission_hash)
     return if license && license_request_closed?(Team.find_by(id: license['team_id']), current_user.permission_hash, express: ActiveModel::Type::Boolean.new.cast(params[:express]), license: license.merge('_licenses' => player.licenses))
 

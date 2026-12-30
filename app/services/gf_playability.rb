@@ -133,6 +133,13 @@ class GfPlayability
     return nil unless deadline
 
     clubs = team.all_club_ids
+    # Spielgemeinschaft mit dem Stammverein (api#891 Abschnitt 4): Die Lizenz
+    # braucht keine Freigabe, eine späte Freigabe an den SG-Partner ändert an
+    # ihr nichts. So nimmt es auch invalidate_release_licenses! aus (Review
+    # 30.12.2026).
+    home_club_id = @player.home_club_entry&.dig('club_id')&.to_i
+    return nil if home_club_id && clubs.include?(home_club_id)
+
     late = late_releases(season_id, deadline).any? { |r| clubs.include?(r.requesting_club_id) }
     return nil unless late
 
@@ -157,11 +164,19 @@ class GfPlayability
 
     game_date = @at.in_time_zone(SettingDeadlines::BERLIN).to_date
     return nil if applied <= LicenseRequestCutoffs.request_cutoff(rules, game_date)
-    return nil if original(license)['express'].present? && applied <= express_cutoff_for(rules, team, game_date)
+    return nil if express_requested?(original(license)) && applied <= express_cutoff_for(rules, team, game_date)
 
     Result.new(code: 'request_after_cutoff',
                message: "Antrag nach Antragsschluss (#{Setting.weekday_time_value_text(rules.request)}) – " \
                         'für diesen Spieltag nicht rechtzeitig')
+  end
+
+  # Als Express beantragt, auch wenn die SBK den Zuschlag bei der Erteilung
+  # gestrichen hat (`express` false, Markierung im Verlauf): Rechtzeitig war der
+  # Antrag trotzdem (Review 30.12.2026).
+  def express_requested?(license)
+    license['express'].present? ||
+      Array(license['history']).any? { |h| h.is_a?(Hash) && h[License::EXPRESS_WAIVED_KEY] == true }
   end
 
   def express_cutoff_for(rules, team, game_date)
