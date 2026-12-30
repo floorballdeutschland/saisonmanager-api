@@ -44,11 +44,22 @@ module Staging
       'referee_feedbacks' => %w[line_comment communication_comment general_comment],
       'referee_observations' => %w[match_description stick_play_comment physical_play_comment
                                    penalty_line_comment game_management_comment other_matters final_comments],
-      'api_key_applications' => %w[decision_note]
+      'api_key_applications' => %w[decision_note],
+      # Zweitlizenz-/Tauschantrag (#1063): Gründe und Begründungen.
+      'gf_license_consents' => %w[reason],
+      'gf_license_requests' => %w[decision_reason]
     }.freeze
 
     # Tabellen, die auf Staging leer sein sollen.
     PURGE = %w[versions email_logs stream_credentials].freeze
+
+    # Feste Gründe der Erst-/Zweitlizenz-Ereignisse und des Rollenverlaufs.
+    # Eine Liste statt eines Musters: Ein einzelnes kleingeschriebenes Wort als
+    # Freitext (etwa ein Nachname) käme sonst durch.
+    # Die Gründe aus PlayerGfRoles kommen erst beim Lauf dazu: Die Datei wird
+    # schon beim Laden der Rake-Tasks gelesen, vor dem Autoloading.
+    GF_FIXED_REASONS = %w[legacy season_end season_switch_reverted reapproved reclassified transfer merge unmerge
+                          admin_release not_league not_adult license_removed].freeze
 
     # JSON-Schlüssel mit Nachnamen bzw. mit Namen in Freitextform.
     LAST_NAME_KEY = /\A(player_name|nachname|last_name|.+_last_name)\z/
@@ -216,6 +227,23 @@ module Staging
           'accepted_terms_ip' => nil }
       end
       rewrite('tablet_highlight_requests', %w[email]) { |_r| { 'email' => nil } }
+      # Zustimmungen zum Zweitlizenz-/Tauschantrag (#1063): Adresse der Person
+      # bzw. Empfänger der letzten Anfrage; offene Links gelten nicht.
+      rewrite('gf_license_consents', %w[email last_sent_to token_digest]) do |r|
+        { 'email' => p.generic_email(r['email'], 'zustimmung'),
+          'last_sent_to' => r['last_sent_to'].presence && p.generic_email(r['last_sent_to'], 'zustimmung'),
+          'token_digest' => nil }
+      end
+      # Ereignisse der Erst-/Zweitlizenz (#1061): Begründungen der Korrektur
+      # und Kennzeichnung sind Freitext, feste Schlüssel (season_end, merge …)
+      # bleiben.
+      rewrite('gf_license_pair_events', %w[reason reclassified_reason]) do |r|
+        { 'reason' => gf_reason(r['reason']), 'reclassified_reason' => gf_reason(r['reclassified_reason']) }
+      end
+      rewrite('gf_license_requests', %w[data], jsonb: %w[data]) do |r|
+        data = r['data']
+        { 'data' => data.is_a?(Hash) && data['override_reason'].present? ? data.merge('override_reason' => PLACEHOLDER) : data }
+      end
       rewrite('game_protests', %w[recipients], jsonb: %w[recipients]) do |r|
         list = r['recipients']
         { 'recipients' => if list.is_a?(Array)
@@ -274,12 +302,37 @@ module Staging
       return licenses unless licenses.is_a?(Array)
 
       licenses.map do |license|
-        next license unless license.is_a?(Hash) && license['history'].is_a?(Array)
+        next license unless license.is_a?(Hash)
+
+        license = license_person_fields(license)
+        next license unless license['history'].is_a?(Array)
 
         license.merge('history' => license['history'].map do |h|
           h.is_a?(Hash) && h['reason'].is_a?(String) ? h.merge('reason' => reason(h['reason'])) : h
         end)
       end
+    end
+
+    def gf_reason(value)
+      @gf_fixed_reasons ||= (GF_FIXED_REASONS + PlayerGfRoles::TERMINAL_REASONS.values).to_set
+      return value if value.blank? || @gf_fixed_reasons.include?(value)
+
+      PLACEHOLDER
+    end
+
+    # Adresse der Erziehungsberechtigten, Begründung einer GF-Ausnahme (#1063)
+    # und Begründungen im Rollenverlauf (#1061) an der Lizenz.
+    def license_person_fields(license)
+      out = license
+      if out['gf_role_history'].is_a?(Array)
+        out = out.merge('gf_role_history' => out['gf_role_history'].map do |h|
+          h.is_a?(Hash) && h['reason'].is_a?(String) ? h.merge('reason' => gf_reason(h['reason'])) : h
+        end)
+      end
+      out = out.merge('guardian_email' => p.generic_email(out['guardian_email'], 'eltern')) if out['guardian_email'].present?
+      exc = out['gf_exception']
+      out = out.merge('gf_exception' => exc.merge('reason' => PLACEHOLDER)) if exc.is_a?(Hash) && exc['reason'].present?
+      out
     end
 
     # Antworten auf Zusatzfelder eines Kurses ({ feld_id => wert }). Freitext-

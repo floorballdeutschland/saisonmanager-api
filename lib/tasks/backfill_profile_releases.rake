@@ -54,7 +54,7 @@
 # Anderer Startzeitpunkt (Vorgabe: 01.07.2026, Beginn der laufenden Saison):
 #   SINCE=2026-07-01
 
-# Regulaeres Ende einer Freigabe: 15.07., 00:00 Uhr. `add_additional_club` und
+# Regulaeres Ende einer Freigabe bis api#1062: 15.07., 00:00 Uhr. `add_additional_club` und
 # `TransferRequest#add_secondary_club_membership!` setzen beide genau das
 # (`Date.new(jahr, 7, 15).to_time`).
 #
@@ -72,8 +72,14 @@ def _release_regulaeres_ende?(roh)
   end
   return false if zeitpunkt.nil?
 
-  zeitpunkt.month == 7 && zeitpunkt.day == 15 &&
-    zeitpunkt.hour.zero? && zeitpunkt.min.zero? && zeitpunkt.sec.zero?
+  altes_ende = zeitpunkt.month == 7 && zeitpunkt.day == 15 &&
+               zeitpunkt.hour.zero? && zeitpunkt.min.zero? && zeitpunkt.sec.zero?
+  # Seit api#1062: Ende des Tages aus den Fristen (Vorgabe 31.07., 23:59:59 Ortszeit),
+  # gesetzt über TransferRequest.secondary_club_valid_until.
+  monat, tag = Setting.deadline('secondary_club_valid_until').split('-').map(&:to_i)
+  neues_ende = zeitpunkt.month == monat && zeitpunkt.day == tag &&
+               zeitpunkt.hour == 23 && zeitpunkt.min == 59 && zeitpunkt.sec == 59
+  altes_ende || neues_ende
 end
 
 # Beginn der laufenden Spielzeit: der 1. Juli, der zuletzt vergangen ist. Derselbe

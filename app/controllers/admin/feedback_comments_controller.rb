@@ -9,9 +9,10 @@ module Admin
     before_action :authorize_feedback_access!
 
     # GET /api/v2/admin/feedback_comments
-    # Feed der Rückmeldungen, filterbar nach Schiri, Top-Gruppe (Tag), Liga,
-    # Saison, Zeitraum, Notenschwelle und Thema; mit `with_comment=1`
-    # beschränkt auf die mit Freitext.
+    # Feed der Rückmeldungen, filterbar nach Schiri (ID oder Schiedsrichter-
+    # nummer), abgebender Mannschaft, Top-Gruppe (Tag), Liga, Saison, Zeitraum,
+    # Notenschwelle und Thema; mit `with_comment=1` beschränkt auf die mit
+    # Freitext.
     def index
       render json: feed.map { |feedback| comment_json(feedback) }
     end
@@ -57,6 +58,8 @@ module Admin
       rel = rel.where(leagues: { season_id: season_id }) if season_id.present?
       rel = rel.where(leagues: { id: league_id }) if league_id.present?
       rel = rel.for_referee(referee_id) if referee_id.present?
+      rel = filter_by_team(rel)
+      rel = filter_by_license_numbers(rel)
       if theme_id.present?
         rel = rel.where(id: FeedbackThemeTagging.where(feedback_theme_id: theme_id).select(:referee_feedback_id))
       end
@@ -94,6 +97,8 @@ module Admin
       rel = rel.where(leagues: { season_id: season_id }) if season_id.present?
       rel = rel.where(leagues: { id: league_id }) if league_id.present?
       rel = rel.for_referee(referee_id) if referee_id.present?
+      rel = filter_by_team(rel)
+      rel = filter_by_license_numbers(rel)
       # Bewusst KEIN filter_by_group hier: für die Themen-Auswertung ist `count`
       # die Gesamtzahl und `group_count` die Teilmenge der Top-Gruppe (siehe
       # theme_frequencies). Würde die Gruppe schon hier gefiltert, wären beide
@@ -147,6 +152,24 @@ module Admin
       relation.where('referee1_id IN (?) OR referee2_id IN (?)', ids, ids)
     end
 
+    # Über den Namen statt über die ID: Dieselbe Mannschaft hat je Liga und
+    # Saison einen eigenen Datensatz, gesucht sind aber alle ihre Abgaben.
+    def filter_by_team(relation)
+      return relation if team_name.blank?
+
+      relation.where(team_id: Team.where(name: team_name).select(:id))
+    end
+
+    # Exakte Schiedsrichternummern, mehrere durch Komma oder Leerzeichen
+    # getrennt (Treffer, sobald eine davon im Gespann steht). Eine Eingabe ohne
+    # Ziffern liefert nichts, statt still ungefiltert alles zu zeigen.
+    def filter_by_license_numbers(relation)
+      return relation if license_numbers.nil?
+
+      ids = Referee.where(lizenznummer: license_numbers).pluck(:id)
+      relation.where('referee1_id IN (:ids) OR referee2_id IN (:ids)', ids: ids)
+    end
+
     def group_referee_ids
       return [] if tag_id.blank?
 
@@ -194,6 +217,9 @@ module Admin
         game_number: game&.game_number,
         date: game&.game_day&.date,
         league: game&.league&.name,
+        # Für den Liga-Filter: Der Name allein ist über Saisons nicht eindeutig.
+        league_id: game&.league&.id,
+        season_name: season_name(game&.league&.season_id),
         team_name: feedback.team&.name,
         referee_names: feedback.referee_names,
         referee1_id: feedback.referee1_id,
@@ -212,6 +238,13 @@ module Admin
       }
     end
 
+    # Je Anfrage einmal nachschlagen: Setting.current liest bei jedem Aufruf aus
+    # dem Cache, im Feed wäre das ein Zugriff pro Rückmeldung.
+    def season_name(id)
+      @season_names ||= Hash.new { |names, key| names[key] = Setting.season_name(key) }
+      @season_names[id]
+    end
+
     # --- Parameter ------------------------------------------------------------
 
     def season_id
@@ -228,6 +261,17 @@ module Admin
 
     def referee_id
       params[:referee_id].presence
+    end
+
+    def team_name
+      params[:team_name].presence
+    end
+
+    # nil = kein Filter gesetzt, [] = gesetzt, aber ohne verwertbare Nummer.
+    def license_numbers
+      return nil if params[:license_numbers].blank?
+
+      params[:license_numbers].to_s.split(/[\s,;]+/).grep(/\A\d+\z/).map(&:to_i)
     end
 
     def theme_id
@@ -269,6 +313,8 @@ module Admin
         league_id: league_id&.to_i,
         tag_id: tag_id&.to_i,
         referee_id: referee_id&.to_i,
+        team_name: team_name,
+        license_numbers: license_numbers,
         from: from_date&.iso8601,
         to: to_date&.iso8601
       }

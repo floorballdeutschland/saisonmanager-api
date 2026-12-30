@@ -63,7 +63,9 @@ class PlayersLicenseDeleteTest < ActionDispatch::IntegrationTest
       [{ 'license_status_id' => License::APPROVED,
          'created_at' => zeitpunkt, 'created_by' => nil }]
     end
-    @player.update!(licenses: [
+    # Altbestand (vor api#1065): direkt geschrieben, die Validierung ließe
+    # eine neue Dublette nicht mehr zu.
+    @player.update_columns(licenses: [
       { 'id' => doppel_id, 'team_id' => @team.id,
         'season_id' => @league.season_id,
         'history' => verlauf.call(2.days.ago.iso8601) },
@@ -260,6 +262,7 @@ class PlayersLicenseDeleteTest < ActionDispatch::IntegrationTest
   # an der gelöschten Lizenz hängen, zeigte das Profil weiter das Abzeichen
   # „Erstlizenz" für eine Lizenz, die es nicht mehr gibt.
   test 'die Erst-/Zweitlizenz-Zuordnung wird beim Löschen abgeräumt' do
+    @league.update!(league_modus: 'league', field_size: 'GF', age_group: 'Herren')
     license_id = approved_license(extra: { 'gf_role' => 'erstlizenz' })
     login_as(create(:user, :sbk_scoped, game_operation_id: @game_operation.id))
 
@@ -268,7 +271,7 @@ class PlayersLicenseDeleteTest < ActionDispatch::IntegrationTest
     assert_response :ok
     license = @player.reload.licenses.first
     assert_nil license['gf_role']
-    assert_equal 'license_deleted', license['gf_role_history'].last['source'],
+    assert_equal 'invalidated', license['gf_role_history'].last['source'],
                  'der Verlauf der Zuordnung muss die Abräumung festhalten'
   end
 

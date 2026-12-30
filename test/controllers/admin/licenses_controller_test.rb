@@ -301,9 +301,11 @@ module Admin
     # -------------------------------------------------------------------------
 
     test 'gespeicherte gf_role wird ausgegeben, ohne Zuordnung nil' do
-      gf_buli = create(:league, game_operation: @go1, season_id: '18', league_class_id: '1fbl', field_size: 'GF')
+      gf_buli = create(:league, game_operation: @go1, season_id: '18', league_class_id: '1fbl', field_size: 'GF',
+                                 league_modus: 'league')
       buli_team = create(:team, league: gf_buli, club: @club1)
-      gf_rl = create(:league, game_operation: @go1, season_id: '18', league_class_id: 'rl', field_size: 'GF')
+      gf_rl = create(:league, game_operation: @go1, season_id: '18', league_class_id: 'rl', field_size: 'GF',
+                               league_modus: 'league')
       rl_team = create(:team, league: gf_rl, club: @club1)
 
       create(:player, with_licenses: [
@@ -325,6 +327,22 @@ module Admin
       assert_equal 'zweitlizenz', buli_row['gf_role']
       assert_equal 'erstlizenz',  rl_row['gf_role']
       assert_nil go1_row['gf_role'], 'ohne Zuordnung bleibt gf_role leer'
+    end
+
+    # Fund 28 (Staging-Test 28.12.2026): Die Begründung einer Ausnahme war nirgends sichtbar.
+    test 'Begründung einer Ausnahme steht an der Zeile, ohne Ausnahme nil' do
+      license = @player_go1.licenses.first
+      license['gf_exception'] = { 'reason' => 'Dritte Lizenz geduldet', 'created_by' => @admin.id,
+                                  'created_at' => Time.current.iso8601, 'until_season_id' => '18' }
+      @player_go1.update_column(:licenses, [license])
+
+      login_as(@admin)
+      get '/api/v2/admin/licenses', params: { season_id: '18' }
+      assert_response :success
+      rows = JSON.parse(response.body)
+
+      assert_equal 'Dritte Lizenz geduldet', rows.find { |r| r['team_id'] == @team_go1.id }['gf_exception_reason']
+      assert_nil rows.find { |r| r['team_id'] == @team_go2.id }['gf_exception_reason']
     end
 
     # -------------------------------------------------------------------------

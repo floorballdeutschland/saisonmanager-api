@@ -327,7 +327,7 @@ module Admin
                                      "Spieler##{@player.id}: clubs-Eintrag ist kein Objekt (#{c.class})")
           next
         end
-        next unless membership_current?(@player, c['valid_until'])
+        next unless membership_current?(@player, Player.effective_valid_until(c))
 
         c['club_id'].to_i
       end

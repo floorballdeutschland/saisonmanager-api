@@ -161,9 +161,9 @@ class PlayerSuspension < ApplicationRecord
   def covers_team?(team)
     return false if team.blank?
     return true if scope_kind == SCOPE_ALL
-    return team_id.to_i == team.id if scope_kind == SCOPE_TEAM
+    return covers_team_chain?(team) if scope_kind == SCOPE_TEAM
 
-    covers_league?(team.league)
+    covers_league?(team.league) || covers_chain_league?(team)
   end
 
   # Greift die Sperre auf die Lizenzzeile dieser Mannschaft in der Liste DIESER
@@ -171,9 +171,25 @@ class PlayerSuspension < ApplicationRecord
   # Liste der Liga und in der des Pokals, und die Antwort darf sich
   # unterscheiden.
   def covers_license_in?(league, team)
-    return team_id.to_i == team&.id.to_i if scope_kind == SCOPE_TEAM
+    return covers_team_chain?(team) if scope_kind == SCOPE_TEAM
 
-    covers_league?(league)
+    covers_league?(league) || covers_chain_league?(team)
+  end
+
+  # Eine Sperre für die Mannschaft oder Liga der Vorrunde gilt auch für die
+  # Kopie in der Fortführung (api#891 Abschnitt 7): Die Kette folgt den
+  # gespeicherten Vorrundenteams.
+  def covers_team_chain?(team)
+    return false if team.blank?
+    return true if team_id.to_i == team.id
+
+    team.preround_team_id.present? && team.stored_preround_chain.any? { |t| t.id == team_id.to_i }
+  end
+
+  def covers_chain_league?(team)
+    return false unless scope_kind == SCOPE_LEAGUE && team&.preround_team_id.present?
+
+    team.stored_preround_chain.drop(1).any? { |t| t.league_id.to_i == league_id.to_i }
   end
 
   # Klartext des Geltungsbereichs fuer Oberflaeche und Protokoll.

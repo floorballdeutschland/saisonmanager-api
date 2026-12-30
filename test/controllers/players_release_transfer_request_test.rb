@@ -409,9 +409,11 @@ class PlayersReleaseTransferRequestTest < ActionDispatch::IntegrationTest
   # nach einem Beenden-und-neu-Erteilen den alten, bereits beendeten Eintrag --
   # der Aufruf bliebe folgenlos und der Test gruen aus dem falschen Grund.
   def valid_until_of(club)
+    # membership_running?: Liegt das formale Ende der laufenden Saison schon
+    # zurück, läuft die Freigabe bis zum Saisonwechsel weiter (Festlegung
+    # 23.12.2026).
     eintrag = @player.reload.clubs.select do |c|
-      c['club_id'] == club.id && !c['home_club'] &&
-        c['valid_until'].present? && c['valid_until'].to_time > Time.current
+      c['club_id'] == club.id && !c['home_club'] && c['valid_until'].present? && Player.membership_running?(c)
     end.last
     assert eintrag, "keine laufende Freigabe an Verein #{club.id}"
     eintrag['valid_until']

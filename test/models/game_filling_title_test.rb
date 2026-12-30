@@ -5,7 +5,7 @@ class GameFillingTitleTest < ActiveSupport::TestCase
   setup do
     go = GameOperation.create!(name: 'Test GO', short_name: 'TGO')
     @league = League.create!(game_operation: go, name: 'DM', season_id: '1', table_modus: 'classic',
-                             league_modus: 'champ')
+                             league_modus: 'champ', field_size: 'GF', age_group: 'Herren')
     club = Club.create!
     arena = Arena.create!(name: 'Testhalle', city: 'Teststadt')
     @game_day = GameDay.create!(league: @league, arena: arena, club: club, number: 1, date: '2025-01-01')

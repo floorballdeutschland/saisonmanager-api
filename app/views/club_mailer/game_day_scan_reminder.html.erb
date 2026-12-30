@@ -4,7 +4,7 @@
 
 <p>
   alle Spielberichte für den Spieltag vom <strong><%= format_game_day_date(@game_day.date) %></strong>
-  wurden abgeschlossen. Bitte reicht innerhalb von 24 Stunden nach Spielbeginn einen Scan als PDF-Datei
+  wurden abgeschlossen. Bitte reicht innerhalb von <%= Setting.deadline('game_day_scan_hours') %> Stunden nach Spielbeginn einen Scan als PDF-Datei
   des physischen Spielberichtsbogens ein.
 </p>
 

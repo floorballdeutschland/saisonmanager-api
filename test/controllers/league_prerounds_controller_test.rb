@@ -77,8 +77,8 @@ class LeaguePreroundsControllerTest < ActionDispatch::IntegrationTest
     club_b = create(:club)
     team_a = create(:team, league: @staffel_a, club: club_a, name: 'A')
     team_b = create(:team, league: @staffel_b, club: club_b, name: 'B')
-    create(:team, league: @folge, club: club_a, name: 'A')
-    create(:team, league: @folge, club: club_b, name: 'B')
+    create(:team, league: @folge, club: club_a, name: 'A', preround_team: team_a)
+    create(:team, league: @folge, club: club_b, name: 'B', preround_team: team_b)
     create(:player, with_licenses: [{ team: team_a, status: License::APPROVED }])
     create(:player, with_licenses: [{ team: team_b, status: License::APPROVED }])
     @folge.update!(league_ids_preround: [@staffel_a.id, @staffel_b.id])
@@ -93,7 +93,7 @@ class LeaguePreroundsControllerTest < ActionDispatch::IntegrationTest
     club = create(:club)
     stamm = create(:league, game_operation: @go)
     pokal_team = create(:team, league: stamm, club: club, name: 'P', cup_leagues: [@staffel_a.id])
-    create(:team, league: @folge, club: club, name: 'P')
+    create(:team, league: @folge, club: club, name: 'P', preround_team: pokal_team)
     create(:player, with_licenses: [{ team: pokal_team, status: License::APPROVED }])
     @folge.update!(league_ids_preround: [@staffel_a.id])
 
@@ -101,6 +101,85 @@ class LeaguePreroundsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_equal 1, JSON.parse(response.body)['copied']
+  end
+
+  # --- Fortführungen (api#1065) ---
+
+  test 'copy_preround_licenses kopiert nicht ohne gespeicherte Zuordnung und nennt die Mannschaft' do
+    club = create(:club)
+    team_a = create(:team, league: @staffel_a, club: club, name: 'A')
+    folge_team = create(:team, league: @folge, club: club, name: 'A')
+    create(:player, with_licenses: [{ team: team_a, status: License::APPROVED }])
+    @folge.update!(league_ids_preround: [@staffel_a.id])
+
+    post "/api/v2/admin/leagues/#{@folge.id}/copy_preround_licenses"
+
+    assert_response :success
+    body = JSON.parse(response.body)
+    assert_equal 0, body['copied']
+    assert_equal [folge_team.id], body['unmapped'].pluck('team_id')
+  end
+
+  test 'dieselbe Mannschaft über cup_leagues braucht keine Kopie' do
+    team_a = create(:team, league: @staffel_a, club: create(:club), name: 'A', cup_leagues: [@folge.id])
+    create(:player, with_licenses: [{ team: team_a, status: License::APPROVED }])
+    @folge.update!(league_ids_preround: [@staffel_a.id])
+
+    post "/api/v2/admin/leagues/#{@folge.id}/copy_preround_licenses"
+
+    body = JSON.parse(response.body)
+    assert_equal 0, body['copied']
+    assert_equal 1, body['same_team']
+    assert_empty body['unmapped']
+  end
+
+  test 'continuation_teams zeigt Formen und Vorschlag der Heuristik' do
+    club = create(:club)
+    team_a = create(:team, league: @staffel_a, club: club, name: 'A')
+    same = create(:team, league: @staffel_b, club: create(:club), name: 'B', cup_leagues: [@folge.id])
+    own = create(:team, league: @folge, club: club, name: 'A')
+    @folge.update!(league_ids_preround: [@staffel_a.id, @staffel_b.id], continuation_type: 'placement')
+
+    get "/api/v2/admin/leagues/#{@folge.id}/continuation_teams"
+
+    assert_response :success
+    body = JSON.parse(response.body)
+    rows = body['teams'].index_by { |r| r['team_id'] }
+    assert_equal 'same_team', rows[same.id]['form']
+    assert_equal 'unmapped', rows[own.id]['form']
+    assert_equal team_a.id, rows[own.id]['proposal_team_id']
+    assert_includes body['choices'].pluck('team_id'), team_a.id
+  end
+
+  test 'update_continuation_teams speichert die Zuordnung und lehnt fremde Teams ab' do
+    team_a = create(:team, league: @staffel_a, club: create(:club), name: 'A')
+    own = create(:team, league: @folge, club: create(:club), name: 'Andere SG')
+    fremd = create(:team, league: create(:league, game_operation: @go), club: create(:club), name: 'Fremd')
+    @folge.update!(league_ids_preround: [@staffel_a.id])
+
+    put "/api/v2/admin/leagues/#{@folge.id}/continuation_teams",
+        params: { mappings: { own.id.to_s => fremd.id } }, as: :json
+    assert_response :unprocessable_entity
+    assert_nil own.reload.preround_team_id
+
+    put "/api/v2/admin/leagues/#{@folge.id}/continuation_teams",
+        params: { mappings: { own.id.to_s => team_a.id } }, as: :json
+    assert_response :success
+    assert_equal team_a.id, own.reload.preround_team_id
+    row = JSON.parse(response.body)['teams'].find { |r| r['team_id'] == own.id }
+    assert_equal 'mapped', row['form']
+  end
+
+  test 'Art der Fortführung wird gespeichert und Playoff verlangt Quellligen' do
+    save_league(continuation_type: 'playoff', league_ids_preround: [])
+    assert_response :unprocessable_entity
+
+    save_league(continuation_type: 'playoff', league_ids_preround: [@staffel_a.id])
+    assert_response :success
+    assert_equal 'playoff', @folge.reload.continuation_type
+
+    save_league(continuation_type: 'trophy', league_ids_preround: [])
+    assert_response :success
   end
 
   test 'zweite Vorrunde blockiert die Löschung ebenso' do

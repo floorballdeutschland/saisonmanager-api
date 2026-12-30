@@ -125,18 +125,20 @@ class PlayersLicenseResetTest < ActionDispatch::IntegrationTest
     assert_nil @player.reload.licenses.first['valid_until']
   end
 
-  # Anders als beim Löschen: `beantragt` gehört weiter zum laufenden Wettbewerb
-  # (License::ACTIVE_STATUSES), die Zuordnung bleibt also gültig. Sie
-  # abzuräumen kostete den Verband den zweiten Tausch der Saison
-  # (Player::GF_ROLE_SWAP_LIMIT), nur um denselben Stand wiederherzustellen.
-  test 'die Erst-/Zweitlizenz-Zuordnung bleibt beim Zurücksetzen erhalten' do
+  # Seit api#891 trägt nur eine erteilte Lizenz eine Rolle. Beim Zurücksetzen
+  # fällt sie weg (`reset`); eine Kombination bleibt bestehen und stellt die
+  # Rollen bei der erneuten Erteilung wieder her (PlayersGfPairTest).
+  test 'die Erst-/Zweitlizenz-Zuordnung fällt beim Zurücksetzen weg' do
+    @league.update!(league_modus: 'league', field_size: 'GF', age_group: 'Herren')
     license_id = approved_license(extra: { 'gf_role' => 'erstlizenz' })
     login_as(create(:user, :sbk_scoped, game_operation_id: @game_operation.id))
 
     reset_license(license_id)
 
     assert_response :ok
-    assert_equal 'erstlizenz', @player.reload.licenses.first['gf_role']
+    license = @player.reload.licenses.first
+    assert_nil license['gf_role']
+    assert_equal 'reset', license['gf_role_history'].last['source']
   end
 
   # --- Die Pflicht-Begründung ----------------------------------------------

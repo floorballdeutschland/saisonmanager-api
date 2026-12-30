@@ -765,7 +765,7 @@ module Admin
       ids = Array(club_ids).compact
       return scope.none if ids.empty?
 
-      scope.where('teams.club_id IN (:ids) OR teams.syndicate_clubs && ARRAY[:ids]::integer[]', ids: ids)
+      scope.where('teams.club_id IN (:ids) OR (teams.syndicate AND teams.syndicate_clubs && ARRAY[:ids]::integer[])', ids: ids)
     end
 
     # Setzt user.teams aus params[:teams], sofern ein TM-Konto angelegt wird und

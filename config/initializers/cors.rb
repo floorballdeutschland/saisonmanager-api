@@ -34,7 +34,9 @@ Rails.application.config.middleware.insert_before 0, Rack::Cors do
     resource '*',
              headers: :any,
              credentials: true,
-             expose: %w[access-token expiry token-type uid client],
+             # content-disposition: Dateiname beim Download (Zustimmung der
+             # Person, #1063), sonst nur bei gleicher Herkunft lesbar.
+             expose: %w[access-token expiry token-type uid client content-disposition],
              methods: %i[get post put patch delete options head]
   end
 

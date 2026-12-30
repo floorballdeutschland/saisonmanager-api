@@ -122,7 +122,7 @@ class LicenseStatusYoungestEntryTest < ActiveSupport::TestCase
   # Die Partnerlogik der GF-Erst-/Zweitlizenz, die das Frontend in der
   # Spielermaske spiegelt.
   test 'gf_competition_licenses erkennt die aktive Partnerlizenz trotz Offset-Unordnung' do
-    league = create(:league, field_size: 'GF', age_group: 'Erwachsene', female: false)
+    league = create(:league, league_modus: 'league', field_size: 'GF', age_group: 'Herren', female: false)
     own_team = create(:team, club: @former_club, league: league)
     partner_team = create(:team, club: @requesting_club, league: league)
     licenses = [

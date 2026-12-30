@@ -33,7 +33,7 @@ module LicenseEffectiveStatus
   module_function
 
   def current_entry(license)
-    Array(license && license['history']).max_by { |h| sort_key(h) }
+    latest(Array(license && license['history']))
   end
 
   def current_status_id(license)
@@ -43,9 +43,22 @@ module LicenseEffectiveStatus
   # Der jüngste Eintrag, der keine Sperre ist. Fuer eine Lizenz ohne Sperre in
   # der History ist das derselbe Eintrag wie `current_entry`.
   def base_entry(license)
-    Array(license && license['history'])
-      .reject { |h| h['license_status_id'].to_i == License::SUSPENDED }
-      .max_by { |h| sort_key(h) }
+    latest(Array(license && license['history']).reject { |h| h['license_status_id'].to_i == License::SUSPENDED })
+  end
+
+  # Jüngster Eintrag. Auf die Sekunde genau, bei Gleichstand der spätere im
+  # Verlauf: Einträge derselben Sekunde stehen teils mit, teils ohne
+  # Sekundenbruchteile im Bestand (Time-Objekt vs. ISO-Text), und ein eben
+  # angehängter Eintrag „…:00“ sortierte sonst hinter ein älteres „…:00.400“
+  # (Review 23.12.2026). Der Verlauf ist in der Reihenfolge des Anhängens
+  # gespeichert; das Zusammenführen sortiert ihn nach sort_key.
+  def latest(entries)
+    entries.each_with_index.max_by { |h, i| [second_key(h), i] }&.first
+  end
+
+  def second_key(entry)
+    time = parse_time(entry['created_at'])
+    time ? [1, time.to_i] : [0, 0]
   end
 
   def base_status_id(license)

@@ -7,6 +7,16 @@ class League < ApplicationRecord
   include LeagueRefereeAssignment
   include LeagueCompetition
   include LeaguePrerounds
+  include LeagueContinuation
+  include LeagueGfCompetition
+  include LeagueAgeClass
+
+  # Änderungen an Wettbewerbsfeldern sind nachvollziehbar (api#891): Sie
+  # entscheiden, ob Lizenzen eine Erst-/Zweitlizenz-Rolle tragen.
+  has_paper_trail only: %w[name age_group field_size female league_modus league_class_id continuation_type
+                           league_ids_preround league_id_preround game_operation_id season_id gf_6_8_league_ids
+                           deadline before_deadline female_overage_years age_limit_override
+                           age_limit_override_reason]
   include LeagueLicenseSuspensions
   include LeagueFinalStanding
 
@@ -373,6 +383,22 @@ class League < ApplicationRecord
     user.present? && Array(user.permission_hash[:admin]).include?(0)
   end
 
+  # Wer die Liga-Kennung (division_key, api#891) pflegen darf: Admin und die
+  # SBK des Spielbetriebs der Liga (FD wie LV), eine globale SBK für alle.
+  # Ohne Spielbetrieb (Recht für die Maske): jede SBK.
+  def self.division_key_editor?(user, game_operation_id = nil)
+    return false if user.blank?
+
+    ph = user.permission_hash
+    return true if ph[:admin].present?
+
+    sbk = Array(ph[:sbk]).flatten.map(&:to_i)
+    return false if sbk.empty?
+    return true if sbk.include?(0) || game_operation_id.nil?
+
+    sbk.include?(game_operation_id.to_i)
+  end
+
   # Mannschaften kostenfreier Ligen der Saison mit dem Namen der Liga, für die
   # Gebührenrechnung. Nur direkt zugeordnete (league_id): Eine
   # Vereinsmannschaft, die über cup_leagues bei einem kostenfreien Turnier
@@ -419,6 +445,8 @@ class League < ApplicationRecord
       before_deadline:,
       minimum_age:,
       female_overage_years:,
+      # Altersklasse (#1064): berechnete Grenzen, Ausnahme, Abweichung.
+      **age_class_hash,
       parental_consent_required:,
       referee_feedback_enabled:,
       # Name der YouTube-Playlist der Übertragungen dieser Liga. Kein Geheimnis --
@@ -442,6 +470,13 @@ class League < ApplicationRecord
       league_ids_preround: preround_league_ids,
       preround_point_modus:,
       preround_transfer_scope:,
+      # Art der Fortführung (api#1065); nil = keine Fortführung.
+      continuation_type:,
+      # Liga-Kennung (api#891): Staffeln derselben Liga; leer = eigene Liga.
+      division_key:,
+      # Relegation / Meisterschaft nach § 6.8 (api#891 Abschnitt 9): die
+      # betroffenen Ligen; leer = keine Einschränkung.
+      gf_6_8_league_ids: Array(gf_6_8_league_ids),
       # league_id_preseason: league_id_preseason,
       # preround_scorer_modus: preround_scorer_modus,
       table_modus:,
@@ -565,7 +600,8 @@ class League < ApplicationRecord
     end.min
   end
 
-  def express_license_window_open?(today: Date.current, days: 3)
+  # Vorgabe 3 Tage, gepflegt in den Fristen (api#1062).
+  def express_license_window_open?(today: Date.current, days: Setting.deadline('express_window_days'))
     d = first_game_day_date
     return false unless d
 
@@ -1077,6 +1113,8 @@ class League < ApplicationRecord
 
     release_dates = with_release_dates ? license_release_dates(team_licenses, all_teams) : {}
     suspensions = license_suspensions(team_licenses)
+    # Spielberechtigung je Zeile (GfPlayability): Freigaben einmal für alle.
+    GfPlayabilityCache.preload_releases(team_licenses.values.flatten.map(&:id))
 
     leagues.to_h do |league|
       [league.id, league.build_license_items(teams_by_league[league.id] || [], team_licenses, teams_by_id,
@@ -1295,8 +1333,25 @@ class League < ApplicationRecord
             # einer Pokalliste ohne Regel keine Ausnahme braucht.
             female_overage: female_overage?(player.birthdate, player.gender)
           }
+          # Spielberechtigung je Liste (api#892, § 6.8): Der Status bleibt, die
+          # Zeile trägt den Hinweis. `context[:at]`: Ende des Spieltags.
+          if base_active
+            playability = GfPlayability.check(player, license, self, team, at: context[:at], teams_by_id:)
+            player_item[:team_license][:playability] = playability.as_json if playability
+          end
 
           if with_other_licenses
+            # Für die Genehmigungskarte eines offenen Antrags: Pflicht und
+            # Erlaubnis der Erst-/Zweitlizenz entscheidet die API (api#891).
+            if base_status_id.to_i == License::REQUESTED && team.league&.gf_league_competition?
+              # Mit dem angemeldeten Konto (#1063): Antragsstand und
+              # „kostenfrei ablehnen“ hängen an der Rolle.
+              player_item[:team_license][:gf] =
+                GfRoleAssignment.new(player, user: User.current_user, ph: gf_flags_permission_hash)
+                                .flags(license, with_correction: false)
+                                .slice(:gf_league_competition, :gf_role_required, :gf_role_allowed, :gf_pair_role,
+                                       :gf_request, :gf_requested_role, :gf_free_rejection_allowed)
+            end
             player_item[:other_licenses] = other_license_items(player, team.id, teams_by_id, License::ACTIVE_STATUSES)
             annotate_license_teams!(player_item, teams_by_id, Array(suspensions[player.id]),
                                     row_team_id: team.id, row_status_id: last_status_id)
@@ -1467,11 +1522,17 @@ class League < ApplicationRecord
         # Kontext für die Erst-/Zweitlizenz-Zuordnung bei der Genehmigung:
         # liegt die andere Lizenz im selben GF-Erwachsenen-Wettbewerb?
         gf_adult: other_league&.gf_adult? || false,
+        gf_league_competition: other_league&.gf_league_competition? || false,
         female: other_league&.female,
         gf_role: l['gf_role']
       }
     end
   end
+
+  def gf_flags_permission_hash
+    @gf_flags_permission_hash ||= User.current_user&.permission_hash || {}
+  end
+  private :gf_flags_permission_hash
 
   def licenses_csv
     league_teams = teams.to_a

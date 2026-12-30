@@ -6,6 +6,10 @@ FactoryBot.define do
     table_modus { 'classic' }
     league_category_id { '1' }
     league_class_id { '1fbl' }
+    # Ligen mit Modus brauchen Feldgröße und Altersklasse (api#891). Ohne Modus
+    # (wie Altligen) bleiben sie leer, das ist der Stand der meisten Tests.
+    field_size { league_modus.present? ? 'GF' : nil }
+    age_group { league_modus.present? ? 'Herren' : nil }
 
     # Mit Trait klare Saison-Semantik im Test ablesbar:
     trait :current_season do

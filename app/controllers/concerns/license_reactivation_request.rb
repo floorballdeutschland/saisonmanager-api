@@ -21,6 +21,8 @@ module LicenseReactivationRequest
     # Eilbearbeitung, die niemand ausloest.
     return :reactivation_express if express_requested
 
+    gf_reactivation_deadline!(player, license, team) # #1063
+
     player.request_reactivation!(license, current_user.id, guardian_email:, minor_consent_at:)
     player.save ? :ok : :save_failed
   end

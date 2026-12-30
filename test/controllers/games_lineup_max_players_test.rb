@@ -96,7 +96,8 @@ class GamesLineupMaxPlayersTest < ActionDispatch::IntegrationTest
   end
 
   test 'ohne Feldgröße gibt es keine Grenze' do
-    @league.update!(field_size: nil)
+    # Altbestand: Seit api#891 verlangt die Validierung eine Feldgröße.
+    @league.update_columns(field_size: nil)
     @game.update!(players: { 'home' => free_text_entries(25), 'guest' => [] })
 
     post add_path('home'), params: { player_id: licensed_player.id, trikot_number: 99 }, as: :json

@@ -41,7 +41,7 @@
 <p style="font-size: 0.85em; color: #666;">
   Die Bewertung ist ab Beginn des letzten Spiels möglich und gilt für den
   gesamten Spieltag, nicht für ein einzelnes Spiel. Ohne Rückmeldung gilt der
-  Spieltag 48 Stunden nach Spieltagsende automatisch als bestätigt.
+  Spieltag <%= Setting.deadline('referee_auto_confirm_hours') %> Stunden nach Spieltagsende automatisch als bestätigt.
 </p>
 
 <hr>

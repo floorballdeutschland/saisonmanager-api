@@ -239,7 +239,8 @@ class TeamInfoVmTest < ActionDispatch::IntegrationTest
   # verschafft dem Ex-Partner also keinen Zugriff.
   test 'syndicate_clubs ohne Verbund-Flag verschafft keinen Zugriff' do
     partner = create(:club, game_operation: @go)
-    @team.update!(syndicate: false, syndicate_clubs: [partner.id])
+    # Altbestand: Die Validierung lässt den Zustand nicht mehr zu (api#891).
+    @team.update_columns(syndicate: false, syndicate_clubs: [partner.id])
     login(create(:user, :vm, club_id: partner.id))
 
     patch "/api/v2/admin/teams/#{@team.id}/info", params: { team: { name: 'Ex-Partner' } }

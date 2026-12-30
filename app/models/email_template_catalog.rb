@@ -879,6 +879,121 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'game_time', description: 'Anpfiff (Startzeit des Spiels)' }
       ]
     },
+    'GfRoleMailer#role_promoted' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'role_promoted',
+      description: 'Erst-/Zweitlizenz (api#891): Die Erstlizenz ist entfallen, die bisherige Zweitlizenz ist ' \
+                   'jetzt Erstlizenz. An den Verein der Mannschaft, bei FD-Beteiligung zusätzlich an ' \
+                   'lizenzdokumente@. Nur wenn die Mails in den Einstellungen eingeschaltet sind.',
+      default_subject: 'Zweitlizenz wird Erstlizenz: {{player_name}} ({{team_name}})',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'team_name', description: 'Mannschaft der umgewandelten Lizenz' }
+      ]
+    },
+    'GfRoleMailer#role_anomaly' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'role_anomaly',
+      description: 'Erst-/Zweitlizenz (api#891): Der Abgleich hat einen Widerspruch gefunden, der mit diesem ' \
+                   'Speichern entstanden ist. An die SBK des zuständigen Spielbetriebs, bei FD-Beteiligung an ' \
+                   'lizenzdokumente@. Nur wenn die Mails in den Einstellungen eingeschaltet sind.',
+      default_subject: 'Erst-/Zweitlizenz prüfen: {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'anomaly', description: 'Beschreibung des Widerspruchs' }
+      ]
+    },
+    'GfRoleMailer#role_corrected' => {
+      mailer_class: 'GfRoleMailer',
+      action_name: 'role_corrected',
+      description: 'Erst-/Zweitlizenz (#1061): Eine Zuordnung wurde korrigiert oder ein Tausch nachträglich als ' \
+                   'Korrektur gekennzeichnet. An lizenzdokumente@, wenn FD beteiligt ist, sonst an die SBK des ' \
+                   'zuständigen Spielbetriebs, wenn sie nicht selbst korrigiert hat. Nur wenn die Mails in den ' \
+                   'Einstellungen eingeschaltet sind.',
+      default_subject: 'Erst-/Zweitlizenz {{action}}: {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'action', description: '„korrigiert“ oder „Tausch als Korrektur gekennzeichnet“' }
+      ]
+    },
+    'GfLicenseRequestMailer#person_consent' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'person_consent',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): Link zur Zustimmung an die Person, bei ' \
+                   'Minderjährigen an die Erziehungsberechtigten.',
+      default_subject: '{{kind}}: Deine Zustimmung wird benötigt – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'url', description: 'Link zur Bestätigungsseite (persönlich, gilt bis zur Entscheidung)' }
+      ]
+    },
+    'GfLicenseRequestMailer#club_consent' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'club_consent',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): Bitte um Zustimmung an Stammverein bzw. Verein der ' \
+                   'anderen Lizenz.',
+      default_subject: '{{kind}}: Zustimmung des Vereins benötigt – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'club_name', description: 'Name des Vereins, der zustimmen soll' }
+      ]
+    },
+    'GfLicenseRequestMailer#sbk_consent' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'sbk_consent',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): Bitte um Zustimmung an die SBK eines beteiligten ' \
+                   'Spielbetriebs, sobald Person und Vereine zugestimmt haben. Über die Lizenz entscheidet ' \
+                   'danach die SBK der neuen Lizenz; ein Tausch wird mit der letzten Zustimmung ausgeführt.',
+      default_subject: '{{kind}}: Zustimmung der SBK benötigt – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' }
+      ]
+    },
+    'GfLicenseRequestMailer#ready_for_decision' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'ready_for_decision',
+      description: 'Zweitlizenz-Antrag (#1063): An die SBK, die die neue Lizenz erteilt, sobald alle ' \
+                   'Zustimmungen vorliegen (einmal je Antrag; entfällt, wenn die Express-Mail schon an ' \
+                   'dieselbe Adresse ging).',
+      default_subject: '{{kind}} bereit zur Entscheidung: {{player_name}} ({{team_name}})',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“' },
+        { key: 'team_name', description: 'Mannschaft der neuen Lizenz' }
+      ]
+    },
+    'GfLicenseRequestMailer#request_closed' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'request_closed',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): An den antragstellenden Verein und die um Zustimmung ' \
+                   'gebetenen Vereine, wenn der Antrag endet (abgelehnt, zurückgezogen); bei Erteilung bzw. ' \
+                   'Tausch an alle beteiligten Vereine.',
+      default_subject: '{{kind}} {{status}}: {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'status', description: 'Ergebnis des Antrags' }
+      ]
+    },
     'PlayerMailer#express_license_requested' => {
       mailer_class: 'PlayerMailer',
       action_name: 'express_license_requested',
