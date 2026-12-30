@@ -126,8 +126,8 @@ class GameMailer < ApplicationMailer
     templated_mail(
       to: protest.recipients,
       # Wie bei der SBK-Mail (ProtestsController#notify_sbk): ohne SBK-Adresse
-      # das Ansetzungs-Postfach, damit „antwortet einfach" irgendwo ankommt.
-      default_reply_to: @game.state_association&.effective_sbk_email.presence || RefereeMailer::REPLY_TO,
+      # die SBK von Floorball Deutschland, damit „antwortet einfach" ankommt.
+      default_reply_to: StateAssociation.sbk_email_for(@game.state_association),
       placeholders: {
         game_number: @game.game_number,
         home_team: @game.home_team_name,

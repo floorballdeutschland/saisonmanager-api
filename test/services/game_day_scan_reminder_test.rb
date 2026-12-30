@@ -42,6 +42,43 @@ class GameDayScanReminderTest < ActiveSupport::TestCase
     assert_not_includes body, 'nächsten Tage'
   end
 
+  # Antworten auf die Erinnerung (Rückfragen, Korrekturen am Spielbericht)
+  # landeten in system@ und erreichten die SBK nie (api#1057).
+  test 'Antworten gehen an die SBK des Spielbetriebs' do
+    @sa.update!(sbk_email: 'sbk@lv.example.de')
+
+    GameDayScanReminder.notify_due
+
+    assert_equal ['sbk@lv.example.de'], ActionMailer::Base.deliveries.last.reply_to
+  end
+
+  test 'ohne eigene SBK-Adresse gilt die des Verbunds' do
+    verbund = create(:state_association, scan_required: true, sbk_email: 'sbk@verbund.example.de')
+    @sa.update!(parent: verbund, sbk_email: nil)
+
+    GameDayScanReminder.notify_due
+
+    assert_equal ['sbk@verbund.example.de'], ActionMailer::Base.deliveries.last.reply_to
+  end
+
+  test 'ohne jede SBK-Adresse gehen Antworten an die SBK von Floorball Deutschland' do
+    @sa.update!(sbk_email: nil)
+
+    GameDayScanReminder.notify_due
+
+    assert_equal [StateAssociation::SBK_FALLBACK_EMAIL], ActionMailer::Base.deliveries.last.reply_to
+  end
+
+  test 'eine gepflegte Mailvorlage behaelt den Vorrang' do
+    @sa.update!(sbk_email: 'sbk@lv.example.de')
+    EmailTemplate.create!(mailer_class: 'ClubMailer', action_name: 'game_day_scan_reminder', locale: 'de',
+                          reply_to_address: 'gepflegt@example.de')
+
+    GameDayScanReminder.notify_due
+
+    assert_equal ['gepflegt@example.de'], ActionMailer::Base.deliveries.last.reply_to
+  end
+
   test 'innerhalb der ersten Stunde wird nicht erinnert' do
     @game.update_columns(match_record_closed_at: 30.minutes.ago)
 

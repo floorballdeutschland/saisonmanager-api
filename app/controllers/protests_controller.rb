@@ -91,13 +91,12 @@ class ProtestsController < ApplicationController
 
   # Der Upload ist gespeichert; eine scheiternde Mail darf ihn nicht als Fehler
   # zurückmelden. Ohne SBK-Adresse geht das Formular wie das Berichtsformular
-  # an das Ansetzungs-Postfach statt nirgends.
+  # an die SBK von Floorball Deutschland statt nirgends (api#1057).
   def notify_sbk(protest)
     sa = protest.game.state_association
-    sbk_email = sa&.effective_sbk_email.presence
-    unless sbk_email
-      Rails.logger.warn("Protest: keine SBK-Adresse (Spiel #{protest.game_id}), geht an #{RefereeMailer::REPLY_TO}")
-      sbk_email = RefereeMailer::REPLY_TO
+    sbk_email = StateAssociation.sbk_email_for(sa)
+    if sa&.effective_sbk_email.blank?
+      Rails.logger.warn("Protest: keine SBK-Adresse (Spiel #{protest.game_id}), geht an #{sbk_email}")
     end
     GameMailer.protest_submitted_to_sbk(protest, sbk_email).deliver_later
   rescue StandardError => e

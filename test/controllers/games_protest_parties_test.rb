@@ -238,7 +238,7 @@ class GamesProtestPartiesTest < ActionDispatch::IntegrationTest
     assert_equal %w[guest], @game.game_protests.pluck(:party)
   end
 
-  test 'die Mail an die Partei antwortet ohne SBK-Adresse an das Ansetzungs-Postfach' do
+  test 'die Mail an die Partei antwortet ohne SBK-Adresse an die SBK von Floorball Deutschland' do
     @sa.update!(sbk_email: nil)
     @game.update!(protest: true, protest_parties: %w[guest])
     login(@vm)
@@ -246,6 +246,6 @@ class GamesProtestPartiesTest < ActionDispatch::IntegrationTest
     perform_enqueued_jobs { close_match_record }
 
     mail = ActionMailer::Base.deliveries.find { |m| m.subject.include?('Protestformular hochladen') }
-    assert_equal [RefereeMailer::REPLY_TO], mail.reply_to
+    assert_equal [StateAssociation::SBK_FALLBACK_EMAIL], mail.reply_to
   end
 end

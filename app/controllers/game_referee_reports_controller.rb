@@ -147,13 +147,13 @@ class GameRefereeReportsController < ApplicationController
     return if reasons.empty?
 
     # Wie RefereeMailer#sbk_reply_to: Ohne SBK-Adresse (auch nicht geerbt)
-    # landet der Bericht im Ansetzungs-Postfach statt nirgends. Gerade im
-    # manuellen Modus wäre er sonst verloren, weil die VSK ihn nicht bekommt.
-    sbk_email = state_association.effective_sbk_email.presence
-    unless sbk_email
+    # landet der Bericht bei der SBK von Floorball Deutschland statt nirgends.
+    # Gerade im manuellen Modus wäre er sonst verloren, weil die VSK ihn nicht
+    # bekommt. Vorher war der Rückfall die Ansetzung (api#1057).
+    sbk_email = StateAssociation.sbk_email_for(state_association)
+    if state_association.effective_sbk_email.blank?
       Rails.logger.warn("GameRefereeReportsController: keine SBK-Adresse für LV #{state_association.id}, " \
-                        "Berichtsformular zu Spiel #{@game.id} geht an #{RefereeMailer::REPLY_TO}")
-      sbk_email = RefereeMailer::REPLY_TO
+                        "Berichtsformular zu Spiel #{@game.id} geht an #{sbk_email}")
     end
 
     RefereeMailer.referee_report_to_sbk(

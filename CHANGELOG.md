@@ -9,6 +9,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- Antworten auf die Scan-Erinnerung („Spielbericht-Scans einreichen“) gehen an die SBK des Spielbetriebs der Liga statt an `system@saisonmanager.de` (#1057). Die Mail fordert ausdrücklich zur Antwort auf, Rückfragen und Korrekturen zum Spielbericht kamen bisher aber nie bei der SBK an. Ohne eigene SBK-Adresse gilt wie überall die des übergeordneten Verbunds. Der Mailtext nennt jetzt die SBK als Empfänger. Eine gepflegte Mailvorlage behält den Vorrang.
+- Hat ein Landesverband keine SBK-Adresse, auch keine geerbte, gehen Protestformular und Berichtsformular an die SBK von Floorball Deutschland (`sbk@floorball.de`) statt an die Schiedsrichteransetzung (`sr-ansetzungen@floorball.de`) (#1057). Dasselbe gilt für die Antwortadresse der Einladung zum Protest-Upload, der Erinnerung ans Berichtsformular und der Weiterleitung an die VSK. Neu ist dafür die gemeinsame Stelle `StateAssociation.sbk_email_for`.
+
 ### Neu
 - Art der Fortführung an der Liga (#1065): Playoff/Playdown, Platzierungs-, Meister- oder Zwischenrunde, Relegation, Meisterschaft im Ligenwettbewerb, Deutsche Meisterschaft, Trophy (`continuation_type`). Playoff, Platzierungsrunde, Relegation und Meisterschaft im Ligenwettbewerb brauchen mindestens eine Vorrunden-Liga (Quellliga), sonst lehnt das Speichern ab. Die Quellligen werden bei der Liga-Kopie nicht übernommen; eine Art, die Quellligen verlangt, bleibt dann leer und die Kopie meldet einen Hinweis. `rake leagues:set_continuation_types` setzt die Art der vorhandenen Fortführungen einer Saison (Probelauf, `APPLY=1` schreibt).
 - Zuordnung der Mannschaften einer Fortführung zu ihren Vorrundenteams (#1065): `GET/PUT admin/leagues/:id/continuation_teams`, gespeichert in `teams.preround_team_id`. In der Regel spielt dieselbe Mannschaft weiter (über „bestehende Mannschaften aufnehmen“); nur eigene Mannschaften der Fortführung brauchen eine Zuordnung. Die gespeicherte Zuordnung schlägt die Heuristik über Verein, Name und Kürzel, auch für die Tabellenübernahme.
