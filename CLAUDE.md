@@ -71,6 +71,10 @@ When building arrays of `go_ids` from `permission_hash`, always use `go_ids.flat
 
 **Auditing:** `paper_trail` tracks model changes. `User.current_user` is set via `request_store` for whodunnit tracking (see `app/models/concerns/user_trackable.rb`).
 
+## Role handbook (doku.saisonmanager.de)
+
+The user documentation is one file, `docs/rollenhandbuch.html` in the frontend repo (`~/saisonmanager`), served as doku.saisonmanager.de (staging mirror: doku.saisonmanager.dev). Every change users can notice or must know about — rules and checks, deadlines, permissions, automatic mails, public API endpoints and fields — needs a handbook update in the companion frontend PR, or the PR description says why none is needed (section „Rollenhandbuch“ of the PR template). When permissions change, update the „Rechtematrix“ chapter too. Describe what the target branch does; for features behind a switch, describe both states.
+
 ## Versioning & Changelog
 
 Version is defined in `config/initializers/version.rb` as `SAISONMANAGER_VERSION`.

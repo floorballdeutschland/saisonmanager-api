@@ -28,6 +28,10 @@ Datenschutzregeln wie für die Produktion.
    der PR gegen `main`; von `staging` abgezweigt nähme er dessen ganzen Rückstand mit.
 4. **Umsetzung mit Tests und CHANGELOG-Eintrag** (nur API, siehe unten). Lokal laufen alle
    Tests und RuboCop bzw. ESLint.
+   Ändert sich etwas, das Nutzer sehen oder wissen müssen (Seiten, Menüpunkte, Rechte, Regeln,
+   Fristen, Mails, öffentliche API), wird das Rollenhandbuch (`docs/rollenhandbuch.html` im
+   Frontend-Repo, doku.saisonmanager.de) im selben bzw. im zugehörigen Frontend-PR angepasst.
+   Sonst steht im PR, warum es nicht nötig ist (Abschnitt „Rollenhandbuch“ der PR-Vorlage).
 5. **Pull Request gegen `staging`.** Die CI läuft auch dort. Review durch Daniel oder
    Martin; das Ergebnis steht als Kommentar am PR („Review durch …“). ✋
 6. **Merge nach `staging`** als echter Merge-Commit. Der Branch wird für den PR gegen `main`
