@@ -182,6 +182,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Lizenzen der laufenden Saison gelten in der öffentlichen Lizenzliste und im Spielsekretariat bis zum Saisonwechsel nicht als abgelaufen (#1062, neues Feld `valid_until_expired`).
 - Das Wunschdatum eines Transfers wird gegen den Kalendertag in deutscher Zeit geprüft (#1062).
 - Lizenzantrag (#891): Mitgliedschaft und Antragssperre werden vor den GF-Grenzen und der Kopie in einer Fortführung geprüft; die Absage nennt so keine Lizenzen fremder Personen mehr. Die für eine Kombination zuständige SBK bearbeitet die Erst-/Zweitlizenz auch an der Partnerlizenz im anderen Spielbetrieb.
+- Mehrstufige Fortführungen (#1079): `rake licenses:mark_copies` folgt der ganzen Kette (Hauptrunde → Zwischenrunde → …). Quelle ist die erteilte Lizenz an der Stufe, die der Hauptrunde am nächsten liegt, auch in einer Zwischenrunde. Zwei Mannschaften eines Vereins, die die Heuristik auf dasselbe Vorrundenteam abbildet, kennzeichnet der Lauf nicht und meldet sie. Neue Leseprüfung `rake leagues:check_continuation_chains SEASON=…` (Ketten, Lücken, Mannschaften ohne Zuordnung, übersprungene Lizenzen, Ligen mit Fortführungsnamen ohne Art oder Quellligen, mehrdeutige Zuordnungen).
+- Neue Mannschaft ohne Vorrunde (#1079): In der Zuordnung der Fortführung lässt sich eine eigene Mannschaft als „neu, ohne Vorrunde“ kennzeichnen (`mappings` mit `"new"`, gespeichert als Verweis auf sich selbst, `form: 'new_team'`). Sie ist ihre eigene Hauptrunde, die Heuristik schlägt nichts vor. `continuation_teams` meldet `chain_gap`, wenn die zugeordnete Vorrundenmannschaft selbst in einer Fortführung ohne Zuordnung spielt.
+- `rake leagues:set_continuation_types` (#1079): Ungültige Ligen werden gemeldet und übersprungen, statt den Lauf abzubrechen. Ligen mit Fortführungsnamen ohne Quellligen stehen in einer eigenen Liste, am Ende steht die Zahl der Profile aus dem Rollenabgleich.
 
 ## [2.16.0] - 2026-12-29
 

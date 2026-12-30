@@ -83,6 +83,9 @@ module LeaguePrerounds
     current_count_by_club = current_teams.group_by(&:club_id).transform_values(&:size)
 
     current_teams.each_with_object({}) do |team, matches|
+      # „Neu, ohne Vorrunde“ (#1079): keine Zuordnung, auch keine geratene.
+      next if team.without_preround?
+
       candidates = candidates_by_club[team.club_id] || []
       next if candidates.empty? && team.preround_team_id.blank?
 
