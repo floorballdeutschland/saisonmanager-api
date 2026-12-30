@@ -12,7 +12,9 @@
   <% end %>
 </ul>
 
-<p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.</p>
+<p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“:</p>
+
+<%= render 'gf_license_request_mailer/button', url: @requests_url, label: 'Zu den Zweitlizenz-Anträgen' %>
 
 <p>
   Das Saisonmanager-Team<br>

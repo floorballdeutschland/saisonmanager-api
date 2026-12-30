@@ -11,12 +11,14 @@
 
 <% if @fee_text %>
   <p>
-    Die beantragte Lizenz für <%= @request.team&.name %> ist <%= @request.status == 'rejected' ? 'abgelehnt' : 'zurückgezogen' %>
-    – <strong><%= @fee_text %></strong>.<% if @express_waived %> Der Express-Zuschlag entfällt.<% end %>
+    Die beantragte Lizenz für <%= @request.team&.name %> wurde <strong><%= @fee_text %></strong>
+    <%= @request.status == 'rejected' ? 'abgelehnt' : 'zurückgezogen' %>.<% if @express_waived %> Der Express-Zuschlag entfällt.<% end %>
   </p>
 <% end %>
 
-<p>Alle Anträge eures Vereins findet ihr im Saisonmanager unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.</p>
+<p>Alle Anträge eures Vereins findet ihr im Saisonmanager unter „Zweitlizenz-Anträge“:</p>
+
+<%= render 'gf_license_request_mailer/button', url: @requests_url, label: 'Zu den Zweitlizenz-Anträgen' %>
 
 <p>
   Das Saisonmanager-Team<br>

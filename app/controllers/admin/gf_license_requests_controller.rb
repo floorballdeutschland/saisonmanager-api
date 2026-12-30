@@ -149,6 +149,8 @@ module Admin
       resend_allowed = may_resend_as_sbk?(request)
       admin = ph[:admin].present?
       json = request.as_summary_json.merge(
+        # Name der entscheidenden Person nur für SBK und Admin (Fund 35).
+        decided_by_name: request.decided_by_name,
         free_rejection_allowed: request.open? &&
           GfLicenseRequestFlow.new(request.player, user: current_user, ph:).free_rejection_allowed?(request),
         consents: request.consents.sort_by(&:id).map do |c|

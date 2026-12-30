@@ -10,10 +10,11 @@
   <li>Bestehende Lizenz: <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
 </ul>
 
-<p>
-  Erteilen oder ablehnen könnt ihr die Lizenz in der Lizenzverwaltung der Liga; den Antrag mit allen
-  Zustimmungen findet ihr unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.
-</p>
+<p>Erteilen oder ablehnen könnt ihr die Lizenz in der Lizenzverwaltung der Liga:</p>
+
+<%= render 'gf_license_request_mailer/button', url: @decision_url, label: 'Zur Lizenzverwaltung' %>
+
+<p>Den Antrag mit allen Zustimmungen findet ihr unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.</p>
 
 <p>
   Das Saisonmanager-Team<br>

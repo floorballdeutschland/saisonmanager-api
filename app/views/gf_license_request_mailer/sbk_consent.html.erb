@@ -1,4 +1,4 @@
-<h2><%= @kind_label %>: Entscheidung der SBK benötigt</h2>
+<h2><%= @kind_label %>: Zustimmung der SBK benötigt</h2>
 
 <p>
   Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> liegt ein <%= @kind_label %> vor.
@@ -9,7 +9,15 @@
   <li>Mannschaften: <%= @request.team&.name %> (<%= @request.team&.league&.name %>) und <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
 </ul>
 
-<p>Entscheiden könnt ihr im Saisonmanager unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.</p>
+<% if @request.second_license? %>
+  <p>Über die neue Lizenz entscheidet danach die SBK, die sie erteilt.</p>
+<% else %>
+  <p>Sobald alle Zustimmungen vorliegen, wird der Tausch ausgeführt.</p>
+<% end %>
+
+<p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“:</p>
+
+<%= render 'gf_license_request_mailer/button', url: @requests_url, label: 'Zu den Zweitlizenz-Anträgen' %>
 
 <p>
   Das Saisonmanager-Team<br>
