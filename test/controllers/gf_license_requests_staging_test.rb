@@ -289,11 +289,29 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     assert_includes recipients, 'verein-a@example.org'
     assert_includes recipients, 'verein-b@example.org'
 
+    # Fund 36 (Nachtest 30.12.2026): Ablehnung auch an den um Zustimmung gebetenen Stammverein.
     request.update_columns(status: 'rejected')
     clear_enqueued_jobs
     GfLicenseRequestNotifier.closed(request.reload)
     recipients = mails_to(:request_closed).sole[:args][3]['args'][1]
-    assert_equal ['verein-b@example.org'], recipients
+    assert_equal %w[verein-a@example.org verein-b@example.org], recipients.sort
+  end
+
+  test 'Fund 36: nie angeschriebener Verein bekommt bei Ablehnung und Rückzug keine Abschluss-Mail' do
+    @club_a.update_columns(contact_email: 'verein-a@example.org')
+    @club_b.update_columns(contact_email: 'verein-b@example.org')
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    request.consents.find_by(party: 'home_club').update_columns(last_sent_at: nil)
+
+    %w[rejected withdrawn].each do |status|
+      request.update_columns(status:)
+      clear_enqueued_jobs
+      GfLicenseRequestNotifier.closed(request.reload)
+      assert_equal ['verein-b@example.org'], mails_to(:request_closed).sole[:args][3]['args'][1], status
+    end
   end
 
   def mail_body(mail)
@@ -308,7 +326,8 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     handle(player, @team_b, License::DENIED, reason: 'Unterlagen fehlen')
     request = GfLicenseRequest.sole
     body = mail_body(GfLicenseRequestMailer.request_closed(request, ['verein@example.org']))
-    assert_includes body, 'kostenpflichtig'
+    # Fund 34: „wurde kostenpflichtig abgelehnt“ statt „ist abgelehnt – kostenpflichtig“.
+    assert_match(%r{wurde <strong>kostenpflichtig</strong>\s+abgelehnt\.}, body)
     assert_not_includes body, 'Express-Zuschlag entfällt'
 
     license = lic(player, @team_b)
@@ -316,7 +335,7 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     license['history'].last[License::EXPRESS_WAIVED_KEY] = true
     player.update_column(:licenses, player.licenses.map { |l| l['id'] == license['id'] ? license : l })
     body = mail_body(GfLicenseRequestMailer.request_closed(request.reload, ['verein@example.org']))
-    assert_includes body, 'kostenfrei'
+    assert_match(%r{wurde <strong>kostenfrei</strong>\s+abgelehnt\.}, body)
     assert_includes body, 'Der Express-Zuschlag entfällt.'
   end
 
@@ -337,6 +356,94 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
     assert_includes body, 'zwei erteilte GF-Lizenzen ohne Zuordnung'
     assert_includes body, 'bitte legt die Zuordnung'
     assert_includes body, "/verwaltung/vereine/#{@club_a.id}/spieler/#{player.id}/bearbeiten"
+  end
+
+  # --- Nachtest 30.12.2026: Fund 34 / 35 ----------------------------------------
+
+  def button_to?(body, url)
+    body.match?(/<a href="#{Regexp.escape(url)}" style="display:inline-block;[^"]*background:#1a56db/)
+  end
+
+  test 'Fund 34: Mails an Vereine und SBK mit Button, SBK-Betreff „Zustimmung“' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    list_url = "#{FrontendUrl.base}/verwaltung/zweitlizenz-antraege"
+
+    club_body = mail_body(GfLicenseRequestMailer.club_consent(request.consents.find_by(party: 'home_club'),
+                                                              ['verein@example.org']))
+    assert button_to?(club_body, list_url), 'Vereinsmail mit Button'
+
+    other_sbk = GfLicenseConsent.new(gf_license_request: request, party: 'game_operation', game_operation_id: @go.id)
+    sbk_mail = GfLicenseRequestMailer.sbk_consent(other_sbk, 'sbk@example.org')
+    assert_match 'Zustimmung der SBK benötigt', sbk_mail.subject
+    assert_no_match 'Entscheidung der SBK', sbk_mail.subject
+    sbk_body = mail_body(sbk_mail)
+    assert_includes sbk_body, 'Zustimmung der SBK benötigt'
+    assert_includes sbk_body, 'entscheidet danach die SBK, die sie erteilt'
+    assert button_to?(sbk_body, list_url), 'SBK-Mail mit Button'
+
+    ready_body = mail_body(GfLicenseRequestMailer.ready_for_decision(request, 'sbk@example.org'))
+    decision_url = "#{FrontendUrl.base}/verwaltung/lizenzwesen/verband/liga/#{@vl.id}?spieler=#{player.id}"
+    assert button_to?(ready_body, decision_url), 'direkt in die Lizenzverwaltung'
+    assert_includes ready_body, list_url
+
+    request.update_columns(status: 'rejected')
+    assert button_to?(mail_body(GfLicenseRequestMailer.request_closed(request.reload, ['v@example.org'])), list_url)
+  end
+
+  test 'Fund 34: SBK-Mail zum Tausch nennt die Ausführung mit der letzten Zustimmung' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+    request.update_columns(kind: 'swap')
+    consent = GfLicenseConsent.new(gf_license_request: request.reload, party: 'game_operation',
+                                   game_operation_id: @go.id)
+    body = mail_body(GfLicenseRequestMailer.sbk_consent(consent, 'sbk@example.org'))
+    assert_includes body, 'wird der Tausch ausgeführt'
+    assert_not_includes body, 'die sie erteilt'
+  end
+
+  test 'Fund 35: Entscheidung als Stelle für alle, Name der Person nur für SBK und Admin' do
+    @sbk.update_columns(first_name: 'Sina', last_name: 'Beispiel')
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    login_as(@sbk)
+    handle(player, @team_b, License::DENIED, reason: 'Unterlagen fehlen')
+    assert_response :success
+    label = "SBK #{@go.short_name}"
+    assert_equal label, GfLicenseRequest.sole.decided_by_label
+
+    get '/api/v2/admin/gf_license_requests', params: { envelope: 'true', all: 'true' }
+    entry = response.parsed_body['requests'].sole
+    assert_equal label, entry['decided_by_label']
+    assert_equal 'Sina Beispiel', entry['decided_by_name']
+    assert_equal 'Unterlagen fehlen', entry['decision_reason']
+    assert entry['decided_at'].present?
+
+    login_as(@vm_b)
+    get '/api/v2/user/gf_license_requests', params: { all: 'true' }
+    entry = response.parsed_body.sole
+    assert_equal label, entry['decided_by_label']
+    assert_not entry.key?('decided_by_name'), 'Vereine sehen nur die Stelle'
+  end
+
+  test 'Fund 35: Admin, Verein beim Rückzug, ohne Person kein Entscheider' do
+    player = member
+    login_as(@vm_b)
+    request_second(player)
+    request = GfLicenseRequest.sole
+
+    request.update_columns(decided_by: @admin.id)
+    assert_equal 'FD-Administration', request.reload.decided_by_label
+    request.update_columns(decided_by: @vm_b.id)
+    assert_equal @club_b.name, request.reload.decided_by_label
+    request.update_columns(decided_by: nil)
+    assert_nil request.reload.decided_by_label
+    assert_nil request.decided_by_name
   end
 
   # --- Fund 27 / 13 / 3 -------------------------------------------------------

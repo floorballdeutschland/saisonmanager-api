@@ -25,7 +25,9 @@ class GfLicenseRequestMailer < ApplicationMailer
     templated_mail(to: recipients, placeholders: placeholders.merge(club_name: consent.club&.name.to_s))
   end
 
-  # An die SBK, deren Zustimmung bzw. Entscheidung aussteht.
+  # An die SBK eines beteiligten Spielbetriebs, deren Zustimmung aussteht. Beim
+  # Zweitlizenz-Antrag entscheidet danach die SBK der neuen Lizenz, beim Tausch
+  # führt die letzte Zustimmung ihn aus (Betreff „Zustimmung“, Fund 34).
   def sbk_consent(consent, recipient)
     setup(consent.gf_license_request)
     templated_mail(to: recipient, placeholders: placeholders)
@@ -35,12 +37,15 @@ class GfLicenseRequestMailer < ApplicationMailer
   # Zweitlizenz-Antrag wartet auf ihre Entscheidung (Fund 17).
   def ready_for_decision(request, recipient)
     setup(request)
+    # Direkt zum Antrag in der Lizenzverwaltung der Liga (wie die Antragsliste, Fund 15).
+    @decision_url = "#{FrontendUrl.base}/verwaltung/lizenzwesen/verband/liga/#{request.team&.league_id}" \
+                    "?spieler=#{request.player_id}"
     templated_mail(to: recipient, placeholders: placeholders.merge(team_name: request.team&.name.to_s))
   end
 
-  # An den antragstellenden Verein, bei Erteilung bzw. Tausch an alle
-  # beteiligten Vereine: Antrag beendet (erteilt, abgelehnt, zurückgezogen,
-  # getauscht). Bei Ablehnung und Rückzug eines Zweitlizenz-Antrags mit den
+  # An den antragstellenden Verein und die um Zustimmung gebetenen Vereine,
+  # bei Erteilung bzw. Tausch an alle beteiligten Vereine: Antrag beendet
+  # (erteilt, abgelehnt, zurückgezogen, getauscht). Bei Ablehnung und Rückzug eines Zweitlizenz-Antrags mit den
   # Kosten der neuen Lizenz (Fund 33).
   def request_closed(request, recipients)
     setup(request)

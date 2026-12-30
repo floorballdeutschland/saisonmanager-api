@@ -952,9 +952,10 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
     'GfLicenseRequestMailer#sbk_consent' => {
       mailer_class: 'GfLicenseRequestMailer',
       action_name: 'sbk_consent',
-      description: 'Zweitlizenz-/Tauschantrag (#1063): Bitte um Entscheidung an die SBK eines beteiligten ' \
-                   'Spielbetriebs, sobald Person und Vereine zugestimmt haben.',
-      default_subject: '{{kind}}: Entscheidung der SBK benötigt – {{player_name}}',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): Bitte um Zustimmung an die SBK eines beteiligten ' \
+                   'Spielbetriebs, sobald Person und Vereine zugestimmt haben. Über die Lizenz entscheidet ' \
+                   'danach die SBK der neuen Lizenz; ein Tausch wird mit der letzten Zustimmung ausgeführt.',
+      default_subject: '{{kind}}: Zustimmung der SBK benötigt – {{player_name}}',
       default_from: nil,
       default_reply_to: nil,
       placeholders: [
@@ -980,8 +981,9 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
     'GfLicenseRequestMailer#request_closed' => {
       mailer_class: 'GfLicenseRequestMailer',
       action_name: 'request_closed',
-      description: 'Zweitlizenz-/Tauschantrag (#1063): An den antragstellenden Verein, wenn der Antrag ' \
-                   'endet (abgelehnt, zurückgezogen); bei Erteilung bzw. Tausch an alle beteiligten Vereine.',
+      description: 'Zweitlizenz-/Tauschantrag (#1063): An den antragstellenden Verein und die um Zustimmung ' \
+                   'gebetenen Vereine, wenn der Antrag endet (abgelehnt, zurückgezogen); bei Erteilung bzw. ' \
+                   'Tausch an alle beteiligten Vereine.',
       default_subject: '{{kind}} {{status}}: {{player_name}}',
       default_from: nil,
       default_reply_to: nil,

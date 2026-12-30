@@ -88,11 +88,22 @@ class GfLicenseRequestNotifier
 
   # Abschluss an den antragstellenden Verein; bei Erteilung bzw. Tausch an alle
   # beteiligten Vereine (Fund 9, Staging-Test 28.12.2026): Auch Stammverein und
-  # Verein der anderen Lizenz müssen von der neuen Zuordnung erfahren.
+  # Verein der anderen Lizenz müssen von der neuen Zuordnung erfahren. Endet der
+  # Antrag anders, zusätzlich an jeden Verein, der um Zustimmung gebeten wurde
+  # (Fund 36, Nachtest 30.12.2026): Seine Anfrage hat sich damit erledigt. Wer
+  # nie angeschrieben wurde, bekommt weiter nichts.
   def self.closed(request)
-    club_ids = request.status == 'approved' ? request.involved_club_ids : [request.requesting_club_id]
+    club_ids = if request.status == 'approved'
+                 request.involved_club_ids
+               else
+                 [request.requesting_club_id] + asked_club_ids(request)
+               end
     to = Club.where(id: club_ids.compact).flat_map { |club| Array(club.notification_emails) }.compact_blank.uniq
     GfLicenseRequestMailer.request_closed(request, to).deliver_later if to.any?
+  end
+
+  def self.asked_club_ids(request)
+    request.consents.where(party: %w[home_club other_club]).where.not(last_sent_at: nil).pluck(:club_id)
   end
 
   # Anfrage an die Partei der Zustimmung; `to` ersetzt die hinterlegte Adresse

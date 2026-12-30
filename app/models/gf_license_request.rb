@@ -151,6 +151,29 @@ class GfLicenseRequest < ApplicationRecord
     pending_consents.map(&:label).join(', ')
   end
 
+  # Wer entschieden hat, als Stelle (Fund 35, Nachtest 30.12.2026):
+  # „FD-Administration“, „SBK <Spielbetrieb>“ oder der antragstellende Verein
+  # (Rückzug). nil ohne Person, etwa beim Abschluss zum Saisonwechsel. Den Namen
+  # der Person sehen nur SBK und Admin (decided_by_name).
+  def decided_by_label
+    user = decider
+    return nil unless user
+
+    perms = user.permission_hash
+    return 'FD-Administration' if perms[:admin].present?
+
+    sbk_ids = Array(perms[:sbk]).flatten.map(&:to_i)
+    return Club.find_by(id: requesting_club_id)&.name if sbk_ids.empty?
+
+    go = decider_game_operation(sbk_ids)
+    go ? "SBK #{go.short_name.presence || go.name}" : 'SBK'
+  end
+
+  def decided_by_name
+    user = decider
+    user && [user.first_name, user.last_name].compact_blank.join(' ').presence
+  end
+
   def as_summary_json
     {
       id:, kind:, status:, status_label: STATUS_LABELS[status], open: open?, player_id:, season_id: season_id.to_s,
@@ -161,8 +184,25 @@ class GfLicenseRequest < ApplicationRecord
       existing_license_id:, existing_team_id:, existing_team_name: existing_team&.name,
       existing_league_name: existing_team&.league&.name,
       requested_role:, requesting_club_id:, created_at: created_at&.iso8601,
-      decided_at: decided_at&.iso8601, decision_reason:,
+      decided_at: decided_at&.iso8601, decision_reason:, decided_by_label:,
       consents: consents.sort_by(&:id).map(&:as_summary_json)
     }
+  end
+
+  private
+
+  def decider
+    return @decider if defined?(@decider) && @decider_for == decided_by
+
+    @decider_for = decided_by
+    @decider = decided_by && User.find_by(id: decided_by)
+  end
+
+  # Spielbetrieb, für den die SBK entschieden hat: der der neuen Lizenz, sonst
+  # der der bestehenden, sonst ihr erster. [0] heißt: alle Spielbetriebe.
+  def decider_game_operation(sbk_ids)
+    candidates = [team&.main_round_league&.game_operation_id, existing_team&.league&.game_operation_id].compact
+    go_id = candidates.find { |id| sbk_ids.include?(0) || sbk_ids.include?(id) } || (sbk_ids - [0]).first
+    go_id && GameOperation.find_by(id: go_id)
   end
 end
