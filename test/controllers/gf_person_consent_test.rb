@@ -260,6 +260,13 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
   test 'Formular: Upload lässt die Zustimmung offen, die entscheidende SBK bestätigt' do
     request = pending_request(minor, gf_person_consent_form: true)
     consent = person(request)
+    [@vm_b, @admin].each do |user|
+      login_as(user)
+      get "/api/v2/#{user == @admin ? 'admin' : 'user'}/gf_license_requests"
+      row = response.parsed_body.sole['consents'].find { |c| c['party'] == 'person' }
+      assert_equal [true, true, true], row.values_at('may_upload', 'may_print_form', 'person_minor')
+    end
+    login_as(@vm_b)
     upload(consent, signer_name: 'Kim Muster')
     refused(/sorgeberechtigt/)
     upload(consent, signer_name: 'Kim Muster', custody: 'joint_apart')

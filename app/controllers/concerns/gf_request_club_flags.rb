@@ -31,7 +31,10 @@ module GfRequestClubFlags
   def club_consent_flags(consent, request)
     { may_upload: may_upload?(consent, request), may_resend: may_resend?(consent, request),
       may_download: consent.document.attached? && document_viewer?(consent),
-      may_print_form: may_upload?(consent, request) }.merge(form_flags(consent))
+      may_print_form: may_upload?(consent, request),
+      # Beim Hochladen sind die Angaben der Sorgeberechtigten nötig.
+      person_minor: may_upload?(consent, request) &&
+        GfLicenseRequestFlow.new(request.player, user: current_user, ph:).minor? }.merge(form_flags(consent))
   end
 
   # Grund einer Zurückweisung nur für den Kreis, der das Formular sieht (#1087).

@@ -183,7 +183,9 @@ module Admin
             may_review_form: may_review_form?(c, request),
             may_decide_club: may_decide_club?(c, request, admin)
           ).merge(form_flags(c))
-          admin ? consent.merge(club_consent_flags(c, request).slice(:may_upload, :may_download, :may_print_form)) : consent
+          next consent unless admin
+
+          consent.merge(club_consent_flags(c, request).slice(:may_upload, :may_download, :may_print_form, :person_minor))
         end,
         may_close: admin && request.open?
       )
