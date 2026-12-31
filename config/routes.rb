@@ -581,6 +581,9 @@ Rails.application.routes.draw do
       get    'user/game_days/:game_day_id/teams/:team_id/overlay_read_link', to: 'game_day_overlay_read_links#show'
       delete 'user/game_days/:game_day_id/teams/:team_id/overlay_read_link', to: 'game_day_overlay_read_links#destroy'
 
+      # Seite „Meine Aufgaben“: offene Vorgänge je Art, nur Anzahl und Alter
+      get 'user/tasks', to: 'user_tasks#index'
+
       get  'user/team_game_days',                                     to: 'team_game_day_confirmations#index'
       post 'user/team_game_days/:game_day_id/teams/:team_id/confirm', to: 'team_game_day_confirmations#confirm'
 
