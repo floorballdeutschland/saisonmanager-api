@@ -106,6 +106,8 @@ Rails.application.routes.draw do
       get 'admin/leagues/:id/licenses', to: 'players#admin_licenses'
       post 'admin/leagues/:id/copy', to: 'leagues#admin_copy'
       post 'admin/leagues/:id/copy_preround_licenses', to: 'leagues#copy_preround_licenses'
+      get 'admin/leagues/:id/continuation_teams', to: 'leagues#continuation_teams'
+      put 'admin/leagues/:id/continuation_teams', to: 'leagues#update_continuation_teams'
       post 'admin/leagues/:id/import_teams', to: 'leagues#admin_import_teams'
       post 'admin/leagues/:id/add_existing_teams', to: 'leagues#admin_add_existing_teams'
       delete 'admin/leagues/:id/existing_teams/:team_id', to: 'leagues#admin_remove_existing_team'
@@ -155,6 +157,7 @@ Rails.application.routes.draw do
 
       post 'admin/players/:id/handle_license_request', to: 'players#handle_license_request'
       post 'admin/players/:id/set_gf_license_role', to: 'players#set_gf_license_role'
+      patch 'admin/players/:id/gf_events/:entry_id/reclassify', to: 'players#reclassify_gf_event'
 
       # Auswahlliste für den Upload am Spielerprofil (Admin::DocumentTypesController
       # ist der Katalog fuer Admin/SBK und kennt den Spieler nicht).
@@ -231,6 +234,22 @@ Rails.application.routes.draw do
       get 'user/leagues/:id/licenses', to: 'players#user_licenses_temp'
 
       post 'user/players/:id/request_license', to: 'players#request_license'
+      # Zweitlizenz- und Tauschantrag im SM, Kontingent (#1063)
+      get 'user/players/:id/gf_second_license_check', to: 'gf_license_requests#second_license_check'
+      get 'user/gf_license_requests', to: 'gf_license_requests#index'
+      post 'user/gf_license_requests/swap', to: 'gf_license_requests#create_swap'
+      post 'user/gf_license_requests/:id/withdraw', to: 'gf_license_requests#withdraw'
+      post 'user/gf_license_consents/:id/decide', to: 'gf_license_requests#decide_club_consent'
+      post 'user/gf_license_consents/:id/upload', to: 'gf_license_requests#upload_person_consent'
+      post 'user/gf_license_consents/:id/resend', to: 'gf_license_requests#resend_person_consent'
+      get 'user/gf_license_consents/:id/document', to: 'gf_license_requests#consent_document'
+      get 'user/teams/:id/gf_quota', to: 'gf_license_requests#team_quota'
+      get 'admin/gf_license_requests', to: 'admin/gf_license_requests#index'
+      post 'admin/gf_license_consents/:id/decide', to: 'admin/gf_license_requests#decide'
+      post 'admin/gf_license_requests/:id/close', to: 'admin/gf_license_requests#close'
+      post 'admin/gf_license_consents/:id/resend', to: 'admin/gf_license_requests#resend'
+      post 'public/gf_consent/view', to: 'public_gf_consents#show'
+      post 'public/gf_consent', to: 'public_gf_consents#decide'
       post 'user/players/:id/withdraw_license', to: 'players#withdraw_license_request'
       post 'user/players/:id/reenable_license_request', to: 'players#reenable_license_request'
       get 'user/players/nations', to: 'players#user_get_nations'
@@ -499,8 +518,19 @@ Rails.application.routes.draw do
           member { post :merge }
         end
         get  'settings/seasons',        to: 'settings#seasons'
+        get  'settings/deadlines',      to: 'deadlines#index'
+        put  'settings/deadlines',      to: 'deadlines#update'
         post 'settings/seasons',        to: 'settings#create_season'
         patch 'settings/current_season', to: 'settings#update_season'
+        get 'settings/season_switch_preview', to: 'settings#season_switch_preview'
+        get 'age_classes', to: 'age_classes#index'
+        get 'settings/gf_requests', to: 'gf_request_settings#show'
+        put 'settings/gf_requests', to: 'gf_request_settings#update'
+        get 'age_classes/check', to: 'age_classes#check'
+        put 'age_classes', to: 'age_classes#update'
+        get 'leagues/:league_id/eligibility_grants', to: 'round_eligibility_grants#index'
+        post 'leagues/:league_id/eligibility_grants', to: 'round_eligibility_grants#create'
+        delete 'leagues/:league_id/eligibility_grants/:id', to: 'round_eligibility_grants#destroy'
       end
 
       namespace :vm do

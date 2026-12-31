@@ -433,6 +433,17 @@ class UserTest < ActiveSupport::TestCase
     assert u.permissions_items[:menu_item_transfer_requests_sbk]
   end
 
+  test 'permissions_items: Zweitlizenz-Anträge nur bei eingeschaltetem Ablauf oder offenen Anträgen (#1063)' do
+    create(:setting) if Setting.current.nil?
+    Setting.flush_current_cache
+    u = build_user(permissions: perms_fuer_alle_go(1))
+    assert_not u.permissions_items[:menu_item_gf_requests]
+
+    Setting.current.update!(gf_license_requests_enabled: true)
+    Setting.flush_current_cache
+    assert u.permissions_items[:menu_item_gf_requests]
+  end
+
   test 'permissions_items: Admin sieht Verfahrensvorschläge unabhängig vom Landesverband' do
     perms = perms_fuer_alle_go(1)
     u = build_user(permissions: perms)

@@ -22,7 +22,23 @@ class StateAssociation < ApplicationRecord
     requested_license_playable
     team_info_editable_during_season
     course_club_confirmation_required
+    license_deadline
+    license_request_cutoff
+    express_request_cutoff
+    gf_quota_limit
+    gf_quota_top_limit
+    gf_quota_top_classes
+    gf_quota_u19_not_counted
+    gf_quota_u19_second_allowed
   ].freeze
+
+  include StateAssociationGfQuota
+
+  # Spielbetriebskommission von Floorball Deutschland. Auffangadresse, wenn ein
+  # Landesverband keine SBK-Adresse hat, auch keine geerbte (api#1057). Vorher
+  # fielen Protest und Berichtsformular auf die Schiedsrichteransetzung
+  # (RefereeMailer::REPLY_TO) zurück, die für den Spielbetrieb nicht zuständig ist.
+  SBK_FALLBACK_EMAIL = 'sbk@floorball.de'.freeze
 
   belongs_to :parent, class_name: 'StateAssociation', optional: true
   has_many :children, class_name: 'StateAssociation', foreign_key: :parent_id, dependent: :nullify
@@ -35,6 +51,21 @@ class StateAssociation < ApplicationRecord
   validates :name, presence: true
   validate :parent_must_not_create_cycle
   validate :states_must_be_known
+  validate :license_deadline_must_exist
+  validates :license_deadline, format: { with: /\A(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/,
+                                         message: 'als MM-TT angeben' }, allow_blank: true
+  validates :license_request_cutoff, format: { with: LicenseRequestCutoffs::WEEKDAY_TIME,
+                                               message: 'als Wochentag-Uhrzeit (z. B. 3-23:59) angeben' },
+                                     allow_blank: true
+  validates :express_request_cutoff, format: { with: LicenseRequestCutoffs::EXPRESS_FORMAT,
+                                               message: 'als Wochentag-Uhrzeit (z. B. 5-12:00) oder Stunden ' \
+                                                        'vor Spielbeginn (z. B. 24h) angeben' },
+                                     allow_blank: true
+  before_validation do
+    self.license_deadline = license_deadline.presence
+    self.license_request_cutoff = license_request_cutoff.presence
+    self.express_request_cutoff = express_request_cutoff.presence
+  end
   before_validation :normalize_states
 
   after_commit { Current.reset_association_structure }
@@ -208,6 +239,21 @@ class StateAssociation < ApplicationRecord
     effective_setting(:express_license_enabled)
   end
 
+  # Fristen für Ligen dieses Verbands (#1062 Teil B): Ende der Lizenzierung
+  # ("MM-DD"), Antragsschluss und Express-Schluss vor dem Spieltag. Leer heißt
+  # keine Frist, beim Express: bis Spielbeginn.
+  def effective_license_deadline
+    effective_setting(:license_deadline).presence
+  end
+
+  def effective_license_request_cutoff
+    effective_setting(:license_request_cutoff).presence
+  end
+
+  def effective_express_request_cutoff
+    effective_setting(:express_request_cutoff).presence
+  end
+
   # Der Kontrollprozess wird vom uebergeordneten LV kontrolliert: Der
   # Schiedsrichter-Kursergebnis-Import laeuft dort. Tests in
   # referee_course_submit_policy_test.rb verankern diese Semantik.
@@ -299,6 +345,13 @@ class StateAssociation < ApplicationRecord
   # Siehe effective_vsk_email.
   def effective_sbk_email
     sbk_email.presence || parent&.effective_sbk_email
+  end
+
+  # SBK-Adresse für Mails aus dem Spielbetrieb: die des Landesverbands (auch
+  # geerbt), sonst die SBK von Floorball Deutschland. Nimmt auch nil, weil ein
+  # Spiel oder eine Liga ohne ermittelbaren Landesverband vorkommen kann.
+  def self.sbk_email_for(state_association)
+    state_association&.effective_sbk_email.presence || SBK_FALLBACK_EMAIL
   end
 
   # Ansetzungsmodus des Landesverbands – die *einzige* Stelle, die die drei
@@ -418,6 +471,14 @@ class StateAssociation < ApplicationRecord
       manual_proceeding_creation:,
       requested_license_playable:,
       team_info_editable_during_season:,
+      license_deadline:,
+      license_request_cutoff:,
+      express_request_cutoff:,
+      effective_license_deadline:,
+      effective_license_request_cutoff:,
+      effective_express_request_cutoff:,
+      # Doppellizenz-Kontingent (#1063): eigener und geerbter Stand.
+      **gf_quota_json,
       # Die drei gestaffelten Ansetzungs-Schalter. `referee_assignment_enabled`
       # heißt in der Maske jetzt „Ansetzungen auf Personenebene"; der
       # Spaltenname bleibt, um den Bestand nicht anzufassen.
@@ -498,5 +559,17 @@ class StateAssociation < ApplicationRecord
       seen << node.id
       node = node.parent
     end
+  end
+
+  # „04-31“ passt zum Format, ist aber kein Tag: Die Frist fiele später still
+  # weg (LicenseDeadlineChecks#lv_license_period_end). Der 29.02. bleibt
+  # erlaubt, er wird dort auf den 28.02. gelegt (Review 30.12.2026).
+  def license_deadline_must_exist
+    return if license_deadline.blank? || errors.include?(:license_deadline)
+
+    month, day = license_deadline.split('-').map(&:to_i)
+    return if Date.valid_date?(2024, month, day)
+
+    errors.add(:license_deadline, 'ist kein gültiger Tag')
   end
 end

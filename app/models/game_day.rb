@@ -140,7 +140,12 @@ class GameDay < ApplicationRecord
   # Jede Gastmannschaft bestätigt einen Spieltag eigenständig als ordnungsgemäß
   # durchgeführt oder beanstandet ihn (GameDayTeamConfirmation). Bleibt sie stumm,
   # gilt der Spieltag nach TEAM_AUTO_CONFIRM_HOURS als bestätigt.
+  # Vorgabe; maßgeblich ist der Wert aus den Fristen (#1062 Teil B).
   TEAM_AUTO_CONFIRM_HOURS = 48
+
+  def self.team_auto_confirm_duration
+    Setting.deadline_duration('team_auto_confirm_hours')
+  end
 
   # Die Frist gilt in deutscher Zeit, nicht in der des Servers (UTC). Ohne
   # Umrechnung endete sie fuer einen Spieltag am 13.09. am 16.09. um 01:59
@@ -175,7 +180,7 @@ class GameDay < ApplicationRecord
     starts << notified_at if notified_at.present?
     return nil if starts.empty?
 
-    starts.max + TEAM_AUTO_CONFIRM_HOURS.hours
+    starts.max + GameDay.team_auto_confirm_duration
   end
 
   def hosting_club

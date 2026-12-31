@@ -476,6 +476,8 @@ class User < ApplicationRecord
     # daher braucht das Frontend hier einen eigenen Schlüssel, um „ist Admin?" zu
     # prüfen (z. B. für die Pflege bundesweiter Kataloge wie Lizenzstufen).
     result[:admin] = ph[:admin].present?
+    # Liga-Kennung (Staffeln derselben Liga, api#891): Admin und SBK FD.
+    result[:league_division_key] = League.division_key_editor?(self)
 
     # show league admin menu item
     result[:menu_item_league_admin] = ph[:admin].present? || ph[:sbk].present?
@@ -635,6 +637,11 @@ class User < ApplicationRecord
     result[:menu_item_api_key_admin] = ph[:admin].present?
     result[:menu_item_transfer_requests] = ph[:admin].present? || ph[:sbk].present? || ph[:vm].present?
     result[:menu_item_transfer_requests_sbk] = ph[:admin].present? || ph[:sbk].present?
+    # Zweitlizenz- und Tauschanträge (#1063): Admin, SBK, VM und TM, solange der
+    # Ablauf eingeschaltet ist oder noch Anträge offen sind (Schalter aus:
+    # offene laufen weiter).
+    result[:menu_item_gf_requests] = %i[admin sbk vm tm].any? { |k| ph[k].present? } &&
+                                     (GfLicenseRequest.enabled? || GfLicenseRequest.open.exists?)
     # SBK-Menüpunkt „Verfahrensvorschläge" (manueller VSK-Workflow). Nur
     # sichtbar, wenn mindestens einer der zugeordneten Landesverbände die
     # manuelle Verfahrenseröffnung aktiviert hat – sonst gehen die Berichte

@@ -92,8 +92,8 @@ class MergeClubsTest < ActiveSupport::TestCase
     source = create(:club)
     target = create(:club)
     other = create(:club)
-    both = create(:team, syndicate_clubs: [source.id, target.id, other.id])
-    only_source = create(:team, syndicate_clubs: [source.id])
+    both = create(:team, syndicate: true, syndicate_clubs: [source.id, target.id, other.id])
+    only_source = create(:team, syndicate: true, syndicate_clubs: [source.id])
 
     run_task('MERGES' => "#{source.id}:#{target.id}", 'DRY_RUN' => 'false')
 

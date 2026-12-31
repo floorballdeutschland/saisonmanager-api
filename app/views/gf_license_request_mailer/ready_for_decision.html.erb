@@ -1,0 +1,22 @@
+<h2><%= @kind_label %>: bereit zur Entscheidung</h2>
+
+<p>
+  Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> liegen alle Zustimmungen zum
+  <%= @kind_label %> vor. Die neue Lizenz wartet jetzt auf eure Entscheidung.
+</p>
+
+<ul>
+  <li>Neue Lizenz als <%= @request.requested_role == 'erstlizenz' ? 'Erstlizenz' : 'Zweitlizenz' %>: <%= @request.team&.name %> (<%= @request.team&.league&.name %>)</li>
+  <li>Bestehende Lizenz: <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
+</ul>
+
+<p>Erteilen oder ablehnen könnt ihr die Lizenz in der Lizenzverwaltung der Liga:</p>
+
+<%= render 'gf_license_request_mailer/button', url: @decision_url, label: 'Zur Lizenzverwaltung' %>
+
+<p>Den Antrag mit allen Zustimmungen findet ihr unter <a href="<%= @requests_url %>">Zweitlizenz-Anträge</a>.</p>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

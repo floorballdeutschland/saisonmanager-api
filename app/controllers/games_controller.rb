@@ -1440,7 +1440,7 @@ class GamesController < ApplicationController
     # Erinnerung bemerkt. Bei Gästen ist die fehlende Adresse der Regelfall.
     return if r1.email.blank? || r2.email.blank?
 
-    deadline = Time.current + 24.hours
+    deadline = Time.current + Setting.deadline_duration('referee_incident_report_hours')
     RefereeMailer.incident_report_reminder(r1, r2, game, deadline).deliver_later
   end
 
@@ -1784,6 +1784,11 @@ class GamesController < ApplicationController
       return "#{player.first_name} #{player.last_name} ist gesperrt " \
              "(#{player.suspension_for_team(team_id)&.scope_summary})"
     end
+
+    # FD-Pokal, zwei Teams einer Liga, § 6.8 (api#892): Warnung, keine Sperre.
+    playability = GfPlayability.check(player, license, game.league, Team.find_by(id: team_id),
+                                      at: GfPlayability.end_of_game_day(game.game_day&.date))
+    return "#{player.first_name} #{player.last_name}: #{playability.message}" if playability
 
     # String-Vergleich der Ligaklassen-Codes (1fbl/2fbl/rl/vl/ll). Wettbewerbe
     # ohne Ligaklasse (DM, Pokal, Trophy: league_class_id leer) werden nicht

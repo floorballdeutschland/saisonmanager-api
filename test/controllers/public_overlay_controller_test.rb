@@ -956,7 +956,7 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
   # Buehne nur der Liganame, und ein Wettbewerb, der nicht "Pokal" heisst (auf
   # Prod etwa "Floorball Deutschland Cup"), liefe im Bild der 1. Bundesliga.
   test 'der Livedatenabruf nennt die Wettbewerbsart, auch ohne Ligaklasse' do
-    @league.update!(league_class_id: nil, league_modus: 'cup')
+    @league.update!(league_class_id: nil, league_modus: 'cup', field_size: 'GF', age_group: 'Herren')
 
     get '/api/v2/public/overlay/live', params: { token: @token, game_id: @game.id }
 
@@ -969,7 +969,7 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
   # In BEIDE Nutzlasten, sonst haengt das Erscheinungsbild eines Vollbildes davon
   # ab, welcher der zwei Abrufe zuerst zurueckkommt.
   test 'auch die ligaweiten Abrufe nennen die Wettbewerbsart' do
-    @league.update!(league_class_id: nil, league_modus: 'cup')
+    @league.update!(league_class_id: nil, league_modus: 'cup', field_size: 'GF', age_group: 'Herren')
 
     get '/api/v2/public/overlay/table', params: { token: @token }
 
@@ -1000,7 +1000,7 @@ class PublicOverlayControllerTest < ActionDispatch::IntegrationTest
   test 'die naechsten Spiele lassen entfallende Serienspiele weg' do
     # Best-of-3 gegen einen anderen Gegner, 2:0 vor dem uebertragenen Spiel
     # entschieden: das dritte Spiel findet nicht mehr statt (#1010).
-    @league.update!(league_modus: 'playoff')
+    @league.update!(league_modus: 'playoff', field_size: 'GF', age_group: 'Herren')
     gegner = create(:team, league: @league)
     serie = lambda do |datum, gewonnen|
       events = gewonnen ? [{ 'row' => 1, 'period' => 1, 'home_goals' => 2, 'guest_goals' => 1 }] : []

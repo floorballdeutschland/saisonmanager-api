@@ -169,7 +169,7 @@ module Admin
       #
       # Abgewiesen wird nur, wenn KEINE der beiden Arten mehr moeglich ist --
       # sonst nimmt die Suche einen Antrag vorweg, den #create zulassen wuerde.
-      blocked = request_block_reasons(player, requesting_club_id)
+      blocked = request_block_reasons(player, requesting_club_id, admin: ph[:admin].present?)
       if blocked.keys.sort == %w[release transfer]
         return render json: { error: combined_block_error(blocked) }, status: :unprocessable_entity
       end
@@ -250,7 +250,7 @@ module Admin
       # Ein Riegel fuer beide Sperrgruende (laufender Antrag, Transfersperrfrist),
       # damit #create und #search_player nicht auseinanderlaufen: Was die Maske
       # abschaltet, weist #create ab, und mit demselben Wortlaut.
-      blocked_reason = request_block_reasons(player, requesting_club_id)[request_type]
+      blocked_reason = request_block_reasons(player, requesting_club_id, admin: ph[:admin].present?)[request_type]
       if blocked_reason
         return render json: { error: blocked_reason }, status: :unprocessable_entity
       end
@@ -273,8 +273,10 @@ module Admin
       if request_type == 'transfer' && params[:effective_date].present?
         begin
           effective_date = Date.parse(params[:effective_date].to_s)
-          if effective_date < Date.today + 7
-            return render json: { error: 'Wunschdatum muss mindestens 7 Tage in der Zukunft liegen' }, status: :unprocessable_entity
+          min_days = Setting.deadline('transfer_min_desired_days')
+          if effective_date < Setting.berlin_today + min_days
+            return render json: { error: "Wunschdatum muss mindestens #{min_days} Tage in der Zukunft liegen" },
+                          status: :unprocessable_entity
           end
         rescue ArgumentError
           return render json: { error: 'Ungültiges Datum' }, status: :unprocessable_entity
@@ -450,13 +452,18 @@ module Admin
       # deshalb vor der Verzweigung.
       return deactivated_requesting_club_response if tr.requesting_club.deactivated_at.present?
 
+      # Vollzugsdatum: Wunschdatum, bei einem Antrag aus dem Fenster 01.05.–31.07.
+      # frühestens der 01.08. (§ 7.24.a LZO, api#891).
+      due = tr.request_type == 'release' ? nil : tr.binding_effective_date
+
       if tr.request_type == 'release'
         tr.execute_release!(current_user.id)
-      elsif tr.effective_date.nil? || tr.effective_date <= TransferRequest.today
+      elsif due.nil?
         tr.execute_transfer!(current_user.id)
       else
         tr.update!(
           status: 'scheduled',
+          effective_date: due,
           approved_by_lv_user_id: current_user.id,
           lv_approved_at: Time.current
         )
@@ -846,7 +853,7 @@ module Admin
     # Ohne aufnehmenden Verein (Suche mit requesting_club_id 0) ist die
     # Freigabe-Regel nicht auswertbar, sie gilt dann als offen: Die Absage
     # gehoert an die Stelle, die den Verein kennt, und das ist #create.
-    def request_block_reasons(player, requesting_club_id)
+    def request_block_reasons(player, requesting_club_id, admin: false)
       active = TransferRequest.active.where(player_id: player.id)
       reasons = {}
 
@@ -854,6 +861,8 @@ module Admin
         reasons['transfer'] = active_request_error('transfer')
       elsif (lock_reason = transfer_lock_reason(player))
         reasons['transfer'] = lock_reason
+      elsif !admin && (period_reason = transfer_period_reason)
+        reasons['transfer'] = period_reason
       end
 
       if requesting_club_id.to_i.positive? &&
@@ -864,8 +873,20 @@ module Admin
       reasons
     end
 
+    # Transferperiode (SPO § 2, api#1062): Transferanträge nur vom 01.05. bis 15.01.,
+    # geprüft als Sperrfenster nach Kalenderdatum in deutscher Zeit. Freigaben sind
+    # ausgenommen, die Direktzuweisung ist ein eigener Weg, und der Admin darf
+    # übergehen (der Aufrufer reicht `admin:` durch).
+    def transfer_period_reason
+      return nil unless Setting.transfer_period_closed?
+
+      start_md = Setting.deadline('transfer_period_start').split('-').reverse.join('.')
+      "Die Transferperiode endet am #{Setting.deadline_label('transfer_period_end')}. " \
+        "Ein Transferantrag ist erst wieder ab dem #{start_md}. möglich. Freigaben sind weiterhin möglich."
+    end
+
     # Transfersperrfrist: nach einem erfolgreich abgeschlossenen Transfer ist
-    # für den Spieler TRANSFER_LOCK_PERIOD lang kein neuer Transferantrag
+    # für den Spieler TransferRequest.lock_period lang kein neuer Transferantrag
     # möglich. Maßgeblich ist der tatsächliche Abschlusszeitpunkt
     # (Transfer.created_at), nicht das LV-Genehmigungsdatum – relevant bei
     # geplanten Transfers mit Wunschdatum. Freigaben sind nicht betroffen.
@@ -876,15 +897,15 @@ module Admin
     # Suche vermeiden soll.
     def transfer_lock_reason(player)
       last_transfer = Transfer.where(player_id: player.id)
-                              .where('created_at > ?', TransferRequest::TRANSFER_LOCK_PERIOD.ago)
+                              .where('created_at > ?', TransferRequest.lock_period.ago)
                               .order(created_at: :desc)
                               .first
       return nil unless last_transfer
 
-      lock_until = last_transfer.created_at + TransferRequest::TRANSFER_LOCK_PERIOD
+      lock_until = last_transfer.created_at + TransferRequest.lock_period
       "Für diesen Spieler wurde am #{last_transfer.created_at.strftime('%d.%m.%Y')} ein Transfer " \
         "abgeschlossen. Ein neuer Transferantrag ist erst ab dem #{lock_until.strftime('%d.%m.%Y')} " \
-        'möglich (Transfersperrfrist von 4 Wochen).'
+        "möglich (Transfersperrfrist von #{Setting.deadline('transfer_lock_weeks')} Wochen)."
     end
 
     # Der Wortlaut des Transferfalls bleibt unveraendert: Er steht so in der
@@ -1190,7 +1211,7 @@ module Admin
       return 'Für das Spielerprofil ist keine E-Mailadresse hinterlegt.' if transfer_request.player.email.blank?
       # Erneutes Senden verlaengert die Frist nicht. Nach Ablauf entwertet der naechste
       # Lauf von transfers:expire den Link -- die Person bekaeme einen toten Link.
-      if transfer_request.created_at < TransferRequest::EXPIRE_AFTER_DAYS.days.ago
+      if transfer_request.created_at < TransferRequest.expire_after.ago
         return 'Der Antrag ist abgelaufen. Bitte einen neuen Antrag stellen.'
       end
 

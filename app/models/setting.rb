@@ -1,4 +1,11 @@
 class Setting < ApplicationRecord
+  include SettingDeadlines
+  include SettingDeadlineCutoffs
+
+  # Nachvollziehbarkeit der Fristen (api#1062): wer hat wann was geändert. Nur
+  # diese Spalte, die übrigen werden teils per update_column gepflegt.
+  has_paper_trail only: %i[deadlines]
+
   # Die Setting-Konfiguration (Single-Row) wird pro Request vielfach gelesen
   # (Saisons, Strafen, Liga-Kategorien …), aber selten geschrieben. Daher das
   # AR-Objekt cachen und per after_commit invalidieren. Die TTL ist nur ein
@@ -51,6 +58,12 @@ class Setting < ApplicationRecord
   def self.flush_current_cache
     Current.setting = nil
     Rails.cache.delete('settings/current')
+  end
+
+  # Mails des Erst-/Zweitlizenz-Abgleichs (api#891, GfRoleNotifier). Aus, bis der
+  # Bestandsabgleich nach dem Deployment gelaufen ist.
+  def self.gf_role_mails_enabled?
+    current&.gf_role_mails_enabled ? true : false
   end
 
   # Schalter fuer die beiden Wege, auf denen Kursergebnisse ins System kommen:
@@ -197,6 +210,11 @@ class Setting < ApplicationRecord
   # mehreren Schreibweisen vor („2026/2027", „Saison 2026/27"), deshalb die erste
   # vierstellige Zahl statt `split('/').first`: Letzteres verlangt, dass der Name
   # mit den Ziffern beginnt, und ergibt bei „Saison 2026/27" eine 0.
+  # Ab dieser Saison übernehmen Ligen die Grenzen ihrer Altersklasse (#1064).
+  def self.age_classes_from_season
+    current&.age_classes_from_season.presence
+  end
+
   def self.season_start_year(season_id)
     season_name(season_id).to_s[/\d{4}/]&.to_i
   end

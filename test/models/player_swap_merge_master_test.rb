@@ -208,4 +208,24 @@ class PlayerSwapMergeMasterTest < ActiveSupport::TestCase
     assert_nil @alt.merged_into_id
     assert_equal [@alt.id], aufstellung_ids(@spiel_neu)
   end
+
+  # Fund 30 (Staging-Test 28.12.2026): Auch beim Richtungswechsel bleibt die
+  # erteilte Lizenz erteilt, wenn die andere Seite jünger „beantragt“ ist.
+  test 'Richtungswechsel laesst die erteilte Lizenz erteilt' do
+    team = create(:team, club: @club_neu)
+    @alt.update_columns(licenses: @alt.licenses + [{ 'id' => SecureRandom.uuid, 'team_id' => team.id, 'season_id' => '18',
+                                                     'history' => [{ 'license_status_id' => License::APPROVED,
+                                                                     'created_at' => 10.days.ago.iso8601 }] }])
+    @neu.update_columns(licenses: @neu.licenses + [{ 'id' => SecureRandom.uuid, 'team_id' => team.id, 'season_id' => '18',
+                                                     'history' => [{ 'license_status_id' => License::REQUESTED,
+                                                                     'created_at' => 2.days.ago.iso8601 }] }])
+    merge_in_die_falsche_richtung!
+    merged = @alt.licenses.find { |l| l['team_id'] == team.id }
+    assert_equal License::APPROVED, License.current_status_id(merged)
+
+    @neu.swap_merge_master!(@user.id)
+    license = @neu.reload.licenses.find { |l| l['team_id'] == team.id }
+    assert_equal License::APPROVED, License.current_status_id(license)
+    assert_includes Array(license['merge_dropped_history']).map { |h| h['license_status_id'] }, License::REQUESTED
+  end
 end

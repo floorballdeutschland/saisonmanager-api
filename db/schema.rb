@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_23_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -40,6 +40,17 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.bigint "blob_id", null: false
     t.string "variation_digest", null: false
     t.index ["blob_id", "variation_digest"], name: "index_active_storage_variant_records_uniqueness", unique: true
+  end
+
+  create_table "age_classes", force: :cascade do |t|
+    t.string "key", null: false, comment: "Erstes Wort von leagues.age_group, z. B. U19, Herren, Ü30"
+    t.string "kind", default: "none", null: false, comment: "born_from = Höchstalter („geboren ab“), born_until = Mindestalter („geboren bis“), none"
+    t.integer "years"
+    t.string "reference_day", default: "01-01", null: false, comment: "MM-DD im Jahr (Saisonstart − Jahre)"
+    t.integer "female_overage_years"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key"], name: "index_age_classes_on_key", unique: true
   end
 
   create_table "api_key_applications", force: :cascade do |t|
@@ -477,6 +488,97 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.index ["referee_ids"], name: "index_games_on_referee_ids", using: :gin
   end
 
+  create_table "gf_license_consents", force: :cascade do |t|
+    t.bigint "gf_license_request_id", null: false
+    t.string "party", null: false
+    t.integer "club_id"
+    t.integer "game_operation_id"
+    t.string "status", default: "pending", null: false
+    t.string "email"
+    t.string "token_digest"
+    t.string "via"
+    t.datetime "decided_at"
+    t.integer "decided_by"
+    t.string "reason"
+    t.datetime "last_sent_at"
+    t.string "last_sent_to"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.datetime "email_changed_at"
+    t.integer "email_changed_by"
+    t.index ["gf_license_request_id"], name: "index_gf_license_consents_on_gf_license_request_id"
+    t.index ["party", "status"], name: "index_gf_license_consents_on_party_and_status"
+    t.index ["token_digest"], name: "index_gf_license_consents_on_token_digest", unique: true
+  end
+
+  create_table "gf_license_pair_events", force: :cascade do |t|
+    t.bigint "gf_license_pair_id", null: false
+    t.string "kind", null: false
+    t.string "erst_license_id"
+    t.string "zweit_license_id"
+    t.string "entry_id", null: false
+    t.integer "created_by"
+    t.integer "game_operation_id"
+    t.string "reason"
+    t.jsonb "data", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.string "reclassified_as"
+    t.string "reclassified_reason"
+    t.integer "reclassified_by"
+    t.datetime "reclassified_at"
+    t.string "reclassified_entry_id"
+    t.index ["entry_id"], name: "index_gf_license_pair_events_on_entry_id", unique: true
+    t.index ["gf_license_pair_id"], name: "index_gf_license_pair_events_on_gf_license_pair_id"
+  end
+
+  create_table "gf_license_pairs", force: :cascade do |t|
+    t.integer "player_id", null: false
+    t.integer "season_id", null: false
+    t.boolean "female", default: false, null: false
+    t.string "erst_license_id", null: false
+    t.integer "erst_team_id"
+    t.integer "erst_club_ids", default: [], null: false, array: true
+    t.string "zweit_license_id", null: false
+    t.integer "zweit_team_id"
+    t.integer "zweit_club_ids", default: [], null: false, array: true
+    t.integer "created_by"
+    t.integer "assigned_by_game_operation_id"
+    t.datetime "dissolved_at"
+    t.string "dissolved_reason"
+    t.integer "dissolved_by"
+    t.boolean "not_counted", default: false, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["player_id", "season_id", "female"], name: "index_gf_license_pairs_active", unique: true, where: "(dissolved_at IS NULL)"
+    t.index ["player_id", "season_id", "female"], name: "index_gf_license_pairs_on_player_id_and_season_id_and_female"
+  end
+
+  create_table "gf_license_requests", force: :cascade do |t|
+    t.string "kind", null: false
+    t.string "status", default: "pending_consents", null: false
+    t.integer "player_id", null: false
+    t.integer "season_id", null: false
+    t.boolean "female", default: false, null: false
+    t.string "license_id"
+    t.integer "team_id"
+    t.string "existing_license_id"
+    t.integer "existing_team_id"
+    t.string "requested_role"
+    t.bigint "gf_license_pair_id"
+    t.integer "requesting_club_id"
+    t.integer "requested_by"
+    t.datetime "decided_at"
+    t.integer "decided_by"
+    t.string "decision_reason"
+    t.jsonb "data", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["existing_license_id"], name: "index_gf_license_requests_on_existing_license_id"
+    t.index ["license_id"], name: "index_gf_license_requests_on_license_id"
+    t.index ["player_id", "kind", "season_id", "female"], name: "index_gf_license_requests_one_open", unique: true, where: "((status)::text = ANY ((ARRAY['pending_consents'::character varying, 'ready'::character varying])::text[]))"
+    t.index ["player_id", "season_id", "female", "status"], name: "index_gf_license_requests_on_competition"
+  end
+
   create_table "league_groups", force: :cascade do |t|
     t.bigint "game_operation_id", null: false
     t.string "name", null: false
@@ -543,6 +645,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.string "league_category_name"
     t.string "stream_playlist"
     t.integer "minimum_age", comment: "Mindestalter in Jahren, tagesgenau am Tag der Lizenzbeantragung geprüft; nil = keine Untergrenze. Unabhängig vom Stichtag (deadline/before_deadline)."
+    t.boolean "age_limit_override", default: false, null: false
+    t.text "age_limit_override_reason"
     t.integer "female_overage_years", comment: "Overage-Regel: Spielerinnen (gender W) duerfen so viele Jahre aelter sein als der Stichtag \"geboren ab\" erlaubt; nil = keine Ausnahme. Nur bei before_deadline = false."
     t.bigint "league_ids_preround", default: [], null: false, array: true
     t.string "preround_transfer_scope"
@@ -550,9 +654,13 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.boolean "license_fee_exempt", default: false, null: false, comment: "Lizenzen dieser Liga kostenfrei (#1005), nur bundesweite Admins"
     t.bigint "league_group_id", comment: "Gruppe in der Navigation (api#1012); nil = ungruppiert"
     t.string "group_label", comment: "Bezeichnung in der Ligagruppe (Navigation); nil = aus dem Namen abgeleitet"
+    t.string "continuation_type", comment: "Art der Fortführung (League::CONTINUATION_TYPES); nil = keine Fortführung"
+    t.string "division_key"
+    t.integer "gf_6_8_league_ids", default: [], null: false, array: true
     t.index ["game_operation_id"], name: "index_leagues_on_game_operation_id"
     t.index ["league_group_id"], name: "index_leagues_on_league_group_id"
     t.index ["legacy_ref"], name: "index_leagues_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"
+    t.index ["season_id", "division_key"], name: "index_leagues_on_season_id_and_division_key", where: "(division_key IS NOT NULL)"
   end
 
   create_table "license_documents", force: :cascade do |t|
@@ -1215,6 +1323,17 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.index ["lizenznummer"], name: "index_referees_on_lizenznummer", unique: true, where: "(lizenznummer IS NOT NULL)"
   end
 
+  create_table "round_eligibility_grants", force: :cascade do |t|
+    t.bigint "league_id", null: false
+    t.bigint "player_id", null: false
+    t.string "reason", null: false
+    t.integer "created_by"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["league_id", "player_id"], name: "index_round_eligibility_grants_on_league_id_and_player_id", unique: true
+    t.index ["player_id"], name: "index_round_eligibility_grants_on_player_id"
+  end
+
   create_table "settings", force: :cascade do |t|
     t.jsonb "nations", default: {}
     t.jsonb "league_categories", default: {}
@@ -1231,6 +1350,15 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.datetime "updated_at", null: false
     t.jsonb "stream_templates", default: {}
     t.jsonb "referee_course_processes", default: {}, null: false, comment: "Schalter fuer die Kursprozesse: CSV-Import der Kursergebnisse und Kurse im System. Leer heisst Vorgabe (Import an, Kurse aus), siehe Setting.referee_course_processes."
+    t.jsonb "deadlines", default: {}, null: false, comment: "Abweichende Fristen (api#1062); fehlender Schlüssel = Vorgabe"
+    t.boolean "gf_role_mails_enabled", default: false, null: false
+    t.boolean "gf_license_requests_enabled", default: false, null: false
+    t.integer "gf_quota_limit", default: 6
+    t.integer "gf_quota_top_limit", default: 2
+    t.string "gf_quota_top_classes", default: ["1fbl", "2fbl"], null: false, array: true
+    t.boolean "gf_quota_u19_not_counted", default: true, null: false
+    t.boolean "gf_quota_u19_second_allowed", default: true, null: false
+    t.string "age_classes_from_season", comment: "Ab dieser Saison übernehmen Ligen die Grenzen der Altersklasse (#1064); leer = noch nicht"
   end
 
   create_table "state_association_checklist_items", force: :cascade do |t|
@@ -1278,6 +1406,14 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.boolean "team_info_editable_during_season", default: true, null: false, comment: "Wenn true: Vereine duerfen Name, Kuerzel und Logo ihrer Mannschaften auch nach dem ersten Spieltag aendern"
     t.boolean "coach_assignment_enabled", default: false, null: false, comment: "Reduzierter Ansetzungsmodus: die RSK setzt zusätzlich Schiedsrichtercoaches an. Wirkt nur bei Hauptschalter an und Personenebene aus."
     t.boolean "course_club_confirmation_required", default: false, null: false, comment: "Schiri-Kurse: Selbstanmeldungen (Portal, oeffentlich) mit Verein als Zahler muss der Verein bestaetigen, bevor sie einen Platz bekommen."
+    t.string "license_deadline"
+    t.string "license_request_cutoff"
+    t.string "express_request_cutoff"
+    t.integer "gf_quota_limit"
+    t.integer "gf_quota_top_limit"
+    t.string "gf_quota_top_classes", default: [], null: false, array: true
+    t.boolean "gf_quota_u19_not_counted", default: true, null: false
+    t.boolean "gf_quota_u19_second_allowed", default: true, null: false
     t.index ["parent_id"], name: "index_state_associations_on_parent_id"
   end
 
@@ -1366,8 +1502,10 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
     t.datetime "feedback_contact_updated_at"
     t.bigint "feedback_contact_updated_by"
     t.string "stream_key"
+    t.bigint "preround_team_id", comment: "Vorrundenteam dieser Mannschaft (eigene Fortführungs-Mannschaft); nil = keine Zuordnung"
     t.index ["club_id"], name: "index_teams_on_club_id"
     t.index ["legacy_ref"], name: "index_teams_on_legacy_ref", unique: true, where: "(legacy_ref IS NOT NULL)"
+    t.index ["preround_team_id"], name: "index_teams_on_preround_team_id", where: "(preround_team_id IS NOT NULL)"
     t.index ["stream_key"], name: "index_teams_on_stream_key", where: "(stream_key IS NOT NULL)"
   end
 
@@ -1496,6 +1634,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_18_100000) do
   add_foreign_key "game_scans", "users", column: "uploaded_by_id"
   add_foreign_key "game_shots", "games", on_delete: :cascade
   add_foreign_key "games", "game_days"
+  add_foreign_key "gf_license_consents", "gf_license_requests"
+  add_foreign_key "gf_license_pair_events", "gf_license_pairs"
   add_foreign_key "league_groups", "game_operations"
   add_foreign_key "league_qualifications", "leagues", column: "source_league_id"
   add_foreign_key "league_qualifications", "leagues", column: "target_league_id"

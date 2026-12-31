@@ -47,4 +47,61 @@ module LicenseScopeAnnotation
       lic[:reset_allowed] &&= im_scope
     end
   end
+
+  # Lizenz in einer kostenfreien Liga (#1005, League#license_fee_exempt): Das
+  # Profil zeigt „kostenfrei“ (Fund 21). Wie in der Abrechnung zählt nur die
+  # Liga der Mannschaft selbst, nicht eine Pokalliga über cup_leagues.
+  def annotate_licenses_free!(hash)
+    licenses = Array(hash[:licenses]).select { |lic| lic.is_a?(Hash) }
+    league_ids = licenses.filter_map { |lic| lic[:league].is_a?(Hash) ? lic[:league][:id] : nil }.uniq
+    exempt = League.where(id: league_ids, license_fee_exempt: true).pluck(:id).to_set
+    licenses.each do |lic|
+      lic[:licenses_free] = lic[:league].is_a?(Hash) && exempt.include?(lic[:league][:id])
+    end
+  end
+
+  # Erst-/Zweitlizenz je Lizenz (api#891): Pflicht und Erlaubnis beim Erteilen,
+  # Rolle aus der Kombination, Tauschzähler, Tauschfrist, Zuständigkeit, ob
+  # dieses Konto tauschen darf. Die API entscheidet, das Frontend zeigt an.
+  def annotate_gf_flags!(hash, player)
+    gf = GfRoleAssignment.new(player, user: current_user, ph: current_user.permission_hash)
+    Array(hash[:licenses]).each do |lic|
+      next unless lic.is_a?(Hash)
+
+      license = player.license_by_id(lic[:id] || lic['id'])
+      next unless license
+
+      lic[:gf] = gf.flags(license)
+      # Für Lizenzen einer Kombination entscheidet die Zuständigkeit (Abschnitt
+      # 8), nicht der Spielbetrieb der einzelnen Lizenz.
+      lic[:gf_role_editable] = lic[:gf][:gf_authority_permitted] unless lic[:gf][:gf_authority_permitted].nil?
+    end
+  end
+
+  # Ausnahme der FD-Administration (dritte GF-Lizenz, § 6.3.c): das Datum für
+  # alle, die Begründung nur für die eigene Vereinsseite (VM/TM der Mannschaft,
+  # Admin). Die Vereins-Lizenzliste sehen alle Vereine der Liga, deshalb hat api#906 dort alle
+  # Begründungen entfernt.
+  def user_license_gf_exception(license, own_side)
+    exception = license['gf_exception']
+    return nil unless exception.is_a?(Hash)
+
+    own_side ? { reason: exception['reason'], created_at: exception['created_at'] } : { created_at: exception['created_at'] }
+  end
+
+  # Spielerprofil (admin_player): Das Profil sehen auch VM/TM anderer Vereine
+  # der Person. Die Begründung einer Ausnahme deshalb nur für die eigene
+  # Vereinsseite der Lizenz und die zuständige SBK, sonst nur das Datum; wer
+  # sie erteilt hat, nur für den Admin (api#906, Review 29.12.2026).
+  def redact_gf_exceptions!(hash)
+    ph = current_user.permission_hash
+    return if ph[:admin].present?
+
+    licenses = Array(hash[:licenses]).select { |lic| lic.is_a?(Hash) && lic['gf_exception'].is_a?(Hash) }
+    teams = Team.where(id: licenses.map { |lic| lic['team_id'] }).index_by(&:id)
+    licenses.each do |lic|
+      own_side = gf_club_side?(ph, teams[lic['team_id'].to_i]) || sbk_can_access_license?(ph, lic)
+      lic['gf_exception'] = user_license_gf_exception(lic, own_side)
+    end
+  end
 end

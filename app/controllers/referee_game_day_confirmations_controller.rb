@@ -4,6 +4,7 @@ class RefereeGameDayConfirmationsController < ApplicationController
   before_action :authenticate_user
   before_action :require_referee_account
 
+  # Vorgabe; maßgeblich ist `referee_auto_confirm_hours` aus den Fristen (#1062 Teil B).
   AUTO_CONFIRM_HOURS = 48
 
   # Kontaktdaten der Mit-Angesetzten gibt es zur Absprache vor dem Spiel. Nach
@@ -162,7 +163,7 @@ class RefereeGameDayConfirmationsController < ApplicationController
     return false if game_day.date.blank?
 
     date = Date.parse(game_day.date)
-    date.to_datetime.end_of_day + AUTO_CONFIRM_HOURS.hours < Time.current
+    date.to_datetime.end_of_day + Setting.deadline_duration('referee_auto_confirm_hours') < Time.current
   rescue ArgumentError, TypeError => e
     Rails.logger.error(
       "[RefereeGameDayConfirmations] auto_confirmed? failed for game_day_id=#{game_day.id} " \
@@ -271,6 +272,8 @@ class RefereeGameDayConfirmationsController < ApplicationController
       my_confirmed_at: my_confirmation&.confirmed_at&.iso8601,
       partner_confirmed_at: partner_confirmation&.confirmed_at&.iso8601,
       auto_confirmed: auto_conf,
+      # Für den Erklärtext der Maske (Fristen, #1062 Teil B).
+      auto_confirm_hours: (Setting.deadline_duration('referee_auto_confirm_hours') / 1.hour).round,
       confirmable_from: last_game_start(game_day)&.iso8601,
       # Nur als Coach/Beobachter angesetzt: Anzeige ohne Bestätigungsteil.
       coach_only: officiating_assignments.empty?,
