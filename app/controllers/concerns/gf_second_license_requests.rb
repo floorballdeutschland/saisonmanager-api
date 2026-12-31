@@ -63,7 +63,7 @@ module GfSecondLicenseRequests
 
     @gf_created_request = flow.create_second_license_request!(new_license, team, existing, role, guardian_email:,
                                                               explicit_email: gf_person_email_param,
-                                                              without_email: gf_person_consent_upload?)
+                                                              consent_form: gf_person_consent_form?)
     return GF_OPEN_REQUEST_REFUSAL unless @gf_created_request
 
     @gf_created_request.update!(data: { 'override_reason' => params[:gf_override_reason] }) if override && reasons.any?
@@ -103,7 +103,11 @@ module GfSecondLicenseRequests
   #
   # Nicht für Kopien, Ausnahmen und vergangene Saisons: Dort gelten die
   # GF-Regeln nicht (wie GfRoleAssignment#competition_context).
-  def gf_reopened_second_license_refusal(player, license)
+  #
+  # `by_club`: Beantragt der Verein erneut, braucht die Zustimmung der Person
+  # wie beim ersten Antrag eine Adresse oder das Formular (#1087). Öffnet die
+  # SBK wieder, trägt der Verein sie in der Antragsliste nach.
+  def gf_reopened_second_license_refusal(player, license, by_club: false)
     return nil unless GfLicenseRequest.enabled? && license.is_a?(Hash)
 
     ph = current_user.permission_hash
@@ -142,8 +146,13 @@ module GfSecondLicenseRequests
     role = gf_reopened_role(player, lid)
     return GF_REOPEN_ROLE_REFUSAL unless role
 
+    address = by_club && gf_person_email_refusal(flow, team, player.gf_team_of(existing), license['guardian_email'])
+    return address if address
+
     @gf_created_request = flow.create_second_license_request!(license, team, existing, role,
-                                                              guardian_email: license['guardian_email'])
+                                                              guardian_email: license['guardian_email'],
+                                                              explicit_email: gf_person_email_param,
+                                                              consent_form: gf_person_consent_form?)
     @gf_created_request ? nil : GF_OPEN_REQUEST_REFUSAL
   end
 

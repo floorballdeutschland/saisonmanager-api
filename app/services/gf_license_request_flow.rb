@@ -60,6 +60,7 @@ class GfLicenseRequestFlow
       # Adresse der Person bzw. der Erziehungsberechtigten hinterlegt (Fund 3);
       # die Kontaktadresse eines beteiligten Vereins zählt nicht.
       person_email_on_file: person_email(guardian_email, consent_club_ids(team, existing_team)).present?,
+      person_minor: minor?,
       existing: { license_id: Player.license_entry_id(existing), team_id: existing_team&.id,
                   team_name: existing_team&.name, league_name: existing_team&.league&.name,
                   status_id: player.gf_base_status(existing),
@@ -129,10 +130,10 @@ class GfLicenseRequestFlow
   # Legt den Antrag an und markiert die neue Lizenz (im Speicher; der Aufrufer
   # speichert den Spieler). Gibt den Antrag zurück, nil, wenn im Wettbewerb
   # schon einer offen ist (eindeutiger Index).
-  # `without_email`: Zustimmung der Person ohne Adresse, der Verein lädt sie
-  # hoch (Fund 3).
+  # `consent_form`: Notweg ohne Mail-Adresse, der Verein lädt das
+  # unterschriebene Formular hoch und die SBK bestätigt es (#1087).
   def create_second_license_request!(license, team, existing, role, guardian_email: nil, explicit_email: nil,
-                                     without_email: false)
+                                     consent_form: false)
     season_id, female = self.class.competition_key(team, license['season_id'] || license[:season_id])
     existing_team = player.gf_team_of(existing)
     request = create_unique_request(
@@ -143,8 +144,7 @@ class GfLicenseRequestFlow
     )
     return nil unless request
 
-    consents = planned_consents(team, existing_team, guardian_email, explicit_email:)
-    consents.find { |c| c[:party] == 'person' }&.store(:email, nil) if without_email
+    consents = planned_consents(team, existing_team, guardian_email, explicit_email:, consent_form:)
     consents.each { |attrs| request.consents.create!(attrs) }
     request.refresh_status!
     license[GfLicenseRequest::LICENSE_KEY] = request.id
@@ -153,7 +153,7 @@ class GfLicenseRequestFlow
 
   # Adresse, an die die Anfrage an die Person ginge (Fund 3): angegebene
   # Adresse, sonst die hinterlegte; die Kontaktadresse eines beteiligten
-  # Vereins nie. nil = keine Mail, der Verein lädt die Zustimmung hoch.
+  # Vereins nie. nil = keine Adresse, dann nur über das Formular (#1087).
   def planned_person_email(team, existing_team, guardian_email, explicit_email = nil)
     person_email(guardian_email, consent_club_ids(team, existing_team), explicit: explicit_email)
   end
@@ -165,7 +165,7 @@ class GfLicenseRequestFlow
     return nil unless email && GfClubAddresses.new(consent_club_ids(team, existing_team)).contact?(email)
 
     'Die angegebene Adresse ist eine Kontaktadresse des Vereins, nicht die der Person bzw. der ' \
-      'Erziehungsberechtigten. Bitte deren Adresse angeben oder die unterschriebene Zustimmung hochladen.'
+      'Erziehungsberechtigten. Bitte deren Adresse angeben oder das Formular verwenden.'
   end
 
   # --- Tauschantrag ------------------------------------------------------------
@@ -194,7 +194,7 @@ class GfLicenseRequestFlow
     nil
   end
 
-  def create_swap_request!(license, requesting_team, guardian_email: nil)
+  def create_swap_request!(license, requesting_team, guardian_email: nil, explicit_email: nil, consent_form: false)
     season_id, female = player.gf_competition_key(license)
     pair = player.gf_active_pair(season_id, female)
     other_team_id = ([pair.erst_team_id, pair.zweit_team_id] - [requesting_team.id]).first
@@ -207,7 +207,7 @@ class GfLicenseRequestFlow
     )
     return nil unless request
 
-    planned_consents(requesting_team, other_team, guardian_email, sbk_for_both: true)
+    planned_consents(requesting_team, other_team, guardian_email, sbk_for_both: true, explicit_email:, consent_form:)
       .each { |attrs| request.consents.create!(attrs) }
     request.refresh_status!
     request
@@ -224,21 +224,29 @@ class GfLicenseRequestFlow
   # wird auf dem gesperrten Stand geprüft. Die Zustimmung wird nicht neu
   # geladen: Beim Upload hängt an ihr die Datei, die Active Storage erst nach
   # dem Commit hochlädt. Mails gehen erst nach dem Commit (Review 23.12.2026).
-  def decide_consent!(consent, given, via: 'sm', reason: nil, free: false)
+  #
+  # `signer`: Angaben der Sorgeberechtigten auf der Link-Seite (GfConsentSigner,
+  # #1087). Leben sie getrennt, entsteht dabei die zweite Zustimmung.
+  def decide_consent!(consent, given, via: 'sm', reason: nil, free: false, signer: nil)
     request = consent.gf_license_request
     error = nil
     ActiveRecord::Base.transaction(requires_new: true) do
       player.lock!
       request.lock!
-      error = consent_refusal(request, consent, given, reason)
+      # Über den Link hängt am Objekt keine neue Datei: frisch laden, damit ein
+      # gleichzeitiger Upload sichtbar ist.
+      consent.lock! if via == 'link'
+      error = consent_refusal(request, consent, given, reason, via) || (signer&.refusal if given)
       next if error
 
+      discard_form(consent) if via == 'link'
+      signer&.apply! if given
       consent.decide!(given, by: user&.id, via:, reason:)
       if given
         request.refresh_status!
         error = execute_swap!(request) if request.swap? && request.status == 'ready'
       else
-        refuse!(request, "Keine Zustimmung: #{consent.label}#{" (#{reason})" if reason.present?}", free:)
+        refuse!(request, closing_reason(consent, reason), free:)
       end
       raise ActiveRecord::Rollback if error
     end
@@ -345,13 +353,17 @@ class GfLicenseRequestFlow
     return nil unless GfClubAddresses.new(club_ids).contact?(email)
 
     'Die angegebene Adresse ist eine Kontaktadresse des Vereins, nicht die der Erziehungsberechtigten. Bitte ' \
-      'deren Adresse angeben oder das Feld leer lassen und die unterschriebene Zustimmung hochladen.'
+      'deren Adresse angeben oder das Formular verwenden.'
   end
 
   # Aktuelle Adresse aus dem Profil (bei Minderjährigen die zuletzt angegebene
   # der Erziehungsberechtigten), für „Erneut senden“.
   def person_email_on_file(club_ids = [])
     person_email(nil, club_ids)
+  end
+
+  def minor?
+    player.birthdate.present? && player.birthdate > 18.years.ago.to_date
   end
 
   # --- intern ------------------------------------------------------------------
@@ -400,11 +412,12 @@ class GfLicenseRequestFlow
 
   # Zustimmungen ohne doppelte: Der antragstellende Verein (alle Vereine seiner
   # Mannschaft, auch einer SG) stimmt mit dem Antrag zu.
-  def planned_consents(team, other_team, guardian_email, sbk_for_both: false, explicit_email: nil)
+  def planned_consents(team, other_team, guardian_email, sbk_for_both: false, explicit_email: nil, consent_form: false)
     done = team.all_club_ids.dup
     home = player.home_club(Date.current)
-    list = [{ party: 'person', email: person_email(guardian_email, consent_club_ids(team, other_team),
-                                                   explicit: explicit_email) }]
+    # Mit Formular keine Adresse und keine Mail, auch wenn eine hinterlegt ist.
+    email = person_email(guardian_email, consent_club_ids(team, other_team), explicit: explicit_email) unless consent_form
+    list = [{ party: 'person', email: }]
     if home && done.exclude?(home.id)
       list << { party: 'home_club', club_id: home.id }
       done << home.id
@@ -423,12 +436,8 @@ class GfLicenseRequestFlow
   end
 
   # Die Kontaktadresse eines beteiligten Vereins gilt nicht als Adresse der
-  # Person (GfClubAddresses): Ohne Adresse lädt der Verein die unterschriebene
-  # Zustimmung hoch, die SBK sieht das Dokument.
-  def minor?
-    player.birthdate.present? && player.birthdate > 18.years.ago.to_date
-  end
-
+  # Person (GfClubAddresses): Ohne Adresse bleibt das Formular, die SBK
+  # bestätigt es (#1087).
   # `explicit`: beim Antrag angegebene Adresse der Person bzw. der
   # Erziehungsberechtigten (Fund 3), vor der hinterlegten.
   def person_email(guardian_email, club_ids = [], explicit: nil)
@@ -502,18 +511,47 @@ class GfLicenseRequestFlow
     entry[License::EXPRESS_WAIVED_KEY] = true
   end
 
-  def consent_refusal(request, consent, given, reason)
+  # Der Grund steht dauerhaft im Lizenzverlauf und in den Mails an die Vereine.
+  # Grund und Sorgerechtslage der Person bzw. ihrer Sorgeberechtigten gehören
+  # dort nicht hin; sie bleiben an der Zustimmung (Löschfrist, #1087).
+  def closing_reason(consent, reason)
+    return 'Keine Zustimmung der Person bzw. der Sorgeberechtigten' if consent.person?
+
+    "Keine Zustimmung: #{consent.label}#{" (#{reason})" if reason.present?}"
+  end
+
+  # Entscheidet die Person doch über den Link, ist ein hochgeladenes Formular
+  # erledigt (nur beim Admin möglich, #1087).
+  def discard_form(consent)
+    return unless consent.document.attached? || consent.document_status
+
+    consent.assign_attributes(document_status: nil, document_reject_reason: nil, signer_name: nil,
+                              second_signer_name: nil, custody: nil)
+    GfLicenseRequestNotifier.after_commit { consent.document.purge }
+  end
+
+  def consent_refusal(request, consent, given, reason, via)
     return 'Der Antrag ist nicht mehr offen.' unless request.open?
     # Frisch aus der Datenbank, ohne das Objekt neu zu laden (siehe oben).
     unless GfLicenseConsent.where(id: consent.id).pick(:status) == 'pending'
       return 'Diese Zustimmung ist bereits erteilt bzw. abgelehnt.'
+    end
+    # Während der Anfrage neu gesendet oder auf das Formular umgestellt.
+    return 'Dieser Link gilt nicht mehr.' if via == 'link' && consent.token_digest.blank?
+
+    if via == 'link' && consent.outgrown_guardian_link?
+      return 'Die Person ist inzwischen volljährig und entscheidet selbst. Bitte den Verein, die Anfrage an ihre ' \
+             'eigene Adresse zu senden.'
+    end
+    if via == 'upload' && GfLicenseConsent.where(id: consent.id).pick(:document_status) != 'pending'
+      return GfConsentForm::CHANGED
     end
     if consent.party == 'game_operation' && !request.club_consents_complete?
       return 'Die SBK entscheidet, sobald Person und Vereine zugestimmt haben.'
     end
     # Vereine und SBK begründen eine Ablehnung, für die Person ist der Grund
     # freiwillig: Sie beendet den Antrag kostenpflichtig.
-    return 'Bitte einen Grund für die Ablehnung angeben.' if !given && consent.party != 'person' && reason.blank?
+    return 'Bitte einen Grund für die Ablehnung angeben.' if !given && !consent.person? && reason.blank?
 
     nil
   end

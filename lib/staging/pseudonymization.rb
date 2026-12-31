@@ -46,7 +46,7 @@ module Staging
                                    penalty_line_comment game_management_comment other_matters final_comments],
       'api_key_applications' => %w[decision_note],
       # Zweitlizenz-/Tauschantrag (#1063): Gründe und Begründungen.
-      'gf_license_consents' => %w[reason],
+      'gf_license_consents' => %w[reason document_reject_reason],
       'gf_license_requests' => %w[decision_reason],
       # Spielberechtigung durch die SBK FD (#1062), Review 30.12.2026.
       'round_eligibility_grants' => %w[reason]
@@ -231,8 +231,11 @@ module Staging
       rewrite('tablet_highlight_requests', %w[email]) { |_r| { 'email' => nil } }
       # Zustimmungen zum Zweitlizenz-/Tauschantrag (#1063): Adresse der Person
       # bzw. Empfänger der letzten Anfrage; offene Links gelten nicht.
-      rewrite('gf_license_consents', %w[email last_sent_to token_digest]) do |r|
+      # Namen der Sorgeberechtigten (#1087).
+      rewrite('gf_license_consents', %w[email last_sent_to token_digest signer_name second_signer_name]) do |r|
         { 'email' => p.generic_email(r['email'], 'zustimmung'),
+          'signer_name' => p.name_string(r['signer_name']),
+          'second_signer_name' => p.name_string(r['second_signer_name']),
           'last_sent_to' => r['last_sent_to'].presence && p.generic_email(r['last_sent_to'], 'zustimmung'),
           'token_digest' => nil }
       end

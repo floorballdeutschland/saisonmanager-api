@@ -163,7 +163,7 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
                                        'created_at' => 1.month.ago.iso8601 }],
                              with_licenses: [{ team: @team_a }])
     login_as(@vm_b)
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     assert_response :success
 
     login_as(@admin)
@@ -754,8 +754,7 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
 
     request_second(player)
     assert_response :unprocessable_entity
-    assert_equal 'Bitte eine Adresse der Person bzw. der Erziehungsberechtigten angeben oder die Zustimmung ' \
-                 'hochladen.', response.parsed_body['message']
+    assert_equal GfPersonEmailParams::GF_PERSON_EMAIL_REFUSAL, response.parsed_body['message']
     assert_equal 0, GfLicenseRequest.count
   end
 
@@ -773,36 +772,36 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
                     { 'id' => person.id, 'party' => 'person', 'status' => 'pending' }
   end
 
-  test 'Fund 3: mit Upload-Hinweis entsteht der Antrag ohne Adresse, die Zustimmung lässt sich hochladen' do
+  test 'Fund 3: mit Formular entsteht der Antrag ohne Adresse, es lässt sich hochladen' do
     player = adult_without_email
     login_as(@vm_b)
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     assert_response :success
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     assert_nil person.email
 
     file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4 test'), 'application/pdf', original_filename: 'z.pdf')
-    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file:, signer_name: 'Kim Muster' }
     assert_response :success
-    assert_equal 'given', person.reload.status
+    assert_equal %w[pending pending], [person.reload.status, person.document_status]
   end
 
-  # Review 29.12.2026: Mit Upload-Kennzeichen keine Adresse, keine Mail an die
+  # Review 29.12.2026: Mit Formular keine Adresse, keine Mail an die
   # Person, auch wenn eine Adresse hinterlegt ist (sonst wäre der Upload gesperrt).
-  test 'Fund 3: Upload-Kennzeichen schlägt die hinterlegte Adresse, keine Mail an die Person' do
+  test 'Fund 3: Formular schlägt die hinterlegte Adresse, keine Mail an die Person' do
     player = member
     login_as(@vm_b)
     clear_enqueued_jobs
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     assert_response :success
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     assert_nil person.email
     assert_empty mails_to(:person_consent)
 
     file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4 test'), 'application/pdf', original_filename: 'z.pdf')
-    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file:, signer_name: 'Kim Muster' }
     assert_response :success
-    assert_equal 'given', person.reload.status
+    assert_equal %w[pending pending], [person.reload.status, person.document_status]
   end
 
   test 'Fund 3: Vereinsadresse gilt nie als Adresse der Person' do

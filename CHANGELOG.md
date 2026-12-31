@@ -9,6 +9,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Neu
+
+- Zustimmung der Person im Zweitlizenz- und Tauschantrag (#1087), wirksam mit dem Schalter aus #1063. **Migration.**
+  - Eine Mail-Adresse der Person bzw. der Sorgeberechtigten ist Pflicht (angegeben oder hinterlegt), auch beim Tausch und beim erneuten Beantragen. Ohne Adresse wählt der Verein ausdrücklich das Formular (`gf_person_consent_form`, ersetzt `gf_person_consent_upload`).
+  - Link-Seite bei Minderjährigen: Name und Sorgerechts-Angabe sind Pflicht (`signer_name`, `custody`). Leben gemeinsam Sorgeberechtigte getrennt, bekommt die zweite Person einen eigenen Link (`second_guardian`); erst mit beiden Zustimmungen geht der Antrag weiter.
+  - Formular als Notweg: Der Upload gilt nicht mehr sofort als Zustimmung. Die SBK, die über den Antrag entscheidet (beim Tausch die der höheren Ligaklasse), oder der Admin bestätigt es oder weist es mit Grund zurück (`POST admin/gf_license_consents/:id/review_form`). Beim Zurückweisen wird die Datei gelöscht. Neue Mails „Formular zur Bestätigung“ und „Formular zurückgewiesen“; die Bestätigung zählt in „Meine Aufgaben“.
+  - Der antragstellende Verein kann eine Anfrage per Mail auf das Formular umstellen (`POST user/gf_license_consents/:id/use_form`), etwa bei toter Adresse oder wenn eine getrennt lebende sorgeberechtigte Person keine hat; bisherige Links gelten dann nicht mehr.
+  - Hinweis für SBK und Admin, wenn die Anfrage bei Minderjährigen an die Adresse der Person selbst ging (`player_address`).
+  - `GET user/gf_license_requests/:id/form` liefert die Angaben für die Druckansicht des Formulars.
+  - Die Namen der Unterzeichnenden sehen alle am Antrag Beteiligten, das Formular nur der antragstellende Verein, die beteiligten SBKs und der Admin.
+  - Sorgerechts-Angabe nur für den Kreis, der das Formular sieht. Lehnt die Person ab, steht im Antrag, im Lizenzverlauf und in den Mails nur „Keine Zustimmung der Person bzw. der Sorgeberechtigten“; der freiwillige Grund bleibt an der Zustimmung und fällt unter die Löschfrist.
+  - Wird die Person volljährig, bevor die Eltern über den Link entschieden haben, gilt der Link nicht mehr; der Verein sendet die Anfrage an die eigene Adresse der Person.
+  - Bestätigen und Zurückweisen gelten nur für das Formular, das die SBK vor sich hatte (`document_uploaded_at`).
+  - `rake gf:purge_consent_documents` löscht Formulare und Namen beendeter Anträge am 31.07. der Saison, in der die Person 18 wird, sonst am 31.07. der Saison des Antrags. Probelauf ist der Standard, `APPLY=1` schreibt. **Cron einrichten.**
+
 ### Behoben
 
 - Zweitlizenz- und Tauschantrag (#1063), Korrekturen vor dem Einschalten:

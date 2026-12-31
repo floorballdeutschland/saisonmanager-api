@@ -17,6 +17,7 @@ class GfLicenseRequestNotifier
 
   def self.after_consent(request)
     if request.open?
+      ask_second_guardian(request)
       ask_sbks(request)
       express_ready(request)
       ready_for_decision(request)
@@ -111,7 +112,7 @@ class GfLicenseRequestNotifier
   # true, wenn eine Mail eingereiht wurde.
   def self.ask(consent, to: nil)
     case consent.party
-    when 'person'
+    when 'person', 'second_guardian'
       consent.update_columns(email: to) if to.present?
       return false if consent.email.blank?
 
@@ -133,6 +134,26 @@ class GfLicenseRequestNotifier
       return false
     end
     true
+  end
+
+  # Zweite sorgeberechtigte Person (#1087): eigener Link, sobald die erste sie
+  # angegeben hat.
+  def self.ask_second_guardian(request)
+    request.consents.each do |c|
+      ask(c) if c.party == 'second_guardian' && c.status == 'pending' && c.last_sent_at.nil?
+    end
+  end
+
+  # Hochgeladenes Formular (#1087): an die SBK, die es bestätigt ...
+  def self.form_review(consent)
+    recipient = GfConsentForm.authority(consent.gf_license_request)&.state_association&.effective_sbk_email.presence
+    GfLicenseRequestMailer.form_review(consent, recipient).deliver_later if recipient
+  end
+
+  # ... und zurück an den antragstellenden Verein, wenn sie es zurückweist.
+  def self.form_rejected(consent)
+    to = Array(Club.find_by(id: consent.gf_license_request.requesting_club_id)&.notification_emails).compact_blank
+    GfLicenseRequestMailer.form_rejected(consent, to).deliver_later if to.any?
   end
 
   # Die SBKs erst fragen, wenn Person und Vereine zugestimmt haben; je

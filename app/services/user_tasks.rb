@@ -158,7 +158,8 @@ class UserTasks
   end
 
   # Zustimmung der Person fehlt, und eine Adresse für den Link gibt es nicht:
-  # Der antragstellende Verein muss sie unterschrieben hochladen.
+  # Der antragstellende Verein muss das unterschriebene Formular hochladen. Liegt
+  # es der SBK zur Bestätigung vor, ist es deren Aufgabe (#1087).
   def gf_person_consent
     consents = open_gf_consents.select do |consent|
       request = consent.gf_license_request
@@ -173,7 +174,14 @@ class UserTasks
       consent.party == 'game_operation' && consent.gf_license_request.club_consents_complete? &&
         (global_association? || ph[:sbk].include?(consent.game_operation_id))
     end
-    [consents.map { |c| Entry.new(c.game_operation_id, c.created_at) }]
+    [consents.map { |c| Entry.new(c.game_operation_id, c.created_at) } + gf_forms_to_review]
+  end
+
+  # Hochgeladene Formulare, die diese SBK bestätigen muss (GfConsentForm).
+  def gf_forms_to_review
+    open_gf_consents.select { |c| may_review_form?(c, c.gf_license_request) }.map do |c|
+      Entry.new(GfConsentForm.authority(c.gf_license_request)&.id, c.document_uploaded_at || c.created_at)
+    end
   end
 
   # Die Administration darf jede Vereinszustimmung abgeben. Hat ein solches
