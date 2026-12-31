@@ -296,10 +296,22 @@ class UserTasks
     games = games.where(leagues: { game_operation_id: ph[:sbk] }) unless global_association?
     games = games.to_a
     obsolete = GameSeries.obsolete_game_ids(games)
-    entries = games.reject { |game| obsolete.include?(game.id) }
+    done = reviewed_report_ids(games)
+    entries = games.reject { |game| obsolete.include?(game.id) || done.include?(game.id) }
                    .map { |game| Entry.new(game.game_day.league.game_operation_id, GameKickoff.at(game)) }
 
     [entries, { until: last_day.iso8601 }]
+  end
+
+  # Berichte, die die SBK als erledigt markiert hat. Kam danach etwas Neues
+  # dazu, zählt der Vermerk nicht mehr, wie in der Übersicht „Spielberichte“.
+  def reviewed_report_ids(games)
+    ids = games.select(&:report_reviewed_at).map(&:id)
+    return [] if ids.empty?
+
+    Game.where(id: ids).includes(:game_scan, :game_referee_report, :proceeding_proposal, :game_protests)
+        .reject { |game| GameReportLastChange.for(game)&.>(game.report_reviewed_at) }
+        .map(&:id)
   end
 
   # Paare aus Verein und Zeitpunkt; der Spielbetrieb ist der für den Verein
