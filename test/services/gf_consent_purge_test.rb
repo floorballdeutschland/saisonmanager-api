@@ -11,7 +11,7 @@ class GfConsentPurgeTest < ActiveSupport::TestCase
     request = GfLicenseRequest.create!(kind: 'second_license', player: create(:player, birthdate:), season_id: 18,
                                        requested_role: 'zweitlizenz', status:, decided_at:)
     c = request.consents.create!(party:, status: 'given', via: 'upload', decided_at:, decided_by: 7,
-                                 signer_name: 'Kim Muster', second_signer_name: 'Alex Beispiel', custody: 'joint_apart',
+                                 reason: 'privat', signer_name: 'Kim Muster', second_signer_name: 'Alex Beispiel', custody: 'joint_apart',
                                  **attrs)
     c.document.attach(io: StringIO.new('%PDF-1.4'), filename: 'z.pdf', content_type: 'application/pdf')
     c
@@ -29,6 +29,35 @@ class GfConsentPurgeTest < ActiveSupport::TestCase
     assert_equal Date.new(@start + 1, 7, 31), due_on(nil), 'ohne Geburtsdatum wie volljährig'
   end
 
+  test 'Stichtag: nie vor dem Ende der Saison des Antrags' do
+    # Antrag und 18. Geburtstag im Juli vor Beginn der Antragssaison.
+    early = consent(birthdate: Date.new(@start - 18, 7, 20), decided_at: Time.zone.local(@start, 7, 5))
+    assert_equal Date.new(@start + 1, 7, 31), GfConsentPurge.due_on(early)
+  end
+
+  test 'Rake: ein Fehler hält die übrigen nicht auf und endet mit Fehlercode' do
+    require 'rake'
+    Rails.application.load_tasks if Rake::Task.tasks.empty?
+    broken = consent(birthdate: Date.new(@start - 30, 1, 1))
+    fine = consent(birthdate: Date.new(@start - 30, 1, 1))
+    original = GfConsentPurge.instance_method(:purge!)
+    GfConsentPurge.define_method(:purge!) do |c|
+      raise IOError, 'Speicher' if c.id == broken.id
+
+      original.bind_call(self, c)
+    end
+    ENV['APPLY'] = '1'
+    travel_to(Time.zone.local(@start + 1, 8, 2, 12)) do
+      Rake::Task['gf:purge_consent_documents'].reenable
+      capture_io { assert_raises(SystemExit) { Rake::Task['gf:purge_consent_documents'].invoke } }
+    end
+    assert broken.reload.signer_name
+    assert_nil fine.reload.signer_name
+  ensure
+    ENV.delete('APPLY')
+    GfConsentPurge.define_method(:purge!, original) if original
+  end
+
   test 'löscht erst nach dem Stichtag, nie an offenen Anträgen; Datum, Weg und Entscheider bleiben' do
     adult = consent(birthdate: Date.new(@start - 30, 1, 1))
     second = consent(birthdate: Date.new(@start - 30, 1, 1), party: 'second_guardian', email: 'alex@example.org')
@@ -41,7 +70,7 @@ class GfConsentPurgeTest < ActiveSupport::TestCase
     purge.due.each { |c| purge.purge!(c) }
     [adult, second].each do |c|
       c = GfLicenseConsent.find(c.id)
-      assert_equal [nil, nil, nil, nil], c.values_at(:signer_name, :second_signer_name, :custody, :email)
+      assert_equal [nil] * 5, c.values_at(:signer_name, :second_signer_name, :custody, :email, :reason)
       assert_not c.document.attached?
       assert_equal ['given', 'upload', 7], c.values_at(:status, :via, :decided_by)
       assert c.decided_at

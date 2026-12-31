@@ -233,6 +233,9 @@ class GfLicenseRequestFlow
     ActiveRecord::Base.transaction(requires_new: true) do
       player.lock!
       request.lock!
+      # Über den Link hängt am Objekt keine neue Datei: frisch laden, damit ein
+      # gleichzeitiger Upload sichtbar ist.
+      consent.lock! if via == 'link'
       error = consent_refusal(request, consent, given, reason, via) || (signer&.refusal if given)
       next if error
 
@@ -243,7 +246,7 @@ class GfLicenseRequestFlow
         request.refresh_status!
         error = execute_swap!(request) if request.swap? && request.status == 'ready'
       else
-        refuse!(request, "Keine Zustimmung: #{consent.label}#{" (#{reason})" if reason.present?}", free:)
+        refuse!(request, closing_reason(consent, reason), free:)
       end
       raise ActiveRecord::Rollback if error
     end
@@ -508,10 +511,19 @@ class GfLicenseRequestFlow
     entry[License::EXPRESS_WAIVED_KEY] = true
   end
 
+  # Der Grund steht dauerhaft im Lizenzverlauf und in den Mails an die Vereine.
+  # Grund und Sorgerechtslage der Person bzw. ihrer Sorgeberechtigten gehören
+  # dort nicht hin; sie bleiben an der Zustimmung (Löschfrist, #1087).
+  def closing_reason(consent, reason)
+    return 'Keine Zustimmung der Person bzw. der Sorgeberechtigten' if consent.person?
+
+    "Keine Zustimmung: #{consent.label}#{" (#{reason})" if reason.present?}"
+  end
+
   # Entscheidet die Person doch über den Link, ist ein hochgeladenes Formular
   # erledigt (nur beim Admin möglich, #1087).
   def discard_form(consent)
-    return unless consent.document.attached?
+    return unless consent.document.attached? || consent.document_status
 
     consent.assign_attributes(document_status: nil, document_reject_reason: nil, signer_name: nil,
                               second_signer_name: nil, custody: nil)
@@ -523,6 +535,10 @@ class GfLicenseRequestFlow
     # Frisch aus der Datenbank, ohne das Objekt neu zu laden (siehe oben).
     unless GfLicenseConsent.where(id: consent.id).pick(:status) == 'pending'
       return 'Diese Zustimmung ist bereits erteilt bzw. abgelehnt.'
+    end
+    if via == 'link' && consent.outgrown_guardian_link?
+      return 'Die Person ist inzwischen volljährig und entscheidet selbst. Bitte den Verein, die Anfrage an ihre ' \
+             'eigene Adresse zu senden.'
     end
     if via == 'upload' && GfLicenseConsent.where(id: consent.id).pick(:document_status) != 'pending'
       return GfConsentForm::CHANGED

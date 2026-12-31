@@ -17,6 +17,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Formular als Notweg: Der Upload gilt nicht mehr sofort als Zustimmung. Die SBK, die über den Antrag entscheidet (beim Tausch die der höheren Ligaklasse), oder der Admin bestätigt es oder weist es mit Grund zurück (`POST admin/gf_license_consents/:id/review_form`). Beim Zurückweisen wird die Datei gelöscht. Neue Mails „Formular zur Bestätigung“ und „Formular zurückgewiesen“; die Bestätigung zählt in „Meine Aufgaben“.
   - `GET user/gf_license_requests/:id/form` liefert die Angaben für die Druckansicht des Formulars.
   - Die Namen der Unterzeichnenden sehen alle am Antrag Beteiligten, das Formular nur der antragstellende Verein, die beteiligten SBKs und der Admin.
+  - Sorgerechts-Angabe nur für den Kreis, der das Formular sieht. Lehnt die Person ab, steht im Antrag, im Lizenzverlauf und in den Mails nur „Keine Zustimmung der Person bzw. der Sorgeberechtigten“; der freiwillige Grund bleibt an der Zustimmung und fällt unter die Löschfrist.
+  - Wird die Person volljährig, bevor die Eltern über den Link entschieden haben, gilt der Link nicht mehr; der Verein sendet die Anfrage an die eigene Adresse der Person.
+  - Bestätigen und Zurückweisen gelten nur für das Formular, das die SBK vor sich hatte (`document_uploaded_at`).
   - `rake gf:purge_consent_documents` löscht Formulare und Namen beendeter Anträge am 31.07. der Saison, in der die Person 18 wird, sonst am 31.07. der Saison des Antrags. Probelauf ist der Standard, `APPLY=1` schreibt. **Cron einrichten.**
 
 ### Behoben

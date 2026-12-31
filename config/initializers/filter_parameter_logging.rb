@@ -8,7 +8,9 @@ Rails.application.config.filter_parameters += %i[
 ]
 
 # Sorgeberechtigte bei der Zustimmung zum Zweitlizenz-/Tauschantrag (#1087).
-Rails.application.config.filter_parameters += [/\A(second_)?signer_name\z/, /\Asecond_(name|email)\z/]
+Rails.application.config.filter_parameters += [
+  /\A(second_)?signer_name\z/, /\Asecond_(name|email)\z/, /\Acustody\z/, /\A(gf_person|guardian)_email\z/
+]
 
 # `code` deckt zwei Geheimnisse ab, die als gewoehnlicher Parameter ankommen:
 # den OAuth-Anmeldecode fuer den YouTube-Zugang (er bleibt rund zehn Minuten

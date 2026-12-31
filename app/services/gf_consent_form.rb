@@ -22,8 +22,11 @@ class GfConsentForm
     sbk.include?(0) || sbk.include?(authority(request)&.id)
   end
 
-  def initialize(consent, user:, ph:)
+  # `version`: document_uploaded_at des Formulars, das die entscheidende Person
+  # vor sich hatte. Liegt inzwischen ein anderes vor, gilt die Entscheidung nicht.
+  def initialize(consent, user:, ph:, version:)
     @consent = consent
+    @version = version
     @request = consent.gf_license_request
     @user = user
     @ph = ph
@@ -31,8 +34,10 @@ class GfConsentForm
 
   # Bestätigen: Erst jetzt gilt die Zustimmung. Absagetext oder nil.
   def accept!
-    @consent.assign_attributes(document_status: 'accepted', **reviewed)
-    GfLicenseRequestFlow.new(@request.player, user: @user, ph: @ph).decide_consent!(@consent, true, via: 'upload')
+    with_current_form do
+      @consent.assign_attributes(document_status: 'accepted', **reviewed)
+      GfLicenseRequestFlow.new(@request.player, user: @user, ph: @ph).decide_consent!(@consent, true, via: 'upload')
+    end
   end
 
   # Zurückweisen: Datei und Angaben gehen weg, die Zustimmung bleibt offen, der
@@ -41,27 +46,37 @@ class GfConsentForm
     reason = reason.to_s.strip
     return 'Bitte einen Grund angeben.' if reason.empty?
 
-    error = nil
-    ActiveRecord::Base.transaction do
-      @request.player.lock!
-      @request.lock!
-      @consent.lock!
-      unless @request.open? && @consent.status == 'pending' && @consent.document_status == 'pending'
-        error = CHANGED
-        next
-      end
-
+    with_current_form do
       @consent.update!(document_status: 'rejected', document_reject_reason: reason, signer_name: nil,
                        second_signer_name: nil, custody: nil, **reviewed)
       GfLicenseRequestNotifier.after_commit do
         @consent.document.purge
         GfLicenseRequestNotifier.form_rejected(@consent)
       end
+      nil
+    end
+  end
+
+  private
+
+  # Unter Sperre (Person, Antrag, Zustimmung) und nur für das gesehene Formular.
+  # Der Block gibt einen Absagetext oder nil zurück; bei Absage bleibt alles.
+  def with_current_form
+    error = nil
+    ActiveRecord::Base.transaction do
+      @request.player.lock!
+      @request.lock!
+      @consent.lock!
+      error = current_form? ? yield : CHANGED
+      raise ActiveRecord::Rollback if error
     end
     error
   end
 
-  private
+  def current_form?
+    @request.open? && @consent.status == 'pending' && @consent.document_pending? && @consent.document.attached? &&
+      @version.present? && @version == @consent.document_version
+  end
 
   def reviewed
     { document_reviewed_at: Time.current, document_reviewed_by: @user&.id }

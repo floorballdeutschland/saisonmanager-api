@@ -312,7 +312,7 @@ class GfLicenseRequestsController < ApplicationController
   def request_json(request)
     request.as_summary_json.merge(club_request_flags(request)).merge(
       consents: request.consents.sort_by(&:id).map do |c|
-        c.as_summary_json(with_signers: true).merge(
+        c.as_summary_json(with_signers: true, with_custody: document_viewer?(c)).merge(
           may_decide: request.open? && c.status == 'pending' && %w[home_club other_club].include?(c.party) &&
                       club_consent_allowed?(c)
         ).merge(club_consent_flags(c, request))

@@ -78,6 +78,10 @@ class GfConsentSigner
     if GfClubAddresses.normalize(second_email) == GfClubAddresses.normalize(consent.email)
       return 'Die/der weitere Sorgeberechtigte braucht eine eigene E-Mail-Adresse.'
     end
+    if GfClubAddresses.normalize(second_email) == GfClubAddresses.normalize(consent.gf_license_request.player.email)
+      return 'Das ist die Adresse der*des Spieler*in. Bitte die eigene Adresse der/des weiteren Sorgeberechtigten ' \
+             'angeben.'
+    end
     return nil unless GfClubAddresses.new(consent.gf_license_request.involved_club_ids).contact?(second_email)
 
     'Die Adresse der/des weiteren Sorgeberechtigten ist eine Kontaktadresse des Vereins. Bitte die eigene ' \

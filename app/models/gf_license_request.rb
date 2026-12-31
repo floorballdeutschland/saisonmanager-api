@@ -148,7 +148,7 @@ class GfLicenseRequest < ApplicationRecord
   end
 
   def missing_text
-    pending_consents.map(&:label).join(', ')
+    pending_consents.map(&:neutral_label).uniq.join(', ')
   end
 
   # Wer entschieden hat, als Stelle (Fund 35, Nachtest 30.12.2026):

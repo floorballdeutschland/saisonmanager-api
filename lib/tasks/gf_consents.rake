@@ -12,10 +12,17 @@ namespace :gf do
     puts "GF-Zustimmungen löschen#{' (Probelauf)' unless apply} am #{Time.current.iso8601}: #{due.size} fällig, " \
          "davon #{due.count { |c| c.document.attached? }} mit Formular"
     # Nur IDs und Stichtag, keine Namen im Log.
+    failed = 0
     due.each do |consent|
       puts "  Antrag #{consent.gf_license_request_id}, Zustimmung #{consent.id}, " \
            "Stichtag #{GfConsentPurge.due_on(consent).iso8601}"
       purge.purge!(consent) if apply
+    rescue StandardError => e
+      # Ein Fehler (etwa am Dateispeicher) hält die übrigen nicht auf; der
+      # nächste Lauf versucht es erneut.
+      failed += 1
+      puts "  Zustimmung #{consent.id}: FEHLER #{e.class}"
     end
+    abort "#{failed} Zustimmungen nicht gelöscht." if failed.positive?
   end
 end

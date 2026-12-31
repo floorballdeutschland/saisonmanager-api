@@ -31,31 +31,24 @@ class GfConsentResend
     @ph = ph
   end
 
-  # nil bei Erfolg, sonst Result mit Text und HTTP-Status.
+  # nil bei Erfolg, sonst Result mit Text und HTTP-Status. Prüfung und Vermerk
+  # unter derselben Sperrfolge wie Upload und Entscheidung (Person, Antrag,
+  # Zustimmung), damit keine von beiden überschrieben wird; die Mail danach.
   def call(email = nil)
-    return refuse('Diese Zustimmung ist nicht mehr offen.') unless @request.open? && @consent.status == 'pending'
-    if @consent.party == 'game_operation' && !@request.club_consents_complete?
-      return refuse('Die SBK wird gefragt, sobald Person und Vereine zugestimmt haben.')
-    end
-
-    if @consent.document_pending?
-      return refuse('Das hochgeladene Formular liegt der SBK zur Bestätigung vor.')
-    end
-
     email = email.to_s.strip.presence
-    error = email && address_error(email)
-    return refuse(error) if error
-
-    target = @consent.person? ? email || stored_person_email : email
-    changed = @consent.person? && target.present? && !same?(target, @consent.email)
-    return refuse(wait_message, :too_many_requests) if waiting? && !changed
-    return refuse('Keine Empfängeradresse vorhanden.') if @consent.person? && target.blank?
-    return refuse(LIMIT_MESSAGE, :too_many_requests) unless reserve_slot
+    target = nil
+    result = nil
+    ActiveRecord::Base.transaction do
+      @request.player.lock!
+      @request.lock!
+      @consent.lock!
+      target = @consent.person? ? email || @consent.email.presence : email
+      result = state_refusal || target_refusal(email, target) || limit_refusal(target)
+      reserve(target) unless result
+    end
+    return result if result
     return refuse('Keine Empfängeradresse vorhanden.') unless GfLicenseRequestNotifier.ask(@consent, to: target)
 
-    @consent.update_columns(email_changed_at: Time.current, email_changed_by: @user&.id) if changed
-    # Statt eines zurückgewiesenen Formulars entscheidet jetzt die Person.
-    @consent.update_columns(document_status: nil, document_reject_reason: nil) if @consent.document_status == 'rejected'
     mark_sbk_asked if @consent.party == 'game_operation'
     nil
   end
@@ -74,20 +67,55 @@ class GfConsentResend
     !admin? && @consent.last_sent_at.present? && @consent.last_sent_at > WAIT.ago
   end
 
-  # Vermerkt den Versand unter Sperre am Antrag; false, wenn das Limit erreicht
-  # ist. Der Admin ist ausgenommen.
-  def reserve_slot
-    return true if admin?
-
-    @request.with_lock do
-      log = @request.data['resends'].to_h
-      recent = Array(log[@consent.id.to_s]).select { |at| Time.zone.parse(at.to_s) > LIMIT_WINDOW.ago }
-      next false if recent.size >= LIMIT
-
-      log = log.merge(@consent.id.to_s => recent + [Time.current.iso8601])
-      @request.update_columns(data: @request.data.merge('resends' => log))
-      true
+  def state_refusal
+    return refuse('Diese Zustimmung ist nicht mehr offen.') unless @request.open? && @consent.status == 'pending'
+    if @consent.party == 'game_operation' && !@request.club_consents_complete?
+      return refuse('Die SBK wird gefragt, sobald Person und Vereine zugestimmt haben.')
     end
+
+    refuse('Das hochgeladene Formular liegt der SBK zur Bestätigung vor.') if @consent.document_pending?
+  end
+
+  def target_refusal(email, target)
+    error = email && address_error(email)
+    return refuse(error) if error
+    return nil unless @consent.person?
+    # Bewusst ohne Adresse angelegt: nicht still auf die im Profil ausweichen.
+    if target.blank?
+      return refuse('Für diese Zustimmung ist das Formular gewählt. Soll die Person per Mail zustimmen, bitte ihre ' \
+                    'Adresse angeben.')
+    end
+
+    refuse('Die Person ist inzwischen volljährig. Bitte ihre eigene Adresse angeben.') if
+      email.nil? && @consent.outgrown_guardian_link?
+  end
+
+  def limit_refusal(target)
+    return refuse(wait_message, :too_many_requests) if waiting? && !changed?(target)
+
+    refuse(LIMIT_MESSAGE, :too_many_requests) if !admin? && recent_resends.size >= LIMIT
+  end
+
+  def changed?(target)
+    @consent.person? && !same?(target, @consent.email)
+  end
+
+  def recent_resends
+    Array(@request.data['resends'].to_h[@consent.id.to_s]).select { |at| Time.zone.parse(at.to_s) > LIMIT_WINDOW.ago }
+  end
+
+  # Versand vermerken (der Admin ist vom Limit ausgenommen); bei der Person
+  # Adresse und, statt eines zurückgewiesenen Formulars, der Weg per Mail.
+  def reserve(target)
+    unless admin?
+      log = @request.data['resends'].to_h.merge(@consent.id.to_s => recent_resends + [Time.current.iso8601])
+      @request.update_columns(data: @request.data.merge('resends' => log))
+    end
+    return unless @consent.person?
+
+    attrs = { email: target, document_status: nil, document_reject_reason: nil }
+    attrs.merge!(email_changed_at: Time.current, email_changed_by: @user&.id) if changed?(target)
+    @consent.update_columns(attrs)
   end
 
   def wait_message
@@ -101,17 +129,13 @@ class GfConsentResend
     if other_guardian_address?(email)
       return 'Beide Sorgeberechtigten brauchen eine eigene E-Mail-Adresse.'
     end
+    if @consent.party == 'second_guardian' && same?(email, @request.player.email)
+      return 'Das ist die Adresse der*des Spieler*in, nicht die der/des weiteren Sorgeberechtigten.'
+    end
     return nil unless club_addresses.contact?(email)
 
     'Die Kontaktadresse des Vereins ist nicht die Adresse der Person. Ohne Adresse der Person bitte das ' \
       'Formular verwenden.'
-  end
-
-  # Hinterlegt: die Adresse der Zustimmung, sonst die aus dem Profil.
-  def stored_person_email
-    return @consent.email.presence if @consent.email.present? || @consent.party == 'second_guardian'
-
-    GfLicenseRequestFlow.new(@request.player, user: @user, ph: @ph).person_email_on_file(@request.involved_club_ids)
   end
 
   # Getrennt lebende Sorgeberechtigte stimmen jede für sich zu (#1087).

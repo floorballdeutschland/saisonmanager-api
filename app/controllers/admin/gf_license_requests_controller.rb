@@ -44,7 +44,8 @@ module Admin
       render json: request_json(request.reload)
     end
 
-    # POST admin/gf_license_consents/:id/review_form { accept: true|false, reason }
+    # POST admin/gf_license_consents/:id/review_form
+    #   { accept: true|false, reason, document_uploaded_at }
     # Hochgeladenes Formular bestätigen oder zurückweisen (#1087): die SBK, die
     # über den Antrag entscheidet, und der Admin.
     def review_form
@@ -52,7 +53,7 @@ module Admin
       request = consent.gf_license_request
       return forbidden unless GfConsentForm.reviewer?(ph, request)
 
-      form = GfConsentForm.new(consent, user: current_user, ph:)
+      form = GfConsentForm.new(consent, user: current_user, ph:, version: params[:document_uploaded_at])
       error = case params[:accept]
               when true, 'true' then form.accept!
               when false, 'false' then form.reject!(params[:reason])
@@ -176,13 +177,16 @@ module Admin
         free_rejection_allowed: request.open? &&
           GfLicenseRequestFlow.new(request.player, user: current_user, ph:).free_rejection_allowed?(request),
         consents: request.consents.sort_by(&:id).map do |c|
-          consent = c.as_summary_json(with_recipients: true, with_signers: true).merge(
-            may_decide: request.open? && c.status == 'pending' && c.party == 'game_operation' &&
-                        go_permitted?(c.game_operation_id) && request.club_consents_complete?,
-            may_resend: c.status == 'pending' && request.open? && resend_allowed && !c.document_pending?,
-            may_review_form: may_review_form?(c, request),
-            may_decide_club: may_decide_club?(c, request, admin)
-          ).merge(form_flags(c))
+          consent = c.as_summary_json(with_recipients: true, with_signers: true,
+                                      with_custody: document_viewer?(c)).merge(
+                                        may_decide: request.open? && c.status == 'pending' && c.party == 'game_operation' &&
+                                                    go_permitted?(c.game_operation_id) && request.club_consents_complete?,
+                                        may_resend: c.status == 'pending' && request.open? && resend_allowed && !c.document_pending? &&
+                                                    # Formular gewählt: Eine Adresse trägt nur Verein oder Admin nach.
+                                                    (admin || !c.person? || c.email.present?),
+                                        may_review_form: may_review_form?(c, request),
+                                        may_decide_club: may_decide_club?(c, request, admin)
+                                      ).merge(form_flags(c))
           next consent unless admin
 
           consent.merge(club_consent_flags(c, request).slice(:may_upload, :may_download, :may_print_form, :person_minor))

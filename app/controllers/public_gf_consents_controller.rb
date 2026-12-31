@@ -13,7 +13,7 @@ class PublicGfConsentsController < ApplicationController
     return render json: { message: 'Der Link ist ungültig oder abgelaufen.' }, status: :not_found unless consent
 
     request = consent.gf_license_request
-    minor = GfLicenseRequestFlow.new(request.player, user: nil, ph: {}).minor?
+    minor = guardian?(consent)
     render json: {
       # Minderjährig: Die Seite fragt Name und Sorgerecht ab (#1087). Die zweite
       # sorgeberechtigte Person bestätigt nur ihren Namen.
@@ -38,7 +38,7 @@ class PublicGfConsentsController < ApplicationController
     end
 
     flow = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: nil, ph: {})
-    signer = GfConsentSigner.new(consent, params, minor: flow.minor?)
+    signer = GfConsentSigner.new(consent, params, minor: guardian?(consent))
     error = flow.decide_consent!(consent, params[:decision] == 'approve', via: 'link', reason: refusal_reason, signer:)
     return render json: { message: error }, status: :unprocessable_entity if error
 
@@ -54,6 +54,13 @@ class PublicGfConsentsController < ApplicationController
     return nil unless params[:decision] == 'reject' && params[:reason].is_a?(String)
 
     params[:reason].strip.first(REASON_MAX_LENGTH).presence
+  end
+
+  # Hier entscheiden Sorgeberechtigte. Die zweite sorgeberechtigte Person auch
+  # dann noch mit Namen, wenn die Person inzwischen volljährig ist.
+  def guardian?(consent)
+    consent.party == 'second_guardian' ||
+      GfLicenseRequestFlow.new(consent.gf_license_request.player, user: nil, ph: {}).minor?
   end
 
   def find_consent

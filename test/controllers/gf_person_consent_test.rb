@@ -72,8 +72,9 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     post "/api/v2/user/gf_license_consents/#{consent.id}/upload", params: { file: pdf }.merge(extra)
   end
 
-  def review(consent, accept, reason: nil)
-    post "/api/v2/admin/gf_license_consents/#{consent.id}/review_form", params: { accept:, reason: }, as: :json
+  def review(consent, accept, reason: nil, version: consent.reload.document_version)
+    post "/api/v2/admin/gf_license_consents/#{consent.id}/review_form",
+         params: { accept:, reason:, document_uploaded_at: version }, as: :json
   end
 
   def refused(pattern)
@@ -301,7 +302,7 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
                  consent.reload.values_at(:status, :via, :decided_by, :document_status)
     assert_equal 0, GfLicenseConsent.where(party: 'second_guardian').count, 'beide stehen auf dem Formular'
     review(consent, true)
-    refused(/bereits erteilt/)
+    refused(/nicht mehr zur Bestätigung/)
   end
 
   test 'Formular zurückweisen: nur mit Grund, Datei und Namen weg, Verein lädt neu hoch' do
@@ -388,7 +389,12 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
 
     login_as(@vm_a)
     get '/api/v2/user/gf_license_requests'
-    assert_equal 'Kim Muster', response.parsed_body.sole['consents'].find { |c| c['party'] == 'person' }['signer_name']
+    seen = response.parsed_body.sole['consents'].find { |c| c['party'] == 'person' }
+    assert_equal ['Kim Muster', true], seen.values_at('signer_name', 'signed_by_guardian')
+    assert_not seen.key?('custody'), 'Sorgerechts-Angabe nur für den Kreis des Formulars'
+    login_as(@vm_b)
+    get '/api/v2/user/gf_license_requests'
+    assert_equal 'sole', response.parsed_body.sole['consents'].find { |c| c['party'] == 'person' }['custody']
     outsider = create(:user, :vm, club_id: create(:club).id)
     login_as(outsider)
     get '/api/v2/user/gf_license_requests'
@@ -406,6 +412,124 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     upload(consent, signer_name: 'Kim Muster')
     assert_equal [0, 1, 0], [count.call(@vm_b, :gf_person_consent), count.call(@sbk, :gf_association_consent),
                              count.call(@sbk2, :gf_association_consent)]
+  end
+
+  # --- Review 31.12.2026 --------------------------------------------------------------
+
+  test 'Ablehnung der zweiten Person: Grund und Sorgerechtslage nicht in Lizenz, Antrag und Mail' do
+    request = pending_request(minor, gf_person_email: 'eltern@example.org')
+    decide(person(request), signer_name: 'Kim Muster', custody: 'joint_apart', second_name: 'Alex Beispiel',
+                            second_email: 'alex@example.org')
+    second = request.consents.reload.find { |c| c.party == 'second_guardian' }
+    assert_no_match(/Weitere/, request.missing_text)
+    assert_equal ['person'], request.as_summary_json[:consents].pluck(:party).uniq - %w[home_club other_club game_operation]
+    assert_no_match(/Weitere/, request.as_summary_json.to_json)
+
+    decide(second, 'reject', reason: 'privat')
+    assert_response :success
+    assert_equal 'Keine Zustimmung der Person bzw. der Sorgeberechtigten', request.reload.decision_reason
+    history = request.player.reload.license_by_id(request.license_id)['history'].to_json
+    assert_no_match(/privat|Weitere/, history)
+    assert_no_match(/privat|second_guardian/, request.as_summary_json.to_json)
+    assert_equal 'privat', second.reload.reason, 'an der Zustimmung für die Beteiligten'
+  end
+
+  test 'Link an die Eltern gilt nicht mehr, wenn die Person inzwischen volljährig ist' do
+    request = pending_request(minor(birthdate: Date.new(2007, 11, 5)), gf_person_email: 'eltern@example.org')
+    consent = person(request)
+    travel_to(Time.zone.local(2025, 11, 5, 12))
+    %w[approve reject].each do |decision|
+      decide(consent, decision)
+      refused(/inzwischen volljährig/)
+    end
+    assert_equal 'pending', consent.reload.status
+
+    path = "/api/v2/user/gf_license_consents/#{consent.id}/resend"
+    login_as(@vm_b)
+    post path, as: :json
+    refused(/eigene Adresse/)
+    post path, params: { email: 'selbst@example.org' }, as: :json
+    assert_response :success
+    decide(consent.reload)
+    assert_response :success
+    assert_equal 'given', consent.reload.status
+  end
+
+  test 'zweite sorgeberechtigte Person: Name bleibt Pflicht, auch nach dem 18. Geburtstag; nie die Adresse des Kindes' do
+    player = minor(birthdate: Date.new(2007, 11, 5), email: 'kind@example.org')
+    request = pending_request(player, gf_person_email: 'eltern@example.org')
+    apart = { signer_name: 'Kim Muster', custody: 'joint_apart', second_name: 'Alex Beispiel' }
+    decide(person(request), **apart, second_email: 'Kind@example.org')
+    refused(/Adresse der\*des Spieler/)
+    decide(person(request), **apart, second_email: 'alex@example.org')
+    assert_response :success
+    second = request.consents.reload.find { |c| c.party == 'second_guardian' }
+    login_as(@vm_b)
+    post "/api/v2/user/gf_license_consents/#{second.id}/resend", params: { email: 'kind@example.org' }, as: :json
+    refused(/Adresse der\*des Spieler/)
+
+    travel_to(Time.zone.local(2025, 11, 6, 12))
+    decide(second)
+    refused(/Vor- und Nachnamen/)
+    decide(second, signer_name: 'Alex Beispiel')
+    assert_response :success
+  end
+
+  test 'Formular gewählt: erneut senden nur mit ausdrücklicher Adresse, nicht durch die SBK' do
+    request = pending_request(member, gf_person_consent_form: true)
+    consent = person(request)
+    post "/api/v2/user/gf_license_consents/#{consent.id}/resend", as: :json
+    refused(/Formular gewählt/)
+    login_as(@sbk)
+    post "/api/v2/admin/gf_license_consents/#{consent.id}/resend", as: :json
+    refused(/Formular gewählt/)
+    get '/api/v2/admin/gf_license_requests'
+    assert_equal false, response.parsed_body.sole['consents'].find { |c| c['party'] == 'person' }['may_resend']
+    assert_nil consent.reload.email
+  end
+
+  test 'Bestätigung gilt nur für das gesehene Formular' do
+    request = pending_request(member, gf_person_consent_form: true)
+    consent = person(request)
+    upload(consent, signer_name: 'Kim Muster')
+    seen = consent.reload.document_version
+    login_as(@admin)
+    review(consent, false, reason: 'unleserlich')
+    travel 1.minute
+    login_as(@vm_b)
+    upload(consent, signer_name: 'Alex Beispiel')
+    assert_response :success
+    login_as(@sbk)
+    [seen, nil].each do |version|
+      [true, false].each do |accept|
+        review(consent, accept, reason: 'x', version:)
+        refused(/nicht mehr zur Bestätigung/)
+      end
+    end
+    assert_equal %w[pending pending], consent.reload.values_at(:status, :document_status)
+    review(consent, true)
+    assert_response :success
+  end
+
+  test 'Upload gegen Link und erneutes Senden: veraltete Objekte überschreiben nichts' do
+    request = pending_request(member)
+    stale = person(request)
+    login_as(@admin)
+    upload(stale, signer_name: 'Kim Muster')
+    assert_response :success
+    error = GfConsentResend.new(stale, user: @vm_b, ph: { vm: [@club_b.id] }).call('neu@example.org')
+    assert_match(/zur Bestätigung/, error.message)
+    assert_equal 'pending', stale.reload.document_status
+
+    stale = GfLicenseConsent.find(stale.id)
+    GfLicenseConsent.where(id: stale.id).update_all(document_status: nil, signer_name: nil)
+    stale.reload
+    GfLicenseConsent.where(id: stale.id).update_all(document_status: 'pending', signer_name: 'Kim Muster')
+    flow = GfLicenseRequestFlow.new(stale.gf_license_request.player, user: nil, ph: {})
+    assert_nil flow.decide_consent!(stale, true, via: 'link')
+    fresh = GfLicenseConsent.find(stale.id)
+    assert_equal ['given', 'link', nil, nil], fresh.values_at(:status, :via, :document_status, :signer_name)
+    assert_not fresh.document.attached?
   end
 
   # --- Mails --------------------------------------------------------------------------
