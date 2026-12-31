@@ -51,6 +51,7 @@ class Game < ApplicationRecord
   # Re-Import löscht Spieltage samt Spielen) Einladungen mit gültigem Token und
   # personenbezogener Adresse zurück, deren Aufruf am fehlenden Spiel scheitert.
   has_many :referee_feedback_invitations, dependent: :destroy
+  has_many :referee_feedback_dismissals, dependent: :delete_all
   # Tabletmodus (api#816). Der Fremdschlüssel löscht ohnehin mit, das hier
   # deckt den Weg über `destroy` ohne Einzelabfragen ab.
   has_many :game_shots, dependent: :delete_all

@@ -29,11 +29,16 @@ class UserRefereeFeedbacksController < ApplicationController
     invitations = RefereeFeedbackInvitation
                   .where(game_id: games.map(&:id))
                   .index_by { |i| [i.game_id, i.team_id] }
+    dismissals = RefereeFeedbackDismissal
+                 .includes(:dismissed_by)
+                 .where(game_id: games.map(&:id))
+                 .index_by { |d| [d.game_id, d.team_id] }
 
     payload = games.flat_map do |game|
       participating_managed_teams(game).map do |team|
         game_feedback_json(game, team, feedbacks[[game.id, team.id]],
                            invitations[[game.id, team.id]])
+          .merge(dismissal_payload(dismissals[[game.id, team.id]]))
       end
     end
 
@@ -64,7 +69,54 @@ class UserRefereeFeedbacksController < ApplicationController
     head :not_found
   end
 
+  # POST /api/v2/user/referee_feedbacks/dismissal
+  # Nimmt ein offenes Spiel bewusst aus den Aufgaben der Mannschaft. Vor Ablauf
+  # der Sperrfrist gibt es noch nichts auszublenden, nach der Abgabe nichts mehr.
+  def dismiss
+    game, team = load_own_game_and_team
+    return if performed?
+
+    if RefereeFeedback.exists?(game_id: game.id, team_id: team.id)
+      return render json: { error: 'Das Feedback wurde bereits abgegeben.' }, status: :unprocessable_entity
+    end
+    unless RefereeFeedbackWindow.new(game).open?
+      return render json: { error: 'Das Feedback ist noch nicht möglich.' }, status: :unprocessable_entity
+    end
+
+    # Der erste Vermerk bleibt stehen, auch wenn zwei Personen gleichzeitig
+    # ausblenden.
+    dismissal = RefereeFeedbackDismissal.create_or_find_by!(game_id: game.id, team_id: team.id) do |d|
+      d.dismissed_by_user_id = current_user.id
+    end
+    render json: dismissal_payload(dismissal)
+  end
+
+  # DELETE /api/v2/user/referee_feedbacks/dismissal
+  def restore
+    game, team = load_own_game_and_team
+    return if performed?
+
+    RefereeFeedbackDismissal.where(game_id: game.id, team_id: team.id).delete_all
+    render json: dismissal_payload(nil)
+  end
+
   private
+
+  def load_own_game_and_team
+    game = Game.find_by(id: params[:game_id])
+    team = Team.find_by(id: params[:team_id])
+    return head(:not_found) if game.nil? || team.nil?
+    return [game, team] if eligible?(game) && participating_managed_team?(game, team)
+
+    render json: { error: 'Nicht berechtigt' }, status: :forbidden
+  end
+
+  def dismissal_payload(dismissal)
+    {
+      dismissed_at: dismissal&.created_at&.iso8601,
+      dismissed_by_name: dismissal&.dismissed_by&.fullname&.strip.presence
+    }
+  end
 
   # Spiele mit abgeschlossenem Spielbericht in feedback-pflichtigen Ligen, an
   # denen eine eigene Mannschaft beteiligt ist (Lookback-Fenster). Offene
