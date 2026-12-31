@@ -53,6 +53,7 @@ module GfLicenseWithdrawals
       license.delete(GfLicenseRequest::LICENSE_KEY)
       player.withdraw_reactivation!(license, current_user.id)
       player.save!(validate: false)
+      GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.closed(request.reload) }
     end
     return render json: { message: error }, status: :unprocessable_entity if error
 

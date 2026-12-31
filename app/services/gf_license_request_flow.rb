@@ -274,6 +274,9 @@ class GfLicenseRequestFlow
     return false if license && player.gf_base_status(license) != License::REQUESTED
 
     request.close!('withdrawn', by: user&.id, reason: 'vom Verein zurückgezogen')
+    # Auch schon angefragte Vereine erfahren, dass sich ihre Zustimmung erledigt
+    # hat. Der Abgleich beim Speichern liest nur offene Anträge und schweigt hier.
+    GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.closed(request.reload) }
     return true unless license
 
     anchor = License.grace_period_anchor(license['history'])
@@ -508,7 +511,9 @@ class GfLicenseRequestFlow
     if consent.party == 'game_operation' && !request.club_consents_complete?
       return 'Die SBK entscheidet, sobald Person und Vereine zugestimmt haben.'
     end
-    return 'Bitte einen Grund für die Ablehnung angeben.' if !given && consent.party == 'game_operation' && reason.blank?
+    # Vereine und SBK begründen eine Ablehnung, für die Person ist der Grund
+    # freiwillig: Sie beendet den Antrag kostenpflichtig.
+    return 'Bitte einen Grund für die Ablehnung angeben.' if !given && consent.party != 'person' && reason.blank?
 
     nil
   end
