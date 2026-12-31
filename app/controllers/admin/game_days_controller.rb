@@ -33,13 +33,16 @@ module Admin
     #
     # Immer nur die laufende Saison: Die Übersicht ist ein Arbeitsmittel für den
     # aktuellen Spielbetrieb, abgeschlossene Saisons werden hier nicht geprüft.
-    # Filter: game_operation_id, league_id, date_from, date_to (JJJJ-MM-TT).
+    # Filter: game_operation_id, league_id, date_from, date_to (JJJJ-MM-TT),
+    # open_reports=true (nur Spieltage mit mindestens einem offenen Bericht).
     def report_overview
       scope = filtered_scope
+      scope = open_reports_scope(scope) if params[:open_reports] == 'true'
       games = scope.limit(MAX_ROWS + 1).to_a
       truncated = games.size > MAX_ROWS
       # Sortiert wird absteigend, damit beim Deckeln die ältesten Spieltage
       # wegfallen und nicht die zuletzt gespielten – genau die will die SBK sehen.
+      # Bei open_reports ist es umgekehrt, siehe #open_reports_scope.
       games = games.first(MAX_ROWS) if truncated
       # Spiele einer entschiedenen Playoff-Serie finden nicht statt und sind
       # kein offener Bericht (#1010).
@@ -129,6 +132,17 @@ module Admin
       end
 
       scope.order(Arel.sql(GAME_ORDER))
+    end
+
+    # Nur Spieltage mit mindestens einem offenen Bericht. Ohne diese Eingrenzung
+    # griff der Statusfilter der Ansicht erst nach der Deckelung, und die ältesten
+    # offenen Berichte fehlten, also gerade die liegen gebliebenen. Geliefert wird
+    # der ganze Spieltag, sonst stimmte „3/4 Berichte abgeschlossen“ nicht.
+    # Älteste zuerst, damit auch hier nicht sie der Deckelung zum Opfer fallen.
+    def open_reports_scope(scope)
+      open_days = Game.where("COALESCE(games.game_status, '') NOT IN (?)", UserTasks::CLOSED_REPORT_STATUSES)
+                      .select(:game_day_id)
+      scope.where(game_day_id: open_days).reorder(Arel.sql(GAME_ORDER.sub('game_days.date DESC', 'game_days.date ASC')))
     end
 
     # Absteigend nach Spieltag, damit die zuletzt gespielten Spiele oben stehen und
