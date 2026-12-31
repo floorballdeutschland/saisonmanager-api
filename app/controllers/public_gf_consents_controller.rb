@@ -13,7 +13,12 @@ class PublicGfConsentsController < ApplicationController
     return render json: { message: 'Der Link ist ungültig oder abgelaufen.' }, status: :not_found unless consent
 
     request = consent.gf_license_request
+    minor = GfLicenseRequestFlow.new(request.player, user: nil, ph: {}).minor?
     render json: {
+      # Minderjährig: Die Seite fragt Name und Sorgerecht ab (#1087). Die zweite
+      # sorgeberechtigte Person bestätigt nur ihren Namen.
+      minor:, second_guardian: consent.party == 'second_guardian',
+      signer_name: (consent.signer_name if minor),
       kind: request.kind, kind_label: GfLicenseRequestMailer::KIND_LABELS[request.kind],
       player_name: "#{request.player.first_name} #{request.player.last_name}",
       competition: request.female ? 'Großfeld Damen' : 'Großfeld Herren',
@@ -23,7 +28,8 @@ class PublicGfConsentsController < ApplicationController
     }
   end
 
-  # POST public/gf_consent { token, decision: approve|reject }
+  # POST public/gf_consent { token, decision: approve|reject, reason,
+  #   signer_name, custody, second_name, second_email }
   def decide
     consent = find_consent
     return render json: { message: 'Der Link ist ungültig oder abgelaufen.' }, status: :not_found unless consent
@@ -31,9 +37,9 @@ class PublicGfConsentsController < ApplicationController
       return render json: { message: 'Ungültige Entscheidung.' }, status: :unprocessable_entity
     end
 
-    error = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: nil, ph: {})
-                                .decide_consent!(consent, params[:decision] == 'approve', via: 'link',
-                                                                                          reason: refusal_reason)
+    flow = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: nil, ph: {})
+    signer = GfConsentSigner.new(consent, params, minor: flow.minor?)
+    error = flow.decide_consent!(consent, params[:decision] == 'approve', via: 'link', reason: refusal_reason, signer:)
     return render json: { message: error }, status: :unprocessable_entity if error
 
     render json: { success: true, decision: params[:decision] }
@@ -52,6 +58,6 @@ class PublicGfConsentsController < ApplicationController
 
   def find_consent
     consent = GfLicenseConsent.find_by_token(params[:token])
-    consent if consent&.party == 'person' && consent.status == 'pending' && consent.gf_license_request.open?
+    consent if consent&.person? && consent.status == 'pending' && consent.gf_license_request.open?
   end
 end

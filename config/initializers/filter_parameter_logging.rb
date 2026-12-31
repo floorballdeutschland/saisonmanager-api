@@ -7,6 +7,9 @@ Rails.application.config.filter_parameters += %i[
   passw secret token _key crypt salt certificate otp ssn
 ]
 
+# Sorgeberechtigte bei der Zustimmung zum Zweitlizenz-/Tauschantrag (#1087).
+Rails.application.config.filter_parameters += [/\A(second_)?signer_name\z/, /\Asecond_(name|email)\z/]
+
 # `code` deckt zwei Geheimnisse ab, die als gewoehnlicher Parameter ankommen:
 # den OAuth-Anmeldecode fuer den YouTube-Zugang (er bleibt rund zehn Minuten
 # einloesbar, wenn das Einloesen scheitert) und den Kurzcode des

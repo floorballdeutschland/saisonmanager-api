@@ -38,18 +38,24 @@ class GfConsentResend
       return refuse('Die SBK wird gefragt, sobald Person und Vereine zugestimmt haben.')
     end
 
+    if @consent.document_pending?
+      return refuse('Das hochgeladene Formular liegt der SBK zur Bestätigung vor.')
+    end
+
     email = email.to_s.strip.presence
     error = email && address_error(email)
     return refuse(error) if error
 
-    target = @consent.party == 'person' ? email || stored_person_email : email
-    changed = @consent.party == 'person' && target.present? && !same?(target, @consent.email)
+    target = @consent.person? ? email || stored_person_email : email
+    changed = @consent.person? && target.present? && !same?(target, @consent.email)
     return refuse(wait_message, :too_many_requests) if waiting? && !changed
-    return refuse('Keine Empfängeradresse vorhanden.') if @consent.party == 'person' && target.blank?
+    return refuse('Keine Empfängeradresse vorhanden.') if @consent.person? && target.blank?
     return refuse(LIMIT_MESSAGE, :too_many_requests) unless reserve_slot
     return refuse('Keine Empfängeradresse vorhanden.') unless GfLicenseRequestNotifier.ask(@consent, to: target)
 
     @consent.update_columns(email_changed_at: Time.current, email_changed_by: @user&.id) if changed
+    # Statt eines zurückgewiesenen Formulars entscheidet jetzt die Person.
+    @consent.update_columns(document_status: nil, document_reject_reason: nil) if @consent.document_status == 'rejected'
     mark_sbk_asked if @consent.party == 'game_operation'
     nil
   end
@@ -91,17 +97,29 @@ class GfConsentResend
 
   def address_error(email)
     return 'Bitte eine gültige E-Mail-Adresse angeben.' unless email.match?(URI::MailTo::EMAIL_REGEXP)
-    return nil if admin? || @consent.party != 'person'
+    return nil if admin? || !@consent.person?
+    if other_guardian_address?(email)
+      return 'Beide Sorgeberechtigten brauchen eine eigene E-Mail-Adresse.'
+    end
     return nil unless club_addresses.contact?(email)
 
-    'Die Kontaktadresse des Vereins ist nicht die Adresse der Person. Ohne Adresse der Person bitte die ' \
-      'unterschriebene Zustimmung hochladen.'
+    'Die Kontaktadresse des Vereins ist nicht die Adresse der Person. Ohne Adresse der Person bitte das ' \
+      'Formular verwenden.'
   end
 
   # Hinterlegt: die Adresse der Zustimmung, sonst die aus dem Profil.
   def stored_person_email
-    @consent.email.presence ||
-      GfLicenseRequestFlow.new(@request.player, user: @user, ph: @ph).person_email_on_file(@request.involved_club_ids)
+    return @consent.email.presence if @consent.email.present? || @consent.party == 'second_guardian'
+
+    GfLicenseRequestFlow.new(@request.player, user: @user, ph: @ph).person_email_on_file(@request.involved_club_ids)
+  end
+
+  # Getrennt lebende Sorgeberechtigte stimmen jede für sich zu (#1087).
+  def other_guardian_address?(email)
+    @request.consents.any? do |c|
+      c.person? && c.id != @consent.id && c.email.present? &&
+        GfClubAddresses.normalize(c.email) == GfClubAddresses.normalize(email)
+    end
   end
 
   def club_addresses

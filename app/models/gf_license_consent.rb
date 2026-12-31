@@ -1,15 +1,21 @@
 # Eine Zustimmung zu einem Zweitlizenz- oder Tauschantrag (#1063): Person (bei
-# Minderjährigen die Erziehungsberechtigten, per Link), Stammverein, anderer
-# Verein, SBK eines zweiten Spielbetriebs. Der antragstellende Verein stimmt mit
+# Minderjährigen die Sorgeberechtigten, per Link oder Formular; leben sie
+# getrennt, beide), Stammverein, anderer Verein, SBK eines zweiten Spielbetriebs. Der antragstellende Verein stimmt mit
 # dem Antrag zu und bekommt keinen Eintrag; ist derselbe Verein in mehreren
 # Rollen, gibt es nur einen.
 class GfLicenseConsent < ApplicationRecord
-  PARTIES = %w[person home_club other_club game_operation].freeze
+  PARTIES = %w[person second_guardian home_club other_club game_operation].freeze
+  # Per Link an eine Person statt im SM: die Person selbst bzw. eine
+  # sorgeberechtigte Person und, bei getrennt Lebenden, die zweite (#1087).
+  PERSON_PARTIES = %w[person second_guardian].freeze
   # Zustimmungen, die ein Verein selbst im SM abgibt.
   CLUB_PARTIES = %w[home_club other_club].freeze
   STATUSES = %w[pending given refused].freeze
+  # Formular (Notweg, GfConsentForm): liegt zur Bestätigung vor, zurückgewiesen,
+  # bestätigt.
+  DOCUMENT_STATUSES = %w[pending rejected accepted].freeze
   PARTY_LABELS = {
-    'person' => 'Person', 'home_club' => 'Stammverein', 'other_club' => 'Verein der anderen Lizenz',
+    'person' => 'Person', 'second_guardian' => 'Weitere sorgeberechtigte Person', 'home_club' => 'Stammverein', 'other_club' => 'Verein der anderen Lizenz',
     'game_operation' => 'SBK des anderen Spielbetriebs'
   }.freeze
   STATUS_LABELS = { 'pending' => 'ausstehend', 'given' => 'zugestimmt', 'refused' => 'abgelehnt',
@@ -20,6 +26,7 @@ class GfLicenseConsent < ApplicationRecord
 
   validates :party, inclusion: { in: PARTIES }
   validates :status, inclusion: { in: STATUSES }
+  validates :document_status, inclusion: { in: DOCUMENT_STATUSES }, allow_nil: true
 
   attr_reader :token
 
@@ -38,6 +45,14 @@ class GfLicenseConsent < ApplicationRecord
     @token = SecureRandom.urlsafe_base64(32)
     update!(token_digest: self.class.digest(@token))
     @token
+  end
+
+  def person?
+    PERSON_PARTIES.include?(party)
+  end
+
+  def document_pending?
+    document_status == 'pending'
   end
 
   def club
@@ -76,12 +91,20 @@ class GfLicenseConsent < ApplicationRecord
 
   # `with_recipients`: Empfängeradressen nur für Admin und SBK („Erneut
   # senden“), nicht für Vereine (Review 23.12.2026).
-  def as_summary_json(with_recipients: false)
+  # `with_signers`: Namen der Sorgeberechtigten nur in den Antragslisten; dort
+  # sieht den Antrag, wer beteiligt ist. An der Lizenz (GfRoleAssignment) nicht.
+  def as_summary_json(with_recipients: false, with_signers: false)
     json = { id:, party:, label:, club_id:, game_operation_id:, status:, effective_status:,
              status_label: STATUS_LABELS[effective_status], via:, decided_at: decided_at&.iso8601,
              reason:, email_present: email.present?, document: document.attached?,
-             last_sent_at: last_sent_at&.iso8601 }
+             last_sent_at: last_sent_at&.iso8601, document_status: }
+    json.merge!(signer_json) if with_signers
     with_recipients ? json.merge(recipient_json) : json
+  end
+
+  # Wer unterschrieben hat (#1087).
+  def signer_json
+    { signer_name:, second_signer_name:, custody: }
   end
 
   # Für Admin und SBK: Empfänger und, bei der Person, wer die Adresse geändert
@@ -89,7 +112,7 @@ class GfLicenseConsent < ApplicationRecord
   # (GfClubAddresses, Festlegung 23.12.2026).
   def recipient_json
     json = { last_sent_to:, email_changed_at: email_changed_at&.iso8601 }
-    return json unless party == 'person'
+    return json unless person?
 
     changer = email_changed_by && User.find_by(id: email_changed_by)
     json.merge(email_changed_by_name: changer && [changer.first_name, changer.last_name].compact_blank.join(' '),

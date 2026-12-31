@@ -30,7 +30,20 @@ module GfRequestClubFlags
 
   def club_consent_flags(consent, request)
     { may_upload: may_upload?(consent, request), may_resend: may_resend?(consent, request),
-      may_download: consent.document.attached? && document_viewer?(consent) }
+      may_download: consent.document.attached? && document_viewer?(consent),
+      may_print_form: may_upload?(consent, request) }.merge(form_flags(consent))
+  end
+
+  # Grund einer Zurückweisung nur für den Kreis, der das Formular sieht (#1087).
+  def form_flags(consent)
+    return {} unless consent.document_reject_reason.present? && document_viewer?(consent)
+
+    { document_reject_reason: consent.document_reject_reason }
+  end
+
+  # Hochgeladenes Formular bestätigen oder zurückweisen (GfConsentForm).
+  def may_review_form?(consent, request)
+    request.open? && consent.status == 'pending' && consent.document_pending? && GfConsentForm.reviewer?(ph, request)
   end
 
   def club_side?(team)
@@ -64,16 +77,16 @@ module GfRequestClubFlags
   # Hochladen nur ohne Adresse der Person (Admin ausgenommen); neu senden mit
   # neuer Adresse geht immer, solange die Zustimmung offen ist.
   def may_upload?(consent, request)
-    may_resend?(consent, request) && (consent.email.blank? || ph[:admin].present?)
+    consent.party == 'person' && may_resend?(consent, request) && (consent.email.blank? || ph[:admin].present?)
   end
 
   def may_resend?(consent, request)
-    request.open? && consent.status == 'pending' && consent.party == 'person' && requester?(request)
+    request.open? && consent.status == 'pending' && consent.person? && !consent.document_pending? && requester?(request)
   end
 
   def document_viewer?(consent)
     request = consent.gf_license_request
-    return true if ph[:admin].present? || requester?(request)
+    return true if ph[:admin].present? || requester?(request) || GfConsentForm.reviewer?(ph, request)
 
     sbk = Array(ph[:sbk]).flatten.map(&:to_i)
     return false if sbk.empty?

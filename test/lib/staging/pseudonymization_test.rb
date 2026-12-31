@@ -28,6 +28,19 @@ class StagingPseudonymizationTest < ActiveSupport::TestCase
     Staging::Pseudonymization.new(pseudonymizer: @p, log: ->(_msg) {}).run!
   end
 
+  test 'Zustimmung zum Zweitlizenz-Antrag: Namen der Sorgeberechtigten und Grund ersetzt (#1087)' do
+    request = GfLicenseRequest.create!(kind: 'second_license', player: @player, season_id: 18,
+                                       requested_role: 'zweitlizenz')
+    consent = request.consents.create!(party: 'person', signer_name: 'Kim Weber', second_signer_name: 'Alex Schmidt',
+                                       document_reject_reason: 'Name Weber falsch')
+    run_pseudonymization
+    consent.reload
+
+    assert_no_match(/Weber/, consent.signer_name)
+    assert_no_match(/Schmidt/, consent.second_signer_name)
+    assert_equal Staging::Pseudonymization::PLACEHOLDER, consent.document_reject_reason
+  end
+
   test 'Spieler: Nachname, Geburtstag und Mail ersetzt, Vorname und Jahr bleiben' do
     run_pseudonymization
     @player.reload

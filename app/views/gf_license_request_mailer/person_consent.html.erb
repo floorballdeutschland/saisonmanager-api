@@ -16,7 +16,19 @@
   <% end %>
 </ul>
 
-<p>Bitte bestätige auf der folgenden Seite, ob du zustimmst (bei Minderjährigen: die Erziehungsberechtigten):</p>
+<% if @consent.party == 'second_guardian' %>
+  <p>
+    Eine sorgeberechtigte Person hat bereits zugestimmt und angegeben, dass ihr gemeinsam sorgeberechtigt seid und
+    getrennt lebt. Deshalb brauchen wir auch deine Zustimmung:
+  </p>
+<% elsif @minor %>
+  <p>
+    <%= @player.first_name %> ist minderjährig, deshalb entscheiden die Sorgeberechtigten. Bitte gebt auf der folgenden
+    Seite an, ob ihr zustimmt:
+  </p>
+<% else %>
+  <p>Bitte bestätige auf der folgenden Seite, ob du zustimmst:</p>
+<% end %>
 
 <%= render 'gf_license_request_mailer/button', url: @url, label: 'Antrag ansehen und entscheiden' %>
 
