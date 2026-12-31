@@ -59,6 +59,10 @@ class GfRoleAssignment
     # Zweitlizenz-Antrag im SM (#1063): Die Rolle kommt aus dem Antrag und wird
     # wirksam, sobald beide Lizenzen erteilt sind, egal in welcher Reihenfolge.
     request = second_license_request(license)
+    # Bestand aus dem erteilten Antrag schon eine Kombination, ist er erledigt:
+    # Nach Tausch oder Korrektur nennt er die alten Rollen und sperrte die
+    # erneute Erteilung nach einem Transfer (wie #request_flags).
+    request = nil if request && !request.open? && request_paired?(request)
     # Übergeht der Admin beim Antrag die Sperren (`override_reason`), gilt das
     # auch für die Erteilung durch die SBK (Review 23.12.2026).
     override = request&.data.is_a?(Hash) && request.data['override_reason'].present?

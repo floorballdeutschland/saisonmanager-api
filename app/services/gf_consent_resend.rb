@@ -14,6 +14,13 @@
 # Zeitpunkt und Benutzer vermerkt; die SBK sieht beides.
 class GfConsentResend
   WAIT = 10.minutes
+  # Höchstens so viele erneute Anfragen je Zustimmung in LIMIT_WINDOW, auch an
+  # wechselnde Adressen: Die Wartezeit gilt nur je Adresse.
+  LIMIT = 5
+  LIMIT_WINDOW = 24.hours
+
+  LIMIT_MESSAGE = "Die Anfrage wurde in den letzten 24 Stunden schon #{LIMIT} Mal erneut gesendet. " \
+                  'Bitte später noch einmal versuchen.'.freeze
 
   Result = Struct.new(:message, :status)
 
@@ -38,6 +45,8 @@ class GfConsentResend
     target = @consent.party == 'person' ? email || stored_person_email : email
     changed = @consent.party == 'person' && target.present? && !same?(target, @consent.email)
     return refuse(wait_message, :too_many_requests) if waiting? && !changed
+    return refuse('Keine Empfängeradresse vorhanden.') if @consent.party == 'person' && target.blank?
+    return refuse(LIMIT_MESSAGE, :too_many_requests) unless reserve_slot
     return refuse('Keine Empfängeradresse vorhanden.') unless GfLicenseRequestNotifier.ask(@consent, to: target)
 
     @consent.update_columns(email_changed_at: Time.current, email_changed_by: @user&.id) if changed
@@ -57,6 +66,22 @@ class GfConsentResend
 
   def waiting?
     !admin? && @consent.last_sent_at.present? && @consent.last_sent_at > WAIT.ago
+  end
+
+  # Vermerkt den Versand unter Sperre am Antrag; false, wenn das Limit erreicht
+  # ist. Der Admin ist ausgenommen.
+  def reserve_slot
+    return true if admin?
+
+    @request.with_lock do
+      log = @request.data['resends'].to_h
+      recent = Array(log[@consent.id.to_s]).select { |at| Time.zone.parse(at.to_s) > LIMIT_WINDOW.ago }
+      next false if recent.size >= LIMIT
+
+      log = log.merge(@consent.id.to_s => recent + [Time.current.iso8601])
+      @request.update_columns(data: @request.data.merge('resends' => log))
+      true
+    end
   end
 
   def wait_message

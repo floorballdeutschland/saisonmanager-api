@@ -48,6 +48,8 @@ class GfLicenseRequestsController < ApplicationController
     if params[:license_id].present? && GfLicenseRequest.for_license(player.id, params[:license_id].to_s)
       result = result.merge(request_exists: true)
     end
+    # Ohne früheren Antrag fragt die Seite beim erneuten Beantragen die Rolle ab (#1077).
+    result = result.merge(role_required: reopen_role_unknown?(player)) if params[:license_id].present?
     render json: result
   end
 
@@ -238,6 +240,12 @@ class GfLicenseRequestsController < ApplicationController
   def decide_error(consent, given, via:)
     GfLicenseRequestFlow.new(consent.gf_license_request.player, user: current_user, ph:)
                         .decide_consent!(consent, given, via:, reason: params[:reason])
+  end
+
+  def reopen_role_unknown?(player)
+    lid = params[:license_id].to_s
+    GfLicenseRequest.second_licenses.where(player_id: player.id)
+                    .where('license_id = :id OR existing_license_id = :id', id: lid).none?
   end
 
   def license_request_target(team)

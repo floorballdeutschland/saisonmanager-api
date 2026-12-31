@@ -9,6 +9,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+### Behoben
+
+- Zweitlizenz- und Tauschantrag (#1063), Korrekturen vor dem Einschalten:
+  - Zieht der Verein einen Antrag zurück, bekommen auch die schon um Zustimmung gebetenen Vereine die Abschluss-Mail, über die Antragsliste wie über die Lizenzliste.
+  - „Erneut senden“ geht je Zustimmung höchstens fünfmal in 24 Stunden, auch an wechselnde Adressen. Der Admin ist ausgenommen.
+  - Lehnt ein Verein seine Zustimmung ab, ist der Grund Pflicht (wie bisher bei der SBK). Die Person kann auf der Link-Seite einen Grund angeben (`reason` an `POST public/gf_consent`, freiwillig).
+  - Nach Tausch oder Korrektur und anschließendem Transfer lässt sich die Lizenz wieder erteilen. Bisher galt die Rolle aus dem längst erledigten Antrag weiter und die Erteilung wurde abgelehnt, auch für den Admin.
+  - Kontingent: Ob schon eine Kombination besteht, wird je Person geprüft.
+  - Erneut beantragen ohne früheren Zweitlizenz-Antrag verlangt die Rolle (`gf_requested_role`), statt still „Zweitlizenz“ anzunehmen (#1077). `GET user/players/:id/gf_second_license_check` meldet mit `license_id` dafür `role_required`.
+
 ## [2.18.0] - 2026-12-31
 
 ### Neu

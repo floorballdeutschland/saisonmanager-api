@@ -97,7 +97,7 @@ module GfSecondLicenseRequests
   # zweite im Wettbewerb, entsteht ein neuer Zweitlizenz-Antrag mit
   # Zustimmungen, sonst liefe die Erteilung an Zustimmungen, Frist und
   # Kontingent vorbei. Rolle aus `gf_requested_role`, sonst aus dem letzten
-  # Antrag, sonst Zweitlizenz. Die Frist misst die erste Beantragung. Der Admin
+  # Antrag, sonst eine Absage (#1077). Die Frist misst die erste Beantragung. Der Admin
   # ist ausgenommen. Gibt eine Absage oder nil zurück; die Lizenz trägt den
   # neuen Status `beantragt` schon (im Speicher).
   #
@@ -139,7 +139,10 @@ module GfSecondLicenseRequests
                                    measured_on: applied && Setting.berlin_date(applied))
     return reasons.join(' ') if reasons.any?
 
-    @gf_created_request = flow.create_second_license_request!(license, team, existing, gf_reopened_role(player, lid),
+    role = gf_reopened_role(player, lid)
+    return GF_REOPEN_ROLE_REFUSAL unless role
+
+    @gf_created_request = flow.create_second_license_request!(license, team, existing, role,
                                                               guardian_email: license['guardian_email'])
     @gf_created_request ? nil : GF_OPEN_REQUEST_REFUSAL
   end
@@ -185,16 +188,19 @@ module GfSecondLicenseRequests
   end
 
   # Rolle des neuen Antrags: angegeben, sonst aus dem jüngsten Antrag, an dem
-  # die Lizenz beteiligt war – als neue oder als bestehende Lizenz –, sonst
-  # Zweitlizenz.
+  # die Lizenz beteiligt war – als neue oder als bestehende Lizenz –, sonst nil:
+  # Dann legt der Verein sie fest (#1077).
   def gf_reopened_role(player, lid)
     role = params[:gf_requested_role].presence
     return role if PlayerGfRoles::GF_ROLES.include?(role)
 
     GfLicenseRequest.second_licenses.where(player_id: player.id)
                     .where('license_id = :id OR existing_license_id = :id', id: lid)
-                    .order(:created_at).last&.role_for(lid) || 'zweitlizenz'
+                    .order(:created_at).last&.role_for(lid)
   end
+
+  GF_REOPEN_ROLE_REFUSAL = 'Die Person hat im Wettbewerb bereits eine Ligalizenz. Beim erneuten Beantragen legt ' \
+                           'der Verein fest, ob die Lizenz Erst- oder Zweitlizenz sein soll.'.freeze
 
   # Reaktivierung nach Transfer (Festlegung 23.12.2026): dieselbe Kombination,
   # keine neuen Zustimmungen, aber die Frist für Zweitlizenzen (§ 6.5),

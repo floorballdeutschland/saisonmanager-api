@@ -32,13 +32,23 @@ class PublicGfConsentsController < ApplicationController
     end
 
     error = GfLicenseRequestFlow.new(consent.gf_license_request.player, user: nil, ph: {})
-                                .decide_consent!(consent, params[:decision] == 'approve', via: 'link')
+                                .decide_consent!(consent, params[:decision] == 'approve', via: 'link',
+                                                                                          reason: refusal_reason)
     return render json: { message: error }, status: :unprocessable_entity if error
 
     render json: { success: true, decision: params[:decision] }
   end
 
   private
+
+  REASON_MAX_LENGTH = 500
+
+  # Grund nur bei einer Ablehnung, freiwillig.
+  def refusal_reason
+    return nil unless params[:decision] == 'reject' && params[:reason].is_a?(String)
+
+    params[:reason].strip.first(REASON_MAX_LENGTH).presence
+  end
 
   def find_consent
     consent = GfLicenseConsent.find_by_token(params[:token])
