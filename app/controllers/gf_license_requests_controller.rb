@@ -250,15 +250,6 @@ class GfLicenseRequestsController < ApplicationController
     Team.where(id: [pair.erst_team_id, pair.zweit_team_id]).to_a
   end
 
-  def club_consent_allowed?(consent)
-    return true if ph[:admin].present?
-    return true if Array(ph[:vm]).include?(consent.club_id)
-
-    request_teams(consent.gf_license_request).any? do |t|
-      Array(ph[:tm]).include?(t.id) && t.all_club_ids.include?(consent.club_id)
-    end
-  end
-
   def visible?(request)
     return true if ph[:admin].present?
     return true if requester?(request)
