@@ -39,6 +39,7 @@ class Team < ApplicationRecord
   # Siehe Game: Einladungen zum Schiri-Feedback dürfen ihr Spiel bzw. ihre
   # Mannschaft nicht überleben (gültiger Token plus Mailadresse).
   has_many :referee_feedback_invitations, dependent: :destroy
+  has_many :referee_feedback_dismissals, dependent: :delete_all
 
   has_one_attached :logo
 

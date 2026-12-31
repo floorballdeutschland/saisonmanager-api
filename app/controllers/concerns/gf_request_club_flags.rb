@@ -50,6 +50,17 @@ module GfRequestClubFlags
       Array(ph[:vm]).include?(request.requesting_club_id)
   end
 
+  # Zustimmung eines Vereins: VM des Vereins, TM nur über eine beteiligte
+  # Mannschaft dieses Vereins.
+  def club_consent_allowed?(consent)
+    return true if ph[:admin].present?
+    return true if Array(ph[:vm]).include?(consent.club_id)
+
+    request_teams(consent.gf_license_request).any? do |t|
+      Array(ph[:tm]).include?(t.id) && t.all_club_ids.include?(consent.club_id)
+    end
+  end
+
   # Hochladen nur ohne Adresse der Person (Admin ausgenommen); neu senden mit
   # neuer Adresse geht immer, solange die Zustimmung offen ist.
   def may_upload?(consent, request)

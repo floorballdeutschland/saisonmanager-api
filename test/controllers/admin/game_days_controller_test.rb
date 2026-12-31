@@ -52,6 +52,31 @@ module Admin
       assert_not_includes game_ids, entfaellt.id
     end
 
+    test 'open_reports liefert nur Spieltage mit offenem Bericht, diese vollständig' do
+      @game.update_columns(game_status: 'finalized')
+      offen = create_game(@game_day, game_number: '11')
+      fertig = GameDay.create!(league: @league, arena: @arena, club: @club, number: 2, date: '2026-02-15')
+      abgeschlossen = create_game(fertig, game_number: '12')
+      abgeschlossen.update_columns(game_status: 'match_record_closed')
+
+      login(sbk_user(@go.id))
+      get OVERVIEW_PATH, params: { open_reports: 'true' }
+
+      assert_response :success
+      assert_equal [@game.id, offen.id].sort, game_ids.sort
+    end
+
+    test 'open_reports behält bei der Deckelung die ältesten offenen Berichte' do
+      neuer = GameDay.create!(league: @league, arena: @arena, club: @club, number: 2, date: '2026-02-15')
+      create_game(neuer, game_number: '12')
+
+      login(sbk_user(@go.id))
+      with_max_rows(1) { get OVERVIEW_PATH, params: { open_reports: 'true' } }
+
+      assert JSON.parse(response.body)['truncated']
+      assert_equal [@game.id], game_ids
+    end
+
     test 'Nutzer ohne SBK-/Admin-Rechte bekommt 403' do
       login(create_user(user_group_id: 4, game_operation_id: 0))
       get OVERVIEW_PATH
@@ -631,6 +656,16 @@ module Admin
     end
 
     private
+
+    def with_max_rows(rows)
+      original = GameDaysController::MAX_ROWS
+      GameDaysController.send(:remove_const, :MAX_ROWS)
+      GameDaysController.const_set(:MAX_ROWS, rows)
+      yield
+    ensure
+      GameDaysController.send(:remove_const, :MAX_ROWS)
+      GameDaysController.const_set(:MAX_ROWS, original)
+    end
 
     def body
       JSON.parse(response.body)

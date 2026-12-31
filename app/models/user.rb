@@ -476,6 +476,8 @@ class User < ApplicationRecord
     # daher braucht das Frontend hier einen eigenen Schlüssel, um „ist Admin?" zu
     # prüfen (z. B. für die Pflege bundesweiter Kataloge wie Lizenzstufen).
     result[:admin] = ph[:admin].present?
+    # Seite „Meine Aufgaben“ (UserTasks)
+    result[:menu_item_tasks] = UserTasks.responsible?(ph)
     # Liga-Kennung (Staffeln derselben Liga, api#891): Admin und SBK FD.
     result[:league_division_key] = League.division_key_editor?(self)
 

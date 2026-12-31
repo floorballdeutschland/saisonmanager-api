@@ -52,6 +52,52 @@ class UserRefereeFeedbacksControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, RefereeFeedback.count
   end
 
+  test 'ausblenden gilt für die Mannschaft und lässt sich zurücknehmen' do
+    login(@tm)
+    2.times do
+      post '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: @game.id, team_id: @home.id }
+      assert_response :ok
+    end
+    assert_equal 1, RefereeFeedbackDismissal.count
+
+    login(create(:user, :vm, club_id: @club.id, email: 'vm@example.com'))
+    rows = feedback_rows
+    assert rows[@home.id]['dismissed_at']
+    assert_equal @tm.fullname.strip, rows[@home.id]['dismissed_by_name']
+    assert_nil rows[@guest.id]['dismissed_at']
+    assert_equal false, rows[@home.id]['done']
+
+    delete '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: @game.id, team_id: @home.id }
+    assert_response :ok
+    assert_nil feedback_rows[@home.id]['dismissed_at']
+  end
+
+  test 'ausgeblendetes Feedback kann weiter abgegeben werden, abgegebenes nicht ausgeblendet' do
+    login(@tm)
+    post '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: @game.id, team_id: @home.id }
+    post '/api/v2/user/referee_feedbacks',
+         params: { game_id: @game.id, team_id: @home.id, line_rating: 7, communication_rating: 8 }
+    assert_response :created
+
+    post '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: @game.id, team_id: @home.id }
+    assert_response :unprocessable_entity
+  end
+
+  test 'ausblenden erst nach der Sperrfrist und nur für die eigene Mannschaft' do
+    login(@tm)
+    post '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: @game.id, team_id: @guest.id }
+    assert_response :forbidden
+    delete '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: @game.id, team_id: @guest.id }
+    assert_response :forbidden
+    post '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: 0, team_id: @home.id }
+    assert_response :not_found
+
+    @game.update_columns(match_record_closed_at: nil, game_status: 'aftergame')
+    post '/api/v2/user/referee_feedbacks/dismissal', params: { game_id: @game.id, team_id: @home.id }
+    assert_response :unprocessable_entity
+    assert_equal 0, RefereeFeedbackDismissal.count
+  end
+
   test 'fremde Mannschaft wird abgewiesen' do
     foreign_tm = create(:user, :tm, team_id: @guest.id, email: 'gast-tm@example.com')
     login(foreign_tm)
@@ -112,6 +158,11 @@ class UserRefereeFeedbacksControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def feedback_rows
+    get '/api/v2/user/referee_feedbacks'
+    JSON.parse(response.body).index_by { |row| row['team_id'] }
+  end
 
   def login(user)
     post '/api/v2/login', params: { username: user.user_name, password: 'password123' }

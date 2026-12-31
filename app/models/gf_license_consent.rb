@@ -5,6 +5,8 @@
 # Rollen, gibt es nur einen.
 class GfLicenseConsent < ApplicationRecord
   PARTIES = %w[person home_club other_club game_operation].freeze
+  # Zustimmungen, die ein Verein selbst im SM abgibt.
+  CLUB_PARTIES = %w[home_club other_club].freeze
   STATUSES = %w[pending given refused].freeze
   PARTY_LABELS = {
     'person' => 'Person', 'home_club' => 'Stammverein', 'other_club' => 'Verein der anderen Lizenz',
