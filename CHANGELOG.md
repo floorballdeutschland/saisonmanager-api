@@ -13,7 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
-- `GET user/tasks` für die Seite „Meine Aufgaben“: offene Vorgänge des angemeldeten Kontos je Art mit Anzahl und ältestem Zeitpunkt, für verbandsübergreifende Konten aufgeteilt nach Spielbetrieb. Enthalten sind Zustimmungen (Transfers und Freigaben, Zweitlizenz und Tausch, Kursanmeldungen), Entscheidungen (Lizenzanträge mit Express und noch wartenden Zweitlizenzen, Spielerdaten-Korrekturen, Verfahrensvorschläge, API-Anträge, Schiri-Stammdaten, Vereins-Ausschlüsse, Kursergebnisse, Kurs-Lizenzvergabe) und Spielberichte bis gestern ohne Abschluss. Die Bereiche folgen den Rechten der jeweiligen Liste. Neues Menürecht `menu_item_tasks` (Admin, SBK, RSK, VM, TM).
+- `GET user/tasks` für die Seite „Meine Aufgaben“: offene Vorgänge des angemeldeten Kontos je Art mit Anzahl und ältestem Zeitpunkt, für verbandsübergreifende Konten aufgeteilt nach Spielbetrieb. Enthalten sind Zustimmungen (Transfers und Freigaben, Zweitlizenz und Tausch, Kursanmeldungen), Entscheidungen (Lizenzanträge mit Express und noch wartenden Zweitlizenzen, Spielerdaten-Korrekturen, Verfahrensvorschläge, API-Anträge, Schiri-Stammdaten, Vereins-Ausschlüsse, Kursergebnisse, Kurs-Lizenzvergabe) und Spielberichte bis gestern ohne Abschluss. Die Bereiche folgen den Rechten der jeweiligen Liste. Neues Menürecht `menu_item_tasks` (Admin, SBK, RSK, VM, TM). Als erledigt markierte Spielberichte zählen nicht mit, solange danach nichts Neues eingegangen ist.
+- Schiri-Feedback bewusst ausblenden: `POST` und `DELETE user/referee_feedbacks/dismissal` (`game_id`, `team_id`) für VM und TM der Mannschaft, gespeichert in `referee_feedback_dismissals`. Gilt für die ganze Mannschaft, die Abgabe bleibt möglich. `GET user/referee_feedbacks` liefert dazu `dismissed_at` und `dismissed_by_name`. **Migration.**
 
 ### Behoben
 

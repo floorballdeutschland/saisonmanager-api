@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_23_130000) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_31_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -1147,6 +1147,16 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_23_130000) do
     t.index ["starts_on"], name: "index_referee_courses_on_starts_on"
     t.index ["state_association_id"], name: "index_referee_courses_on_state_association_id"
     t.index ["status"], name: "index_referee_courses_on_status"
+  end
+
+  create_table "referee_feedback_dismissals", force: :cascade do |t|
+    t.bigint "game_id", null: false
+    t.bigint "team_id", null: false
+    t.bigint "dismissed_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["game_id", "team_id"], name: "index_referee_feedback_dismissals_on_game_id_and_team_id", unique: true
+    t.index ["team_id"], name: "index_referee_feedback_dismissals_on_team_id"
   end
 
   create_table "referee_feedback_invitations", force: :cascade do |t|

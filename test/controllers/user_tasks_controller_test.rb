@@ -199,6 +199,17 @@ class UserTasksControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, tasks_for(@admin)['match_reports_open']['count']
   end
 
+  test 'Spielberichte: als erledigt markierte zählen nicht, nach einer Änderung wieder' do
+    game = create(:game, game_day: create(:game_day, league: @league, date: '2025-11-01'))
+    assert_equal 1, tasks_for(@sbk)['match_reports_open']['count']
+
+    game.update_columns(record_updated_at: 2.hours.ago, report_reviewed_at: 1.hour.ago)
+    assert_equal 0, tasks_for(@sbk)['match_reports_open']['count']
+
+    game.update_columns(record_updated_at: 1.minute.ago)
+    assert_equal 1, tasks_for(@sbk)['match_reports_open']['count']
+  end
+
   test 'Schiri-Anträge: Stammdaten bei der RSK des Verbands, Ausschlüsse nur bundesweit' do
     referee = create(:referee, club: @club)
     foreign = create(:referee, club: @other_club)

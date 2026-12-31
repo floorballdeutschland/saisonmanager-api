@@ -589,6 +589,8 @@ Rails.application.routes.draw do
 
       get  'user/referee_feedbacks', to: 'user_referee_feedbacks#index'
       post 'user/referee_feedbacks', to: 'user_referee_feedbacks#create'
+      post   'user/referee_feedbacks/dismissal', to: 'user_referee_feedbacks#dismiss'
+      delete 'user/referee_feedbacks/dismissal', to: 'user_referee_feedbacks#restore'
 
       # Schiedsrichterkurse: Schiri-Portal, Verein, Einwilligung Erziehungsberechtigte
       get    'referee/courses',                  to: 'referee_courses_portal#index'
