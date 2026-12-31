@@ -525,11 +525,90 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     GfLicenseConsent.where(id: stale.id).update_all(document_status: nil, signer_name: nil)
     stale.reload
     GfLicenseConsent.where(id: stale.id).update_all(document_status: 'pending', signer_name: 'Kim Muster')
+    GfLicenseConsent.where(id: stale.id).update_all(token_digest: 'x')
     flow = GfLicenseRequestFlow.new(stale.gf_license_request.player, user: nil, ph: {})
     assert_nil flow.decide_consent!(stale, true, via: 'link')
     fresh = GfLicenseConsent.find(stale.id)
     assert_equal ['given', 'link', nil, nil], fresh.values_at(:status, :via, :document_status, :signer_name)
     assert_not fresh.document.attached?
+  end
+
+  # --- Umstellen auf das Formular, Adresse des Kindes ----------------------------------
+
+  def use_form(consent)
+    post "/api/v2/user/gf_license_consents/#{consent.id}/use_form", as: :json
+  end
+
+  def listed(party = 'person', path: 'user')
+    get "/api/v2/#{path}/gf_license_requests"
+    response.parsed_body.sole['consents'].find { |c| c['party'] == party }
+  end
+
+  test 'Verein stellt von der Mail auf das Formular um, der alte Link gilt nicht mehr' do
+    consent = person(pending_request(member))
+    token = consent.issue_token!
+    stale = GfLicenseConsent.find(consent.id)
+    assert_equal [true, false], listed.values_at('may_use_form', 'may_upload')
+    [@vm_a, @sbk].each do |user|
+      login_as(user)
+      use_form(consent)
+      assert_response :forbidden, user.user_name
+    end
+
+    login_as(@vm_b)
+    use_form(consent)
+    assert_response :success, response.body
+    assert_equal ['pending', nil, nil], consent.reload.values_at(:status, :email, :token_digest)
+    assert_equal [false, true, true], listed.values_at('may_use_form', 'may_upload', 'may_print_form')
+    use_form(consent)
+    refused(/nicht \(mehr\) auf das Formular/)
+    post '/api/v2/public/gf_consent', params: { token:, decision: 'approve' }, as: :json
+    assert_response :not_found
+    flow = GfLicenseRequestFlow.new(stale.gf_license_request.player, user: nil, ph: {})
+    assert_equal 'Dieser Link gilt nicht mehr.', flow.decide_consent!(stale, true, via: 'link')
+    upload(consent, signer_name: 'Kim Muster')
+    assert_response :success
+    use_form(consent)
+    refused(/nicht \(mehr\) auf das Formular/)
+  end
+
+  test 'getrennt lebend, zweite Person ohne brauchbare Adresse: beide unterschreiben auf dem Formular' do
+    request = pending_request(minor, gf_person_email: 'eltern@example.org')
+    consent = person(request)
+    decide(consent, signer_name: 'Kim Muster', custody: 'joint_apart', second_name: 'Alex Beispiel',
+                    second_email: 'tot@example.org')
+    assert_equal true, listed['may_use_form']
+    use_form(consent)
+    assert_response :success
+    assert_equal ['pending', nil, nil, nil], consent.reload.values_at(:status, :signer_name, :custody, :via)
+    assert_not GfLicenseConsent.exists?(party: 'second_guardian')
+    upload(consent, signer_name: 'Kim Muster', custody: 'joint_apart', second_name: 'Alex Beispiel')
+    assert_response :success
+    login_as(@sbk)
+    review(consent, true)
+    assert_response :success
+    assert_equal 'Alex Beispiel', consent.reload.second_signer_name
+  end
+
+  test 'nach vollständiger Zustimmung über den Link kein Umstellen' do
+    consent = person(pending_request(minor, gf_person_email: 'eltern@example.org'))
+    decide(consent, signer_name: 'Kim Muster', custody: 'sole')
+    use_form(consent)
+    refused(/nicht \(mehr\) auf das Formular/)
+    assert_equal 'given', consent.reload.status
+  end
+
+  test 'Hinweis für die SBK, wenn die Anfrage an die Adresse des Kindes ging' do
+    player = minor(email: 'kind@example.org')
+    consent = person(pending_request(player, gf_person_email: 'Kind@example.org'))
+    assert_not listed.key?('player_address'), 'nicht für Vereine'
+    login_as(@sbk)
+    assert_equal true, listed(path: 'admin')['player_address']
+    consent.update!(email: 'eltern@example.org')
+    assert_equal false, listed(path: 'admin')['player_address']
+    consent.update!(email: 'kind@example.org')
+    player.reload.update_columns(birthdate: Date.new(1999, 5, 1))
+    assert_equal false, listed(path: 'admin')['player_address'], 'volljährig: die eigene Adresse ist richtig'
   end
 
   # --- Mails --------------------------------------------------------------------------

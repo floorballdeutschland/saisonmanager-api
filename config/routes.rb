@@ -241,6 +241,7 @@ Rails.application.routes.draw do
       post 'user/gf_license_requests/:id/withdraw', to: 'gf_license_requests#withdraw'
       post 'user/gf_license_consents/:id/decide', to: 'gf_license_requests#decide_club_consent'
       post 'user/gf_license_consents/:id/upload', to: 'gf_license_requests#upload_person_consent'
+      post 'user/gf_license_consents/:id/use_form', to: 'gf_license_requests#use_consent_form'
       post 'user/gf_license_consents/:id/resend', to: 'gf_license_requests#resend_person_consent'
       get 'user/gf_license_requests/:id/form', to: 'gf_license_requests#form'
       get 'user/gf_license_consents/:id/document', to: 'gf_license_requests#consent_document'

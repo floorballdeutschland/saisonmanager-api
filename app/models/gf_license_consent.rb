@@ -143,6 +143,18 @@ class GfLicenseConsent < ApplicationRecord
     json.merge(email_changed_by_name: changer && [changer.first_name, changer.last_name].compact_blank.join(' '),
                # Nur für offene Anträge: Die Prüfung liest Konten und Rechte.
                club_account_address: email.present? && gf_license_request.open? &&
-                 GfClubAddresses.new(gf_license_request.involved_club_ids).account?(email))
+                 GfClubAddresses.new(gf_license_request.involved_club_ids).account?(email),
+               player_address: player_address?)
+  end
+
+  # Bei Minderjährigen sollen die Sorgeberechtigten entscheiden: Die Adresse ist
+  # aber die im Profil der Person. Kein Hindernis (geteilte Postfächer), nur ein
+  # Hinweis für SBK und Admin (Festlegung 31.12.2026).
+  def player_address?
+    player = gf_license_request.player
+    return false unless gf_license_request.open? && email.present? && player&.birthdate
+    return false unless player.birthdate > Date.current.advance(years: -18)
+
+    GfClubAddresses.normalize(email) == GfClubAddresses.normalize(player.email)
   end
 end

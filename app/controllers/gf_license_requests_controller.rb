@@ -136,6 +136,21 @@ class GfLicenseRequestsController < ApplicationController
     render json: request_json(request.reload)
   end
 
+  # POST user/gf_license_consents/:id/use_form – vom Link auf das Formular
+  # umstellen (GfConsentFormSwitch): antragstellender Verein und Admin.
+  def use_consent_form
+    consent = GfLicenseConsent.find(params[:id])
+    request = consent.gf_license_request
+    unless consent.party == 'person' && requester?(request)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+
+    error = GfConsentFormSwitch.new(consent).call
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    render json: request_json(request.reload)
+  end
+
   # POST user/gf_license_consents/:id/upload (multipart: file, signer_name,
   # custody, second_name)
   # Notweg ohne Mail-Adresse (#1087): Der antragstellende Verein lädt das
@@ -242,7 +257,8 @@ class GfLicenseRequestsController < ApplicationController
   def upload_error(consent, request, file)
     return 'Der Antrag ist nicht mehr offen.' unless request.open? && consent.status == 'pending'
     if consent.email.present? && ph[:admin].blank?
-      return 'Die Person stimmt über den Link in ihrer E-Mail zu. Hochladen ist nur ohne E-Mail-Adresse möglich.'
+      return 'Die Person stimmt über den Link in ihrer E-Mail zu. Zum Hochladen bitte ' \
+             'zuerst auf das Formular umstellen.'
     end
     return 'Das Formular liegt der SBK schon zur Bestätigung vor.' if consent.document_pending?
     return 'Bitte das unterschriebene Formular hochladen.' unless file.respond_to?(:read)

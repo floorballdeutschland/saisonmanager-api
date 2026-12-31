@@ -536,6 +536,9 @@ class GfLicenseRequestFlow
     unless GfLicenseConsent.where(id: consent.id).pick(:status) == 'pending'
       return 'Diese Zustimmung ist bereits erteilt bzw. abgelehnt.'
     end
+    # Während der Anfrage neu gesendet oder auf das Formular umgestellt.
+    return 'Dieser Link gilt nicht mehr.' if via == 'link' && consent.token_digest.blank?
+
     if via == 'link' && consent.outgrown_guardian_link?
       return 'Die Person ist inzwischen volljährig und entscheidet selbst. Bitte den Verein, die Anfrage an ihre ' \
              'eigene Adresse zu senden.'
