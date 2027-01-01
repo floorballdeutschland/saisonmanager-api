@@ -386,6 +386,11 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_equal [request.id, true, 'Team B', 'Team A'],
                  [form['id'], form['minor'], form['team']['name'], form['existing_team']['name']]
     assert_equal '2008-09-01', form['player']['birthdate']
+    assert_equal request.number, form['number']
+    assert_match(/-ZWL-\d{4,}\z/, form['number'])
+    team = request.team
+    assert_equal [team.id, team.club.name, team.league_id, team.main_round_league.game_operation.name],
+                 form['team'].values_at('id', 'club_name', 'league_id', 'game_operation_name')
 
     login_as(@vm_a)
     get '/api/v2/user/gf_license_requests'
@@ -620,7 +625,7 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     body = ->(mail) { (mail.html_part || mail).body.decoded.force_encoding('UTF-8') }
     review = GfLicenseRequestMailer.form_review(consent, 'sbk@example.org')
     assert_match(/Formular zur Bestätigung/, review.subject)
-    assert_match(/Antragsnummer: #{request.id}/, body.call(review))
+    assert_match(/Antragsnummer: #{request.number}/, body.call(review))
     rejected = GfLicenseRequestMailer.form_rejected(consent, ['verein@example.org'])
     assert_match(/zurückgewiesen/, rejected.subject)
     assert_match(/Unterschrift fehlt/, body.call(rejected))

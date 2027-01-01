@@ -202,9 +202,9 @@ class GfLicenseRequestsController < ApplicationController
     end
 
     player = request.player
-    team, existing = [request.team, request.existing_team].map { |t| { name: t&.name, league_name: t&.league&.name } }
+    team, existing = [request.team, request.existing_team].map { |t| form_team_json(t) }
     render json: {
-      id: request.id, kind: request.kind, female: request.female, season_name: Setting.season_name(request.season_id),
+      id: request.id, number: request.number, kind: request.kind, female: request.female, season_name: Setting.season_name(request.season_id),
       player: { id: player.id, name: "#{player.first_name} #{player.last_name}", birthdate: player.birthdate&.iso8601 },
       minor: GfLicenseRequestFlow.new(player, user: current_user, ph:).minor?,
       requested_role: request.requested_role, team:, existing_team: existing, open: request.open?
@@ -322,6 +322,14 @@ class GfLicenseRequestsController < ApplicationController
     return true if requester?(request)
 
     request.consents.any? { |c| %w[home_club other_club].include?(c.party) && club_consent_allowed?(c) }
+  end
+
+  # Mannschaft für die Übersicht „Erstlizenz | Zweitlizenz“ auf dem Formular.
+  def form_team_json(team)
+    return { name: nil, league_name: nil } unless team
+
+    { id: team.id, name: team.name, club_name: team.club&.name, league_id: team.league_id,
+      league_name: team.league&.name, game_operation_name: team.main_round_league&.game_operation&.name }
   end
 
   # Zustimmen/Ablehnen nur, solange der Antrag offen ist (Fund 14).

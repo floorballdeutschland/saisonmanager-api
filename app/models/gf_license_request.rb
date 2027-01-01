@@ -80,6 +80,18 @@ class GfLicenseRequest < ApplicationRecord
                    .order(created_at: :desc).first
   end
 
+  # Antragsnummer für Formular, Liste und Mails, z. B. „2026-27-ZWL-0042“:
+  # Saison, Art (ZWL Zweitlizenz, TAU Tausch), laufende Nummer. Die laufende
+  # Nummer ist die ID und damit auch ohne den vorderen Teil eindeutig; beide
+  # Arten zählen gemeinsam, über die Saisons hinweg.
+  NUMBER_CODES = { 'second_license' => 'ZWL', 'swap' => 'TAU' }.freeze
+
+  def number
+    years = Setting.season_name(season_id).to_s.scan(/\d+/)
+    season = years.size == 2 ? "#{years[0]}-#{years[1].last(2)}" : "S#{season_id}"
+    [season, NUMBER_CODES.fetch(kind), id.to_s.rjust(4, '0')].join('-')
+  end
+
   def second_license?
     kind == 'second_license'
   end
@@ -176,7 +188,7 @@ class GfLicenseRequest < ApplicationRecord
 
   def as_summary_json
     {
-      id:, kind:, status:, status_label: STATUS_LABELS[status], open: open?, player_id:, season_id: season_id.to_s,
+      id:, number:, kind:, status:, status_label: STATUS_LABELS[status], open: open?, player_id:, season_id: season_id.to_s,
       female:,
       player_name: [player&.first_name, player&.last_name].compact.join(' '),
       # league_id: Liga der neuen Lizenz, für den Weg in die Lizenzverwaltung (Fund 15).
