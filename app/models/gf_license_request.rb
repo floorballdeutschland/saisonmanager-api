@@ -80,16 +80,11 @@ class GfLicenseRequest < ApplicationRecord
                    .order(created_at: :desc).first
   end
 
-  # Antragsnummer für Formular, Liste und Mails, z. B. „2026-27-ZWL-0042“:
-  # Saison, Art (ZWL Zweitlizenz, TAU Tausch), laufende Nummer. Die laufende
-  # Nummer ist die ID und damit auch ohne den vorderen Teil eindeutig; beide
-  # Arten zählen gemeinsam, über die Saisons hinweg.
-  NUMBER_CODES = { 'second_license' => 'ZWL', 'swap' => 'TAU' }.freeze
-
+  # Antragsnummer für Formular, Liste und Mails: „ZLA-0042“ (Zweitlizenz-
+  # Anträge). Eine Zählung für beide Arten und alle Saisons, die Zahl ist die
+  # ID. Vier Stellen sind die Mindestlänge, nach 9999 folgt ZLA-10000.
   def number
-    years = Setting.season_name(season_id).to_s.scan(/\d+/)
-    season = years.size == 2 ? "#{years[0]}-#{years[1].last(2)}" : "S#{season_id}"
-    [season, NUMBER_CODES.fetch(kind), id.to_s.rjust(4, '0')].join('-')
+    "ZLA-#{id.to_s.rjust(4, '0')}"
   end
 
   def second_license?

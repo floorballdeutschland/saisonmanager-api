@@ -387,7 +387,7 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
                  [form['id'], form['minor'], form['team']['name'], form['existing_team']['name']]
     assert_equal '2008-09-01', form['player']['birthdate']
     assert_equal request.number, form['number']
-    assert_match(/-ZWL-\d{4,}\z/, form['number'])
+    assert_match(/\AZLA-\d{4,}\z/, form['number'])
     team = request.team
     assert_equal [team.id, team.club.name, team.league_id, team.main_round_league.game_operation.name],
                  form['team'].values_at('id', 'club_name', 'league_id', 'game_operation_name')
