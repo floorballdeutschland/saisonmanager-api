@@ -192,8 +192,17 @@ class GfLicenseRequest < ApplicationRecord
       existing_league_name: existing_team&.league&.name,
       requested_role:, requesting_club_id:, created_at: created_at&.iso8601,
       decided_at: decided_at&.iso8601, decision_reason:, decided_by_label:,
-      consents: consents.sort_by(&:id).map(&:as_summary_json)
+      consents: neutral_consents.map(&:as_summary_json)
     }
+  end
+
+  # Zustimmungen für alle, die die Angabe zum Sorgerecht nicht sehen: Person
+  # bzw. Sorgeberechtigte als ein Eintrag. Zwei Einträge gibt es nur bei
+  # getrennt Lebenden, schon die Anzahl verriete das (#1087). Gezeigt wird der
+  # maßgebliche Stand: abgelehnt vor ausstehend vor zugestimmt.
+  def neutral_consents
+    persons, others = consents.sort_by(&:id).partition(&:person?)
+    [persons.min_by { |c| [%w[refused pending given].index(c.status), c.id] }, *others].compact
   end
 
   private

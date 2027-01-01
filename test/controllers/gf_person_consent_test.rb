@@ -484,7 +484,8 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
                             second_email: 'alex@example.org')
     second = request.consents.reload.find { |c| c.party == 'second_guardian' }
     assert_no_match(/Weitere/, request.missing_text)
-    assert_equal ['person'], request.as_summary_json[:consents].pluck(:party).uniq - %w[home_club other_club game_operation]
+    shown = request.as_summary_json[:consents].select { |c| c[:party] == 'person' }
+    assert_equal ['pending'], shown.pluck(:status), 'ein Eintrag, sonst verriete schon die Anzahl getrennte Eltern'
     assert_no_match(/Weitere/, request.as_summary_json.to_json)
 
     decide(second, 'reject', reason: 'privat')
@@ -494,6 +495,74 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_no_match(/privat|Weitere/, history)
     assert_no_match(/privat|second_guardian/, request.as_summary_json.to_json)
     assert_equal 'privat', second.reload.reason, 'an der Zustimmung für die Beteiligten'
+  end
+
+  test 'getrennt lebend: der andere Verein sieht einen Eintrag ohne Hinweis darauf, der Antragsteller beide' do
+    request = pending_request(minor, gf_person_email: 'eltern@example.org')
+    decide(person(request), signer_name: 'Kim Muster', custody: 'joint_apart', second_name: 'Alex Beispiel',
+                            second_email: 'alex@example.org')
+    persons = lambda do |user|
+      login_as(user)
+      get '/api/v2/user/gf_license_requests'
+      response.parsed_body.sole['consents'].select { |c| %w[person second_guardian].include?(c['party']) }
+    end
+    seen = persons.call(@vm_a)
+    assert_equal([%w[person pending Person]], seen.map { |c| c.values_at('party', 'status', 'label') })
+    assert_no_match(/Alex|Weitere|second_guardian/, response.body)
+    assert_equal %w[given pending], persons.call(@vm_b).pluck('status')
+
+    decide(request.consents.reload.find { |c| c.party == 'second_guardian' }, signer_name: 'Alex Beispiel')
+    assert_response :success
+    assert_equal([['given', 'Kim Muster']], persons.call(@vm_a).map { |c| c.values_at('status', 'signer_name') })
+    assert_no_match(/Alex|Weitere|second_guardian/, response.body)
+  end
+
+  test 'Formular mit zwei Unterschriften: der andere Verein sieht nur den ersten Namen' do
+    request = pending_request(minor, gf_person_consent_form: true)
+    upload(person(request), signer_name: 'Kim Muster', custody: 'joint_apart', second_name: 'Alex Beispiel')
+    assert_response :success, response.body
+    login_as(@vm_a)
+    get '/api/v2/user/gf_license_requests'
+    assert_match(/Kim Muster/, response.body)
+    assert_no_match(/Alex Beispiel/, response.body)
+    login_as(@vm_b)
+    get '/api/v2/user/gf_license_requests'
+    assert_match(/Alex Beispiel/, response.body)
+  end
+
+  test 'SBK ohne hinterlegte Adresse: das Formular geht an die SBK FD' do
+    @go.state_association.update!(sbk_email: nil)
+    request = pending_request(minor, gf_person_consent_form: true)
+    perform_enqueued_jobs { upload(person(request), signer_name: 'Kim Muster', custody: 'sole') }
+    assert_response :success, response.body
+    assert_includes ActionMailer::Base.deliveries.flat_map { |m| Array(m.to) }, StateAssociation::SBK_FALLBACK_EMAIL
+  end
+
+  test 'SBK widerruft eine Ablehnung ohne Zweitlizenz-Antrag: die Meldung nennt den Weg' do
+    player = minor
+    Setting.current.update!(gf_license_requests_enabled: false)
+    Setting.flush_current_cache
+    login_as(@vm_b)
+    post "/api/v2/user/players/#{player.id}/request_license", params: { team_id: @team_b.id }, as: :json
+    assert_response :success, response.body
+    license = player.reload.licenses.find { |l| l['team_id'].to_i == @team_b.id }
+    lid = Player.license_entry_id(license)
+    Setting.current.update!(gf_license_requests_enabled: true)
+    Setting.flush_current_cache
+    set = lambda do |status|
+      travel 1.minute
+      post "/api/v2/admin/players/#{player.id}/handle_license_request",
+           params: { license_id: lid, license_status_id: status, reason: 'Versehen' }, as: :json
+    end
+    login_as(@sbk)
+    set.call(License::DENIED)
+    assert_response :success, response.body
+    set.call(License::REQUESTED)
+    assert_response :unprocessable_entity
+    assert_match(/Bitte den Verein, sie erneut zu beantragen.*Admin/, response.parsed_body['message'])
+    login_as(@admin)
+    set.call(License::REQUESTED)
+    assert_response :success, response.body
   end
 
   test 'Link an die Eltern gilt nicht mehr, wenn die Person inzwischen volljährig ist' do
