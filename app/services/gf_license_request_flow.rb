@@ -394,7 +394,7 @@ class GfLicenseRequestFlow
     # (Fund 24, Staging-Test 28.12.2026; vorher stand dort „FD“).
     go_ids = request.consents.select { |c| c.party == 'game_operation' }.filter_map(&:game_operation_id).uniq
     pair.swap!(created_by: user&.id, game_operation_id: nil,
-               data: { 'gf_license_request_id' => request.id, 'requested_on' => request.created_at.to_date.iso8601,
+               data: { 'gf_license_request_id' => request.id, 'requested_on' => Setting.berlin_date(request.created_at).iso8601,
                        'game_operation_ids' => go_ids })
     player.apply_gf_pair_roles(pair, user&.id, source: 'swap')
     return player.errors.full_messages.to_sentence.presence || 'Speichern fehlgeschlagen.' unless player.save
