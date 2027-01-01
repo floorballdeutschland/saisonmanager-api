@@ -54,6 +54,22 @@ class GfLicenseRequestsController < ApplicationController
     render json: result
   end
 
+  # GET user/players/:id/gf_swap_check?team_id=&license_id=
+  # Vor dem Tauschantrag: Ist eine Adresse der Person hinterlegt? Nur ja oder
+  # nein, nie die Adresse. Ohne Recht am Team oder ohne möglichen Tausch ein
+  # leeres Ergebnis statt 403; die Absage begründet der Antrag selbst.
+  def swap_check
+    team = Team.find(params[:team_id])
+    return render json: {} unless GfLicenseRequest.enabled? && club_side?(team)
+
+    player = Player.find(params[:id])
+    license = player.license_by_id(params[:license_id])
+    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    return render json: {} if license.nil? || flow.swap_blocked_reason(license, team.main_round_team)
+
+    render json: { person_email_on_file: flow.planned_person_email(*swap_teams(player, license), nil).present? }
+  end
+
   # POST user/gf_license_requests/swap { player_id, license_id, team_id,
   #   gf_person_email, gf_person_consent_form }
   # Die Zustimmung der Person braucht eine Adresse oder das Formular (#1087).

@@ -120,6 +120,43 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_nil person(GfLicenseRequest.sole).email
   end
 
+  test 'Tausch: Vorabfrage sagt, ob eine Adresse hinterlegt ist, ohne sie zu nennen' do
+    player = member
+    pair = pair_for(player)
+    check = lambda do |user, team = @team_b|
+      login_as(user)
+      get "/api/v2/user/players/#{player.id}/gf_swap_check", params: { license_id: pair.zweit_license_id, team_id: team.id }
+      assert_response :success
+      response.parsed_body
+    end
+    assert_equal({ 'person_email_on_file' => true }, check.call(@vm_b))
+    assert_equal({}, check.call(@vm_b, @team_a), 'fremde Mannschaft')
+    assert_equal({}, check.call(@sbk), 'den Antrag stellt der Verein')
+
+    player.reload.update_columns(email: 'verein-a@example.org')
+    assert_equal({ 'person_email_on_file' => false }, check.call(@vm_b), 'Kontaktadresse eines Vereins zählt nicht')
+    player.update_columns(email: nil)
+    assert_equal({ 'person_email_on_file' => false }, check.call(@vm_b))
+
+    Setting.current.update!(gf_license_requests_enabled: false)
+    Setting.flush_current_cache
+    assert_equal({}, check.call(@vm_b))
+  end
+
+  test 'Tausch kurz nach Mitternacht: Antragsdatum nach deutscher Zeit' do
+    player = member
+    pair = pair_for(player)
+    travel_to(Time.utc(2026, 1, 1, 23, 14))
+    request_swap(player, pair, gf_person_email: 'person@example.org')
+    assert_response :success, response.body
+    request = GfLicenseRequest.swaps.sole
+    request.consents.order(:id).each do |c|
+      refusal = GfLicenseRequestFlow.new(player.reload, user: @admin, ph: { admin: [0] }).decide_consent!(c.reload, true)
+      assert_nil refusal
+    end
+    assert_equal '2026-01-02', pair.reload.events.find_by(kind: 'swap').data['requested_on']
+  end
+
   test 'Tausch: Adresse Pflicht, angegebene Adresse oder Formular' do
     player = member
     pair = pair_for(player)
