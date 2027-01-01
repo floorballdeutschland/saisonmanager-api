@@ -960,6 +960,19 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     GfLicenseRequest.swaps.open.sole
   end
 
+  test 'Team-Lizenzwesen kennzeichnet den offenen Tauschantrag auch beim anderen Verein' do
+    player = legacy_pair_player
+    flag = lambda do
+      login_as(@vm_a)
+      get "/api/v2/user/team/#{@team_a.id}/licenses"
+      response.parsed_body['current_requests'].find { |p| p['id'] == player.id }['gf_swap_requested']
+    end
+    request = request_swap(player)
+    assert_equal true, flag.call
+    request.close!('withdrawn')
+    assert_equal false, flag.call
+  end
+
   test 'offener Tauschantrag endet, wenn die Kombination korrigiert oder gelöst wird' do
     player = legacy_pair_player
     request = request_swap(player)

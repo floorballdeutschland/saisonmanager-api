@@ -352,6 +352,52 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_equal 'given', consent.reload.status
   end
 
+  test 'Tausch: Formular bestätigen und zugleich zustimmen, die andere SBK entscheidet selbst' do
+    player = member
+    request_swap(player, pair_for(player), gf_person_consent_form: true)
+    swap = GfLicenseRequest.swaps.sole
+    consent = person(swap)
+    upload(consent, signer_name: 'Kim Muster')
+    clubs = swap.consents.select { |c| %w[home_club other_club].include?(c.party) }
+    login_as(@sbk2)
+    if clubs.any?
+      assert_equal false, listed(path: 'admin')['may_accept_with_swap'], 'ein Verein fehlt noch'
+      post "/api/v2/admin/gf_license_consents/#{consent.id}/review_form",
+           params: { accept: true, with_swap: true, document_uploaded_at: consent.reload.document_version }, as: :json
+      refused(/neu laden/)
+      assert_equal %w[pending pending], consent.reload.values_at(:status, :document_status)
+      clubs.each { |c| c.decide!(true) }
+    end
+    assert listed(path: 'admin')['may_accept_with_swap']
+
+    clear_enqueued_jobs
+    post "/api/v2/admin/gf_license_consents/#{consent.id}/review_form",
+         params: { accept: true, with_swap: true, document_uploaded_at: consent.reload.document_version }, as: :json
+    assert_response :success, response.body
+    assert_equal 'given', consent.reload.status
+    sbks = swap.consents.reload.select { |c| c.party == 'game_operation' }.to_h { |c| [c.game_operation_id, c.status] }
+    assert_equal %w[given pending], sbks.values.sort
+    assert_equal 'given', sbks[GfConsentForm.authority(swap).id]
+    assert_equal 1, mails_to(:sbk_consent).size, 'nur die andere SBK wird noch gefragt'
+    assert_equal 'pending_consents', swap.reload.status
+  end
+
+  test 'Ablehnung über den Link: Lizenzanzeige nennt Erziehungsberechtigte bzw. Person' do
+    { minor => /Erziehungsberechtigten/, member => /Person selbst/ }.each do |player, label|
+      request = pending_request(player, gf_person_email: 'neu@example.org')
+      decide(person(request), 'reject', reason: 'privat')
+      assert_response :success
+      status = player.reload.current_license_status(player.license_by_id(request.license_id))
+      assert_equal License::DENIED, status['license_status_id']
+      assert_match label, status[:created_by_name]
+      login_as(@vm_b)
+      get "/api/v2/user/team/#{@team_b.id}/licenses"
+      row = response.parsed_body['current_requests'].find { |p| p['id'] == player.id }
+      assert_match label, row.dig('current_status', 'created_by_name')
+      assert_no_match(/privat/, row.to_json)
+    end
+  end
+
   test 'Tausch zwischen gleichen Ligaklassen: FD bestätigt und sieht den Antrag dafür' do
     @vl.update_columns(league_class_id: 'rl')
     fd = create(:game_operation, national: true)
@@ -490,6 +536,8 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     refused(/Formular gewählt/)
     get '/api/v2/admin/gf_license_requests'
     assert_equal false, response.parsed_body.sole['consents'].find { |c| c['party'] == 'person' }['may_resend']
+    sbk = response.parsed_body.sole['consents'].select { |c| c['party'] == 'game_operation' }
+    assert_equal [false], sbk.pluck('may_resend').uniq, 'SBK erst nach Person und Vereinen'
     assert_nil consent.reload.email
   end
 

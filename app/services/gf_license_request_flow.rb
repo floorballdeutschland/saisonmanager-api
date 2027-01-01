@@ -227,7 +227,9 @@ class GfLicenseRequestFlow
   #
   # `signer`: Angaben der Sorgeberechtigten auf der Link-Seite (GfConsentSigner,
   # #1087). Leben sie getrennt, entsteht dabei die zweite Zustimmung.
-  def decide_consent!(consent, given, via: 'sm', reason: nil, free: false, signer: nil)
+  # `notify: false`, wenn in derselben Transaktion gleich die nächste
+  # Zustimmung folgt (GfConsentForm#accept!): Die Mails gehen dann einmal raus.
+  def decide_consent!(consent, given, via: 'sm', reason: nil, free: false, signer: nil, notify: true)
     request = consent.gf_license_request
     error = nil
     ActiveRecord::Base.transaction(requires_new: true) do
@@ -246,27 +248,28 @@ class GfLicenseRequestFlow
         request.refresh_status!
         error = execute_swap!(request) if request.swap? && request.status == 'ready'
       else
-        refuse!(request, closing_reason(consent, reason), free:)
+        refuse!(request, closing_reason(consent, reason), free:, actor: (link_actor if via == 'link'))
       end
       raise ActiveRecord::Rollback if error
     end
     return error if error
 
-    GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.after_consent(request.reload) }
+    GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.after_consent(request.reload) } if notify
     nil
   end
 
   # Antrag beenden; beim Zweitlizenz-Antrag wird die neue Lizenz abgelehnt,
   # kostenpflichtig wie jede Ablehnung, kostenfrei nur mit `free`. Unter Sperre
   # und nur, solange der Antrag offen ist (sonst false): Erteilt die SBK
-  # gleichzeitig, bleibt es bei der Erteilung.
-  def refuse!(request, reason, free: false)
+  # gleichzeitig, bleibt es bei der Erteilung. `actor`: wer über den Link
+  # abgelehnt hat (License::CONSENT_ACTORS), dort gibt es kein Konto.
+  def refuse!(request, reason, free: false, actor: nil)
     player.lock!
     request.lock!
     return false unless request.open?
 
     request.close!('rejected', by: user&.id, reason:)
-    end_second_license!(request, reason, free:) if request.second_license?
+    end_second_license!(request, reason, free:, actor:) if request.second_license?
     true
   end
 
@@ -485,7 +488,12 @@ class GfLicenseRequestFlow
                      .where(updated_at: last.created_at..).exists?)
   end
 
-  def end_second_license!(request, reason, free: false)
+  # Ohne Hinweis, ob es die erste oder zweite sorgeberechtigte Person war.
+  def link_actor
+    minor? ? 'guardian' : 'person'
+  end
+
+  def end_second_license!(request, reason, free: false, actor: nil)
     player.lock!
     license = player.license_by_id(request.license_id)
     return unless license
@@ -494,6 +502,7 @@ class GfLicenseRequestFlow
     if player.gf_base_status(license) == License::REQUESTED
       entry = { 'license_status_id' => License::DENIED, 'created_by' => user&.id, 'created_at' => Time.current.iso8601,
                 'reason' => "Zweitlizenz-Antrag: #{reason}" }
+      entry[License::CONSENT_ACTOR_KEY] = actor if actor
       entry[License::FREE_REJECTION_KEY] = true if free && License.free_rejectable?(license)
       waive_unsent_express!(request, license, entry)
       (license['history'] ||= []) << entry

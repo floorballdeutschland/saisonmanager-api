@@ -93,6 +93,14 @@ class License < ApplicationRecord
   # History stehen. Bestandsdaten in JSONB, der Wert bleibt deshalb fest.
   FREE_REJECTION_KEY = 'free_rejection'.freeze
 
+  # Ablehnung über den Link an die Person (#1087): Es gibt kein Konto, deshalb
+  # steht am Eintrag, wer entschieden hat, und die Anzeige nennt ihn.
+  CONSENT_ACTOR_KEY = 'consent_actor'.freeze
+  CONSENT_ACTORS = {
+    'person' => 'Zustimmung von der Person selbst abgelehnt',
+    'guardian' => 'Zustimmung von den Erziehungsberechtigten abgelehnt'
+  }.freeze
+
   # Zielstatus, die PlayersController#handle_license_request setzen kann. Alles
   # andere lehnt der Endpunkt ab, statt still nichts zu tun.
   #
@@ -295,6 +303,10 @@ class License < ApplicationRecord
     else
       'Es lassen sich nur Lizenzen der laufenden Saison zurücksetzen.'
     end
+  end
+
+  def self.consent_actor_label(entry)
+    CONSENT_ACTORS[entry[CONSENT_ACTOR_KEY]]
   end
 
   # Laesst sich dieser Antrag kostenfrei ablehnen? Bewusst eng: nur die
