@@ -110,9 +110,11 @@ class GfLicenseConsent < ApplicationRecord
   # sieht den Antrag, wer beteiligt ist. An der Lizenz (GfRoleAssignment) weder
   # Namen noch Grund der Person noch ein Hinweis auf getrennte Eltern.
   # `with_custody`: Sorgerechts-Angabe nur für den Kreis, der das Formular sieht.
+  # Für alle anderen auch kein Hinweis auf eine zweite sorgeberechtigte Person;
+  # die Einträge fasst GfLicenseRequest#neutral_consents zusammen.
   def as_summary_json(with_recipients: false, with_signers: false, with_custody: false)
-    json = { id:, party: (with_signers || !person? ? party : 'person'),
-             label: with_signers ? label : neutral_label, club_id:, game_operation_id:, status:, effective_status:,
+    json = { id:, party: (with_custody || !person? ? party : 'person'),
+             label: with_custody ? label : neutral_label, club_id:, game_operation_id:, status:, effective_status:,
              status_label: STATUS_LABELS[effective_status], via:, decided_at: decided_at&.iso8601,
              reason: (reason if with_signers || !person?), email_present: email.present?, document: document.attached?,
              last_sent_at: last_sent_at&.iso8601, document_status: }
@@ -123,7 +125,8 @@ class GfLicenseConsent < ApplicationRecord
   # Wer unterschrieben hat (#1087). `document_uploaded_at` nennt zugleich die
   # Fassung des Formulars, auf die sich eine Bestätigung bezieht.
   def signer_json(with_custody)
-    json = { signer_name:, second_signer_name:, signed_by_guardian: custody.present? || party == 'second_guardian',
+    json = { signer_name: (signer_name if with_custody || party != 'second_guardian'),
+             second_signer_name: (second_signer_name if with_custody), signed_by_guardian: custody.present? || party == 'second_guardian',
              document_uploaded_at: document_version,
              # Welche SBK das hochgeladene Formular bestätigt (Staging-Test 01.01.2027).
              form_reviewer: (GfConsentForm.authority(gf_license_request)&.name if document_pending?) }
