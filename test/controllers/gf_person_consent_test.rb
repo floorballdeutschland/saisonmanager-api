@@ -630,4 +630,19 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_match(/zurückgewiesen/, rejected.subject)
     assert_match(/Unterschrift fehlt/, body.call(rejected))
   end
+
+  test 'jede Mail zum Antrag nennt die Antragsnummer' do
+    request = pending_request(member, gf_person_consent_form: true)
+    consent = person(request)
+    consent.update!(email: 'person@example.org')
+    to = 'sbk@example.org'
+    mails = { person: GfLicenseRequestMailer.person_consent(consent), club: GfLicenseRequestMailer.club_consent(consent, [to]),
+              sbk: GfLicenseRequestMailer.sbk_consent(consent, to),
+              ready: GfLicenseRequestMailer.ready_for_decision(request, to),
+              closed: GfLicenseRequestMailer.request_closed(request, [to]) }
+    mails.each do |name, mail|
+      body = (mail.html_part || mail).body.decoded.force_encoding('UTF-8')
+      assert_includes body, "Antragsnummer: #{request.number}", name
+    end
+  end
 end

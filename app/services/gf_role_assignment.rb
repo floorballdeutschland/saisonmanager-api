@@ -228,7 +228,8 @@ class GfRoleAssignment
 
     role = request.role_for(license_id(license))
     { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
-      gf_request: request.as_summary_json.slice(:id, :kind, :status, :status_label, :requested_role, :consents),
+      gf_request: request.as_summary_json
+                         .slice(:id, :number, :kind, :status, :status_label, :requested_role, :consents),
       # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent und
       # nur die neue Lizenz des Antrags (Review 23.12.2026).
       gf_free_rejection_allowed: if request.license_id.to_s == license_id(license).to_s

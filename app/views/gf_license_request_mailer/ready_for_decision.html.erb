@@ -8,6 +8,7 @@
 <ul>
   <li>Neue Lizenz als <%= @request.requested_role == 'erstlizenz' ? 'Erstlizenz' : 'Zweitlizenz' %>: <%= @request.team&.name %> (<%= @request.team&.league&.name %>)</li>
   <li>Bestehende Lizenz: <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
+  <li>Antragsnummer: <%= @request.number %></li>
 </ul>
 
 <p>Erteilen oder ablehnen könnt ihr die Lizenz in der Lizenzverwaltung der Liga:</p>

@@ -5,6 +5,8 @@
   (<%= @request.team&.name %> / <%= @request.existing_team&.name %>) ist beendet: <strong><%= @status_label %></strong>.
 </p>
 
+<p>Antragsnummer: <%= @request.number %></p>
+
 <% if @request.decision_reason.present? %>
   <p>Grund: <%= @request.decision_reason %></p>
 <% end %>
