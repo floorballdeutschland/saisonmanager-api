@@ -9,7 +9,7 @@ class StagingPseudonymizationTest < ActiveSupport::TestCase
     @player = create(:player, first_name: 'Anna', last_name: 'Müller', birthdate: '2010-05-17',
                               email: 'anna@web.de', public_last_name_hidden_reason: 'Az 12/26')
     @referee = create(:referee, vorname: 'Max', nachname: 'Schmidt', geburtsdatum: Date.new(1990, 3, 4),
-                                email: 'max@gmx.de', strasse: 'Echtweg', hausnummer: '5', plz: '10115', ort: 'Berlin',
+                                email: 'max@gmx.de', strasse: 'Echtweg', hausnummer: '5a', plz: '10115', ort: 'Berlin',
                                 telefonnummer: '0151 1234567')
     @game = create(:game,
                    players: { 'home' => [{ 'player_id' => @player.id, 'player_firstname' => 'Anna',
@@ -60,7 +60,8 @@ class StagingPseudonymizationTest < ActiveSupport::TestCase
     assert_equal @p.last_name('Schmidt'), @referee.nachname
     assert_equal 1990, @referee.geburtsdatum.year
     assert_equal 'Musterstraße', @referee.strasse
-    assert_not_equal '5', @referee.hausnummer
+    # '5a', weil die Ersatznummer aus der ID kommt und zufällig '5' sein kann.
+    assert_match(/\A\d+\z/, @referee.hausnummer)
     assert_equal %w[10115 Berlin], [@referee.plz, @referee.ort]
     assert_not_includes @referee.telefonnummer, '1234567'
   end
