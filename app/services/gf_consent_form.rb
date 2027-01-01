@@ -32,11 +32,28 @@ class GfConsentForm
     @ph = ph
   end
 
-  # Bestätigen: Erst jetzt gilt die Zustimmung. Absagetext oder nil.
-  def accept!
+  # Beim Tausch kann die bestätigende SBK im selben Schritt für ihren
+  # Spielbetrieb zustimmen, wenn sonst nur noch SBKs fehlen: deren Zustimmung
+  # oder nil (Staging-Test 01.01.2027). Nur die der zuständigen SBK, auch bei
+  # Admin und FD; die andere SBK entscheidet selbst.
+  def self.own_swap_consent(consent, request)
+    return nil unless request.swap?
+    return nil unless request.consents.all? { |c| c.party == 'game_operation' || c.id == consent.id || c.status == 'given' }
+
+    go_id = authority(request)&.id
+    request.consents.find { |c| c.party == 'game_operation' && c.status == 'pending' && c.game_operation_id == go_id }
+  end
+
+  # Bestätigen: Erst jetzt gilt die Zustimmung. `with_swap` stimmt zugleich dem
+  # Tausch zu; beides gilt ganz oder gar nicht. Absagetext oder nil.
+  def accept!(with_swap: false)
     with_current_form do
       @consent.assign_attributes(document_status: 'accepted', **reviewed)
-      GfLicenseRequestFlow.new(@request.player, user: @user, ph: @ph).decide_consent!(@consent, true, via: 'upload')
+      own = self.class.own_swap_consent(@consent, @request) if with_swap
+      next CHANGED if with_swap && own.nil?
+
+      flow = GfLicenseRequestFlow.new(@request.player, user: @user, ph: @ph)
+      flow.decide_consent!(@consent, true, via: 'upload', notify: own.nil?) || (own && flow.decide_consent!(own, true))
     end
   end
 

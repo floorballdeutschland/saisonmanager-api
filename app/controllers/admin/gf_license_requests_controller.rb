@@ -45,7 +45,7 @@ module Admin
     end
 
     # POST admin/gf_license_consents/:id/review_form
-    #   { accept: true|false, reason, document_uploaded_at }
+    #   { accept: true|false, with_swap, reason, document_uploaded_at }
     # Hochgeladenes Formular bestätigen oder zurückweisen (#1087): die SBK, die
     # über den Antrag entscheidet, und der Admin.
     def review_form
@@ -55,7 +55,7 @@ module Admin
 
       form = GfConsentForm.new(consent, user: current_user, ph:, version: params[:document_uploaded_at])
       error = case params[:accept]
-              when true, 'true' then form.accept!
+              when true, 'true' then form.accept!(with_swap: params[:with_swap].to_s == 'true')
               when false, 'false' then form.reject!(params[:reason])
               else 'Bitte bestätigen oder zurückweisen.'
               end
@@ -187,6 +187,8 @@ module Admin
                                                     # Formular gewählt: Eine Adresse trägt nur Verein oder Admin nach.
                                                     (admin || !c.person? || c.email.present?),
                                         may_review_form: may_review_form?(c, request),
+                                        may_accept_with_swap: may_review_form?(c, request) &&
+                                                              GfConsentForm.own_swap_consent(c, request).present?,
                                         may_decide_club: may_decide_club?(c, request, admin)
                                       ).merge(form_flags(c))
           next consent unless admin
