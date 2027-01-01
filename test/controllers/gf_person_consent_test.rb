@@ -344,6 +344,7 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal 'sbk-zwei@example.org', mails_to(:form_review).sole[:args][3]['args'][1]
     login_as(@sbk)
+    assert_equal GfConsentForm.authority(consent.gf_license_request).name, listed(path: 'admin')['form_reviewer']
     review(consent, true)
     assert_response :forbidden, 'Verbandsliga ist die niedrigere Klasse'
     login_as(@sbk2)
@@ -380,6 +381,16 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_equal 'given', sbks[GfConsentForm.authority(swap).id]
     assert_equal 1, mails_to(:sbk_consent).size, 'nur die andere SBK wird noch gefragt'
     assert_equal 'pending_consents', swap.reload.status
+
+    login_as(@sbk)
+    post "/api/v2/admin/gf_license_consents/#{swap.consents.find { |c| c.status == 'pending' }.id}/decide",
+         params: { given: true }, as: :json
+    assert_response :success, response.body
+    assert_equal 'approved', swap.reload.status
+    login_as(@vm_b)
+    get "/api/v2/user/team/#{@team_b.id}/licenses"
+    row = response.parsed_body['current_requests'].find { |p| p['id'] == player.id }
+    assert_equal [true, false], row.values_at('gf_swap_used', 'gf_swap_requested')
   end
 
   test 'Ablehnung über den Link: Lizenzanzeige nennt Erziehungsberechtigte bzw. Person' do

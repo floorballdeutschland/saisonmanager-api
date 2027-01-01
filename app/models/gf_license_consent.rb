@@ -124,7 +124,9 @@ class GfLicenseConsent < ApplicationRecord
   # Fassung des Formulars, auf die sich eine Bestätigung bezieht.
   def signer_json(with_custody)
     json = { signer_name:, second_signer_name:, signed_by_guardian: custody.present? || party == 'second_guardian',
-             document_uploaded_at: document_version }
+             document_uploaded_at: document_version,
+             # Welche SBK das hochgeladene Formular bestätigt (Staging-Test 01.01.2027).
+             form_reviewer: (GfConsentForm.authority(gf_license_request)&.name if document_pending?) }
     with_custody ? json.merge(custody:) : json
   end
 
