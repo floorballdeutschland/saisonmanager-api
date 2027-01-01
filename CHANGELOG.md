@@ -43,6 +43,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Leben Sorgeberechtigte getrennt, ist das nur noch für den antragstellenden Verein, die SBKs und den Admin erkennbar. Profil und die übrigen Vereine sehen eine Zustimmung der Person.
   - Ohne hinterlegte SBK-Adresse gehen Anfragen zum Antrag an die SBK FD (`sbk@floorball.de`), statt auszubleiben.
   - Kann die SBK eine Ablehnung nicht widerrufen, weil es keinen Zweitlizenz-Antrag gibt, nennt die Meldung den Weg über Verein oder Admin.
+  - Der Kasten zum Tauschantrag zeigt wie beim Zweitlizenz-Antrag, ob eine Adresse der Person hinterlegt ist (`GET user/players/:id/gf_swap_check`).
+  - Das Antragsdatum am Tausch gilt nach deutscher Zeit; kurz nach Mitternacht stand dort der Vortag.
 
 ## [2.18.0] - 2026-12-31
 

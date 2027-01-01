@@ -236,6 +236,7 @@ Rails.application.routes.draw do
       post 'user/players/:id/request_license', to: 'players#request_license'
       # Zweitlizenz- und Tauschantrag im SM, Kontingent (#1063)
       get 'user/players/:id/gf_second_license_check', to: 'gf_license_requests#second_license_check'
+      get 'user/players/:id/gf_swap_check', to: 'gf_license_requests#swap_check'
       get 'user/gf_license_requests', to: 'gf_license_requests#index'
       post 'user/gf_license_requests/swap', to: 'gf_license_requests#create_swap'
       post 'user/gf_license_requests/:id/withdraw', to: 'gf_license_requests#withdraw'
