@@ -490,6 +490,8 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     refused(/Formular gewählt/)
     get '/api/v2/admin/gf_license_requests'
     assert_equal false, response.parsed_body.sole['consents'].find { |c| c['party'] == 'person' }['may_resend']
+    sbk = response.parsed_body.sole['consents'].select { |c| c['party'] == 'game_operation' }
+    assert_equal [false], sbk.pluck('may_resend').uniq, 'SBK erst nach Person und Vereinen'
     assert_nil consent.reload.email
   end
 

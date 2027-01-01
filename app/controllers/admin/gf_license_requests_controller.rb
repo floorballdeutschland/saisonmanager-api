@@ -182,6 +182,8 @@ module Admin
                                         may_decide: request.open? && c.status == 'pending' && c.party == 'game_operation' &&
                                                     go_permitted?(c.game_operation_id) && request.club_consents_complete?,
                                         may_resend: c.status == 'pending' && request.open? && resend_allowed && !c.document_pending? &&
+                                                    # Die SBK ist erst nach Person und Vereinen dran.
+                                                    (c.party != 'game_operation' || request.club_consents_complete?) &&
                                                     # Formular gewählt: Eine Adresse trägt nur Verein oder Admin nach.
                                                     (admin || !c.person? || c.email.present?),
                                         may_review_form: may_review_form?(c, request),
