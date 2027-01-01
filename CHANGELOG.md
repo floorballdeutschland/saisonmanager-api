@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.19.0] - 2027-01-12
+
 ### Neu
 
 - Zustimmung der Person im Zweitlizenz- und Tauschantrag (#1087), wirksam mit dem Schalter aus #1063. **Migration.**
@@ -23,6 +25,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Wird die Person volljährig, bevor die Eltern über den Link entschieden haben, gilt der Link nicht mehr; der Verein sendet die Anfrage an die eigene Adresse der Person.
   - Bestätigen und Zurückweisen gelten nur für das Formular, das die SBK vor sich hatte (`document_uploaded_at`).
   - `rake gf:purge_consent_documents` löscht Formulare und Namen beendeter Anträge am 31.07. der Saison, in der die Person 18 wird, sonst am 31.07. der Saison des Antrags. Probelauf ist der Standard, `APPLY=1` schreibt. **Cron einrichten.**
+- Antragsnummer für Zweitlizenz- und Tauschanträge (#1087): eine fortlaufende Zählung (`ZLA-0042`) ohne Saison und Art, in der Antragsliste, an der Lizenz, auf dem Formular und in allen Mails zum Antrag.
+- Tausch: Die zuständige SBK kann das Formular bestätigen und dem Tausch im selben Schritt zustimmen, wenn sonst nur noch SBKs fehlen (#1063).
+- Ein offener Tauschantrag ist im Team-Lizenzwesen an beiden Lizenzen gekennzeichnet; ein schon genutzter Tausch der Saison wird gemeldet (#1063).
+- Antragsliste nennt die SBK, deren Bestätigung für ein hochgeladenes Formular noch fehlt (#1063).
 
 ### Behoben
 
@@ -33,6 +39,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Nach Tausch oder Korrektur und anschließendem Transfer lässt sich die Lizenz wieder erteilen. Bisher galt die Rolle aus dem längst erledigten Antrag weiter und die Erteilung wurde abgelehnt, auch für den Admin.
   - Kontingent: Ob schon eine Kombination besteht, wird je Person geprüft.
   - Erneut beantragen ohne früheren Zweitlizenz-Antrag verlangt die Rolle (`gf_requested_role`), statt still „Zweitlizenz“ anzunehmen (#1077). `GET user/players/:id/gf_second_license_check` meldet mit `license_id` dafür `role_required`.
+  - „Erneut senden“ an die SBK erst, wenn Person und Vereine zugestimmt haben.
 
 ## [2.18.0] - 2026-12-31
 
