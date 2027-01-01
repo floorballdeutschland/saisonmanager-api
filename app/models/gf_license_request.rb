@@ -80,6 +80,13 @@ class GfLicenseRequest < ApplicationRecord
                    .order(created_at: :desc).first
   end
 
+  # Antragsnummer für Formular, Liste und Mails: „ZLA-0042“ (Zweitlizenz-
+  # Anträge). Eine Zählung für beide Arten und alle Saisons, die Zahl ist die
+  # ID. Vier Stellen sind die Mindestlänge, nach 9999 folgt ZLA-10000.
+  def number
+    "ZLA-#{id.to_s.rjust(4, '0')}"
+  end
+
   def second_license?
     kind == 'second_license'
   end
@@ -176,7 +183,7 @@ class GfLicenseRequest < ApplicationRecord
 
   def as_summary_json
     {
-      id:, kind:, status:, status_label: STATUS_LABELS[status], open: open?, player_id:, season_id: season_id.to_s,
+      id:, number:, kind:, status:, status_label: STATUS_LABELS[status], open: open?, player_id:, season_id: season_id.to_s,
       female:,
       player_name: [player&.first_name, player&.last_name].compact.join(' '),
       # league_id: Liga der neuen Lizenz, für den Weg in die Lizenzverwaltung (Fund 15).
