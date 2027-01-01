@@ -144,7 +144,7 @@ module GfSecondLicenseRequests
     return reasons.join(' ') if reasons.any?
 
     role = gf_reopened_role(player, lid)
-    return GF_REOPEN_ROLE_REFUSAL unless role
+    return by_club ? GF_REOPEN_ROLE_REFUSAL : GF_REOPEN_ROLE_REFUSAL_SBK unless role
 
     address = by_club && gf_person_email_refusal(flow, team, player.gf_team_of(existing), license['guardian_email'])
     return address if address
@@ -210,6 +210,13 @@ module GfSecondLicenseRequests
 
   GF_REOPEN_ROLE_REFUSAL = 'Die Person hat im Wettbewerb bereits eine Ligalizenz. Beim erneuten Beantragen legt ' \
                            'der Verein fest, ob die Lizenz Erst- oder Zweitlizenz sein soll.'.freeze
+
+  # Die SBK hat dafür keine Auswahl: etwa eine Ablehnung aus der Zeit vor dem
+  # Einschalten, die sie widerrufen will.
+  GF_REOPEN_ROLE_REFUSAL_SBK = 'Die Person hat im Wettbewerb bereits eine Ligalizenz, und zu dieser Lizenz gibt es ' \
+                               'keinen Zweitlizenz-Antrag. Bitte den Verein, sie erneut zu beantragen und dabei ' \
+                               'Erst- oder Zweitlizenz zu wählen. War die Ablehnung ein Versehen, kann auch der ' \
+                               'Admin sie widerrufen.'.freeze
 
   # Reaktivierung nach Transfer (Festlegung 23.12.2026): dieselbe Kombination,
   # keine neuen Zustimmungen, aber die Frist für Zweitlizenzen (§ 6.5),

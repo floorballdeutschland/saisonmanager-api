@@ -73,8 +73,6 @@ class GfLicenseRequestNotifier
     return unless request.second_license? && request.status == 'ready' && !request.data['ready_notified']
 
     recipient = decision_sbk_email(request)
-    return if recipient.blank?
-
     express_league = request.data['express_notified'] && League.find_by(id: request.data['express_league_id'])
     unless express_league&.state_association&.effective_sbk_email == recipient
       GfLicenseRequestMailer.ready_for_decision(request, recipient).deliver_later
@@ -82,9 +80,11 @@ class GfLicenseRequestNotifier
     request.update_columns(data: request.data.merge('ready_notified' => true))
   end
 
-  # SBK des Spielbetriebs der neuen Lizenz (Liga der Hauptrunde).
+  # SBK des Spielbetriebs der neuen Lizenz (Liga der Hauptrunde). Ohne
+  # hinterlegte Adresse geht es wie überall an die SBK FD, sonst läge der Antrag
+  # unbemerkt.
   def self.decision_sbk_email(request)
-    request.team&.main_round_league&.state_association&.effective_sbk_email.presence
+    StateAssociation.sbk_email_for(request.team&.main_round_league&.state_association)
   end
 
   # Abschluss an den antragstellenden Verein; bei Erteilung bzw. Tausch an alle
@@ -125,8 +125,7 @@ class GfLicenseRequestNotifier
       GfLicenseRequestMailer.club_consent(consent, recipients).deliver_later
       consent.mark_sent!(recipients)
     when 'game_operation'
-      recipient = to.presence || consent.game_operation&.state_association&.effective_sbk_email
-      return false if recipient.blank?
+      recipient = to.presence || StateAssociation.sbk_email_for(consent.game_operation&.state_association)
 
       GfLicenseRequestMailer.sbk_consent(consent, recipient).deliver_later
       consent.mark_sent!(recipient)
@@ -146,8 +145,8 @@ class GfLicenseRequestNotifier
 
   # Hochgeladenes Formular (#1087): an die SBK, die es bestätigt ...
   def self.form_review(consent)
-    recipient = GfConsentForm.authority(consent.gf_license_request)&.state_association&.effective_sbk_email.presence
-    GfLicenseRequestMailer.form_review(consent, recipient).deliver_later if recipient
+    recipient = StateAssociation.sbk_email_for(GfConsentForm.authority(consent.gf_license_request)&.state_association)
+    GfLicenseRequestMailer.form_review(consent, recipient).deliver_later
   end
 
   # ... und zurück an den antragstellenden Verein, wenn sie es zurückweist.
@@ -165,8 +164,6 @@ class GfLicenseRequestNotifier
     request.consents.select { |c| c.party == 'game_operation' && c.status == 'pending' }.each do |consent|
       next if asked.include?(consent.id)
 
-      # Nur, wenn wirklich gesendet: Ohne SBK-Adresse fragt ein späteres
-      # Ereignis erneut.
       asked << consent.id if ask(consent)
     end
     request.update_columns(data: request.data.merge('sbk_asked' => asked))

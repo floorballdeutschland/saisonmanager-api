@@ -40,6 +40,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Kontingent: Ob schon eine Kombination besteht, wird je Person geprüft.
   - Erneut beantragen ohne früheren Zweitlizenz-Antrag verlangt die Rolle (`gf_requested_role`), statt still „Zweitlizenz“ anzunehmen (#1077). `GET user/players/:id/gf_second_license_check` meldet mit `license_id` dafür `role_required`.
   - „Erneut senden“ an die SBK erst, wenn Person und Vereine zugestimmt haben.
+  - Leben Sorgeberechtigte getrennt, ist das nur noch für den antragstellenden Verein, die SBKs und den Admin erkennbar. Profil und die übrigen Vereine sehen eine Zustimmung der Person.
+  - Ohne hinterlegte SBK-Adresse gehen Anfragen zum Antrag an die SBK FD (`sbk@floorball.de`), statt auszubleiben.
+  - Kann die SBK eine Ablehnung nicht widerrufen, weil es keinen Zweitlizenz-Antrag gibt, nennt die Meldung den Weg über Verein oder Admin.
 
 ## [2.18.0] - 2026-12-31
 

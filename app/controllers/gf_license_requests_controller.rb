@@ -334,9 +334,11 @@ class GfLicenseRequestsController < ApplicationController
 
   # Zustimmen/Ablehnen nur, solange der Antrag offen ist (Fund 14).
   def request_json(request)
+    with_custody = request.consents.select(&:person?).all? { |c| document_viewer?(c) }
+    consents = with_custody ? request.consents.sort_by(&:id) : request.neutral_consents
     request.as_summary_json.merge(club_request_flags(request)).merge(
-      consents: request.consents.sort_by(&:id).map do |c|
-        c.as_summary_json(with_signers: true, with_custody: document_viewer?(c)).merge(
+      consents: consents.map do |c|
+        c.as_summary_json(with_signers: true, with_custody:).merge(
           may_decide: request.open? && c.status == 'pending' && %w[home_club other_club].include?(c.party) &&
                       club_consent_allowed?(c)
         ).merge(club_consent_flags(c, request))
