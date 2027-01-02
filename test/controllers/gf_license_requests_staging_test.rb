@@ -734,7 +734,7 @@ class GfLicenseRequestsStagingTest < ActionDispatch::IntegrationTest
   test 'Fund 13: Fristtext nennt § 6.5 nur einmal' do
     player = member
     travel_to(Time.zone.local(2026, 3, 2, 12)) do
-      text = GfLicenseRequestFlow.new(player, user: @vm_b, ph: {}).deadline_reason(18)
+      text = GfLicenseRequestFlow.new(player, user: @vm_b, ph: {}).deadline_reason(18, team: @team_b)
       assert_equal 1, text.scan('§ 6.5').size
       assert_match(/abgelaufen \(§ 6\.5 LZO\)\.\z/, text)
     end

@@ -223,7 +223,7 @@ module Admin
                      coach_assignment_enabled course_club_confirmation_required
                      report_form_email_enabled requested_license_playable
                      team_info_editable_during_season
-                     license_deadline license_request_cutoff express_request_cutoff
+                     license_deadline second_license_deadline license_request_cutoff express_request_cutoff
                      gf_quota_limit gf_quota_top_limit gf_quota_u19_not_counted gf_quota_u19_second_allowed
                      logo banner_link_url] + [{ gf_quota_top_classes: [] }]
       # Den übergeordneten Verband darf nur die Bundesebene (um-)hängen, und zwar

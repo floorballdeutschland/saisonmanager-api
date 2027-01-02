@@ -34,6 +34,7 @@ class StateAssociationInheritedSettingsTest < ActiveSupport::TestCase
                      requested_license_playable: true,
                      course_club_confirmation_required: true,
                      license_deadline: '03-31',
+                     second_license_deadline: '01-15',
                      license_request_cutoff: '3-23:59',
                      express_request_cutoff: '5-12:00',
                      gf_quota_limit: 5, gf_quota_top_limit: 1, gf_quota_top_classes: %w[1fbl])
