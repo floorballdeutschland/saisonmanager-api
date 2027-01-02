@@ -12,6 +12,12 @@
 # oben, entschieden von den SBKs beider Spielbetriebe. Liegen alle vor, wird
 # getauscht.
 #
+# Der Zweitlizenz-Antrag klärt nur, ob die Lizenz zulässig ist; kostenpflichtig
+# ist allein der Lizenzantrag (Festlegung 02.01.2027). Wird der
+# Zweitlizenz-Antrag abgelehnt, bleibt die Lizenz deshalb `beantragt` und
+# gesperrt (#awaiting_correction?): Der Verein stellt einen korrigierten Antrag
+# (GfSecondLicenseCorrection) oder zieht die Lizenz zurück.
+#
 # Status: offen sind `pending_consents` (es fehlen Zustimmungen) und `ready`
 # (alle da, die Lizenz wartet auf die SBK). Danach `approved` (Lizenz erteilt
 # bzw. getauscht), `rejected`, `withdrawn` oder `converted` (die
@@ -25,8 +31,9 @@ class GfLicenseRequest < ApplicationRecord
     'approved' => 'erteilt', 'rejected' => 'abgelehnt',
     'withdrawn' => 'zurückgezogen', 'converted' => 'normaler Lizenzantrag'
   }.freeze
-  # Markierung an der Lizenz, solange der Zweitlizenz-Antrag offen ist: nicht
-  # spielberechtigt, auch wenn der Verband beantragte Lizenzen zulässt.
+  # Markierung an der Lizenz, solange der Zweitlizenz-Antrag offen oder nach
+  # einer Ablehnung nicht ersetzt ist: nicht spielberechtigt, auch wenn der
+  # Verband beantragte Lizenzen zulässt.
   LICENSE_KEY = 'gf_request_id'.freeze
 
   belongs_to :player
@@ -62,14 +69,14 @@ class GfLicenseRequest < ApplicationRecord
   end
 
   # Beim Saisonwechsel nach vorn enden offene Anträge der alten Saison
-  # (Festlegung 23.12.2026): abgelehnt, die neue Lizenz eines
-  # Zweitlizenz-Antrags kostenpflichtig wie jede Ablehnung. Gibt die
+  # (Festlegung 23.12.2026): abgelehnt, hier samt der neuen Lizenz eines
+  # Zweitlizenz-Antrags, denn korrigieren lässt sich nichts mehr. Gibt die
   # geschlossenen Anträge zurück; die Mails verschickt der Aufrufer nach dem
   # Commit.
   def self.close_season_end!(to_season_id, user:)
     open_before(to_season_id).each do |request|
       GfLicenseRequestFlow.new(request.player, user:, ph: {})
-                          .refuse!(request, SEASON_END_REASON)
+                          .refuse!(request, SEASON_END_REASON, end_license: true)
     end
   end
 
@@ -78,6 +85,30 @@ class GfLicenseRequest < ApplicationRecord
     second_licenses.where(player_id:, status: OPEN_STATUSES + ['approved'])
                    .where('license_id = :id OR existing_license_id = :id', id: license_id.to_s)
                    .order(created_at: :desc).first
+  end
+
+  # Abgelehnter Zweitlizenz-Antrag, der die Lizenz `license` der Person noch
+  # sperrt (Markierung an der Lizenz), oder nil.
+  def self.refused_for(player_id, license)
+    marker = license.is_a?(Hash) && license[LICENSE_KEY].presence
+    return nil unless marker && player_id
+
+    second_licenses.find_by(id: marker, player_id:, status: 'rejected')
+  end
+
+  # Abgelehnt, der Lizenzantrag steht aber noch: Der Verein kann korrigieren
+  # oder die Lizenz zurückziehen.
+  def awaiting_correction?
+    return false unless second_license? && status == 'rejected'
+
+    license = player&.license_by_id(license_id)
+    license.present? && license[LICENSE_KEY].to_s == id.to_s && player.gf_base_status(license) == License::REQUESTED
+  end
+
+  # Die SBK weiß schon von der Expresslizenz, auch aus einem ersetzten Antrag:
+  # Der Zuschlag entfällt dann beim Ende der Lizenz nicht mehr.
+  def express_announced?
+    data['express_notified'].present? || data['express_notified_before'].present?
   end
 
   # Antragsnummer für Formular, Liste und Mails: „ZLA-0042“ (Zweitlizenz-
@@ -183,7 +214,8 @@ class GfLicenseRequest < ApplicationRecord
 
   def as_summary_json
     {
-      id:, number:, kind:, status:, status_label: STATUS_LABELS[status], open: open?, player_id:, season_id: season_id.to_s,
+      id:, number:, kind:, status:, status_label: STATUS_LABELS[status], open: open?,
+      awaiting_correction: awaiting_correction?, player_id:, season_id: season_id.to_s,
       female:,
       player_name: [player&.first_name, player&.last_name].compact.join(' '),
       # league_id: Liga der neuen Lizenz, für den Weg in die Lizenzverwaltung (Fund 15).

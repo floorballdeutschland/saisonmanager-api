@@ -430,18 +430,21 @@ class GfPersonConsentTest < ActionDispatch::IntegrationTest
     assert_equal [true, false], row.values_at('gf_swap_used', 'gf_swap_requested')
   end
 
-  test 'Ablehnung über den Link: Lizenzanzeige nennt Erziehungsberechtigte bzw. Person' do
-    { minor => /Erziehungsberechtigten/, member => /Person selbst/ }.each do |player, label|
+  test 'Ablehnung über den Link: Lizenz bleibt beantragt, die Teamliste verlangt eine Korrektur' do
+    [minor, member].each do |player|
       request = pending_request(player, gf_person_email: 'neu@example.org')
-      decide(person(request), 'reject', reason: 'privat')
-      assert_response :success
-      status = player.reload.current_license_status(player.license_by_id(request.license_id))
-      assert_equal License::DENIED, status['license_status_id']
-      assert_match label, status[:created_by_name]
       login_as(@vm_b)
       get "/api/v2/user/team/#{@team_b.id}/licenses"
       row = response.parsed_body['current_requests'].find { |p| p['id'] == player.id }
-      assert_match label, row.dig('current_status', 'created_by_name')
+      assert_equal false, row['gf_awaiting_correction']
+      decide(person(request), 'reject', reason: 'privat')
+      assert_response :success
+      assert_equal 'rejected', request.reload.status
+      status = player.reload.current_license_status(player.license_by_id(request.license_id))
+      assert_equal License::REQUESTED, status['license_status_id']
+      get "/api/v2/user/team/#{@team_b.id}/licenses"
+      row = response.parsed_body['current_requests'].find { |p| p['id'] == player.id }
+      assert_equal true, row['gf_awaiting_correction']
       assert_no_match(/privat/, row.to_json)
     end
   end

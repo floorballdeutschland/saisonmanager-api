@@ -5,6 +5,8 @@
 #   - Endet die bestehende Lizenz, wird der Zweitlizenz-Antrag ein normaler
 #     Lizenzantrag mit seinem ursprünglichen Antragszeitpunkt; Rolle,
 #     Zustimmungen und Reservierung entfallen.
+#   - Ein abgelehnter Zweitlizenz-Antrag sperrt die Lizenz, bis sie entschieden
+#     ist oder die bestehende Lizenz endet; dann entfällt die Markierung.
 #   - Wechselt der Stammverein (Transfer) während des Antrags, verfällt dessen
 #     Zustimmung und wird beim neuen Stammverein neu eingeholt; ist der neue
 #     Stammverein ein antragstellender Verein, entfällt sie.
@@ -27,6 +29,7 @@ module PlayerGfLicenseRequests
   end
 
   def sync_gf_license_requests
+    release_refused_gf_licenses
     requests = GfLicenseRequest.second_licenses.where(player_id: id, status: GfLicenseRequest::OPEN_STATUSES + ['approved'])
     return true unless requests.exists?
 
@@ -35,6 +38,27 @@ module PlayerGfLicenseRequests
     self.licenses = Array(licenses).map { |l| l.is_a?(Hash) ? l.deep_stringify_keys : l }
     requests.each { |request| sync_gf_license_request(request) }
     true
+  end
+
+  # Lizenzen mit abgelehntem Zweitlizenz-Antrag: Ist die Lizenz entschieden oder
+  # endet die bestehende (dann ist sie ein normaler Lizenzantrag), entfällt die
+  # Markierung. Express wie beim offenen Antrag.
+  def release_refused_gf_licenses
+    Array(licenses).each do |license|
+      request = GfLicenseRequest.refused_for(id, license)
+      next unless request
+
+      terminal = PlayerGfRoles::TERMINAL_REASONS.keys
+      status = gf_base_status(license)
+      existing = license_by_id(request.existing_license_id)
+      next if status == License::REQUESTED && existing && terminal.exclude?(gf_base_status(existing))
+
+      waive_unsent_express_on_list(request, license) if terminal.include?(status)
+      license.delete(GfLicenseRequest::LICENSE_KEY)
+      next unless status == License::REQUESTED
+
+      GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.express_on_convert(request.reload) }
+    end
   end
 
   def sync_gf_license_request(request)
@@ -83,7 +107,7 @@ module PlayerGfLicenseRequests
   end
 
   def waive_unsent_express_on_list(request, license)
-    return unless license['express'].present? && !request.data['express_notified']
+    return unless license['express'].present? && !request.express_announced?
 
     license['express'] = false
     entry = Array(license['history']).select { |h| h.is_a?(Hash) }.max_by { |h| LicenseEffectiveStatus.sort_key(h) }

@@ -10,7 +10,8 @@ module GfRequestClubFlags
   private
 
   # Anträge der Saison `season_id` (genau diese, Fund 31), ohne Angabe der
-  # laufenden und kommender Saisons; ohne `all=true` nur offene.
+  # laufenden und kommender Saisons; ohne `all=true` nur offene und abgelehnte,
+  # deren Lizenz noch beantragt ist (dort muss der Verein handeln).
   def gf_requests_scope
     requests = GfLicenseRequest.includes(:consents, :player)
     requests = if params[:season_id].present?
@@ -18,14 +19,19 @@ module GfRequestClubFlags
                else
                  requests.where(season_id: Setting.current_season_id.to_i..)
                end
-    requests = requests.where(status: GfLicenseRequest::OPEN_STATUSES) unless params[:all] == 'true'
-    requests.order(created_at: :desc)
+    requests = requests.order(created_at: :desc)
+    return requests if params[:all] == 'true'
+
+    requests.where(status: GfLicenseRequest::OPEN_STATUSES + ['rejected'])
+            .select { |r| r.open? || r.awaiting_correction? }
   end
 
-  # Flags der Vereinsseite: am Antrag `may_withdraw`, je Zustimmung
+  # Flags der Vereinsseite: am Antrag `may_withdraw` und `may_correct`, je Zustimmung
   # `may_upload`, `may_resend`, `may_download`.
   def club_request_flags(request)
-    { may_withdraw: request.open? && requester?(request) }
+    pending = request.open? || request.awaiting_correction?
+    mine = pending && requester?(request)
+    { may_withdraw: mine, may_correct: mine && request.second_license? }
   end
 
   def club_consent_flags(consent, request)

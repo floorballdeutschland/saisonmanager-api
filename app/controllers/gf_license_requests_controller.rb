@@ -110,13 +110,36 @@ class GfLicenseRequestsController < ApplicationController
   def withdraw
     request = GfLicenseRequest.find(params[:id])
     return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless requester?(request)
-    return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless request.open?
+    unless request.open? || request.awaiting_correction?
+      return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity
+    end
 
     flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
     done = ActiveRecord::Base.transaction { flow.withdraw!(request) }
     return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless done
 
     render json: request_json(request.reload)
+  end
+
+  # POST user/gf_license_requests/:id/correct { gf_requested_role,
+  #   gf_person_email, gf_person_consent_form }
+  # Korrigierter Zweitlizenz-Antrag zum selben Lizenzantrag (Festlegung
+  # 02.01.2027): ersetzt den abgelehnten oder noch offenen, ohne neue
+  # Lizenzgebühr, mit neuen Zustimmungen. Auch bei ausgeschaltetem Ablauf,
+  # sonst käme eine schon beantragte Lizenz nicht weiter.
+  def correct
+    previous = GfLicenseRequest.find(params[:id])
+    unless previous.second_license? && requester?(previous)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+
+    correction = GfSecondLicenseCorrection.new(previous, user: current_user, ph:, role: params[:gf_requested_role],
+                                                         email: gf_person_email_param,
+                                                         consent_form: gf_person_consent_form?)
+    error = correction.call { |flow, *args| gf_person_email_refusal(flow, *args) }
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    render json: request_json(correction.request.reload)
   end
 
   # POST user/gf_license_consents/:id/decide { given: true|false, reason }

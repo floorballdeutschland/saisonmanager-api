@@ -61,11 +61,13 @@ class GfLicenseRequestMailer < ApplicationMailer
 
   # An den antragstellenden Verein und die um Zustimmung gebetenen Vereine,
   # bei Erteilung bzw. Tausch an alle beteiligten Vereine: Antrag beendet
-  # (erteilt, abgelehnt, zurückgezogen, getauscht). Bei Ablehnung und Rückzug eines Zweitlizenz-Antrags mit den
-  # Kosten der neuen Lizenz (Fund 33).
+  # (erteilt, abgelehnt, zurückgezogen, getauscht). Endet
+  # die neue Lizenz mit, stehen deren Kosten dabei (Fund 33); ist nur der
+  # Zweitlizenz-Antrag abgelehnt, die nächsten Schritte.
   def request_closed(request, recipients)
     setup(request)
     @fee_text, @express_waived = closing_costs(request)
+    @awaiting_correction = request.awaiting_correction?
     templated_mail(to: recipients, placeholders: placeholders.merge(status: @status_label))
   end
 

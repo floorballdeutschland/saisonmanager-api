@@ -266,10 +266,9 @@ module GfSecondLicenseRequests
 
   GF_DENIAL_REASON_REFUSAL = 'Bitte einen Grund für die Ablehnung angeben.'.freeze
 
-  # Kostenfrei ablehnen: Admin immer, eine SBK nur beim offenen
-  # Zweitlizenz-Antrag mit vollem Kontingent (#1063).
-  # Absagetext oder nil: kostenfrei ablehnen darf der Admin, die SBK nur einen
-  # offenen Zweitlizenz-Antrag bei vollem Kontingent.
+  # Absagetext oder nil: kostenfrei ablehnen darf der Admin, die SBK nur eine
+  # Lizenz mit offenem oder abgelehntem Zweitlizenz-Antrag bei vollem Kontingent
+  # (#1063).
   def gf_free_rejection_refusal(free_of_charge, player, license)
     return nil unless free_of_charge
 
@@ -277,7 +276,8 @@ module GfSecondLicenseRequests
     return nil if ph[:admin].present?
 
     request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id,
-                                                            license_id: Player.license_entry_id(license).to_s)
+                                                            license_id: Player.license_entry_id(license).to_s) ||
+              GfLicenseRequest.refused_for(player.id, license)
     return 'Kostenfrei ablehnen darf nur ein Admin.' unless request
 
     GfLicenseRequestFlow.new(player, user: current_user, ph:).free_rejection_refusal(request)

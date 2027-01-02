@@ -12,6 +12,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ### Neu
 
 - Eigene Zweitlizenz-Frist je Landesverband (#1063): `second_license_deadline` ("MM-DD") in der Verbandsmaske, im Verbund geerbt. Ein Antrag danach wird vor dem Anlegen abgewiesen, es entsteht keine Gebühr. Maßgeblich ist der Spielbetrieb der beantragten Lizenz; leer oder später als die bundesweite Frist heißt: es gilt § 6.5 LZO. **Migration.**
+- Zweitlizenz-Antrag und Lizenzantrag sind getrennt (#1063). Kostenpflichtig ist nur der Lizenzantrag:
+  - Lehnen Person, Verein, SBK oder Admin den Zweitlizenz-Antrag ab, bleibt die Lizenz beantragt und gesperrt. Die Ablehnung löst keine Kosten aus. Bisher wurde die Lizenz sofort kostenpflichtig abgelehnt. `free_of_charge` an `admin/gf_license_consents/:id/decide` und `admin/gf_license_requests/:id/close` entfällt.
+  - Neu: `POST user/gf_license_requests/:id/correct` stellt einen korrigierten Zweitlizenz-Antrag zum selben Lizenzantrag, auch solange der alte noch offen ist. Zustimmungen werden neu eingeholt, die Frist misst der Tag des Lizenzantrags, höchstens fünf Anträge je Lizenz in 24 Stunden.
+  - Nach einer Ablehnung erteilt nur der Admin direkt. Der Verein kann die Lizenz zurückziehen (Karenzzeit wie bisher), die SBK sie ablehnen (kostenpflichtig, bei vollem Kontingent auch kostenfrei).
+  - Die Abschluss-Mail nennt die nächsten Schritte. Beim Saisonwechsel endet die Lizenz wie bisher mit.
+- Eine Maske für das Kontingent (#1063): Der Verband Floorball Deutschland zeigt und speichert die Werte, die für FD-Ligen gelten; pflegen kann sie auch die SBK FD. Der Schalter für den Zweitlizenz- und Tauschantrag steht ebenfalls dort, nur für den bundesweiten Admin. `admin/settings/gf_requests` entfällt.
 - Zustimmung der Person im Zweitlizenz- und Tauschantrag (#1087), wirksam mit dem Schalter aus #1063. **Migration.**
   - Eine Mail-Adresse der Person bzw. der Sorgeberechtigten ist Pflicht (angegeben oder hinterlegt), auch beim Tausch und beim erneuten Beantragen. Ohne Adresse wählt der Verein ausdrücklich das Formular (`gf_person_consent_form`, ersetzt `gf_person_consent_upload`).
   - Link-Seite bei Minderjährigen: Name und Sorgerechts-Angabe sind Pflicht (`signer_name`, `custody`). Leben gemeinsam Sorgeberechtigte getrennt, bekommt die zweite Person einen eigenen Link (`second_guardian`); erst mit beiden Zustimmungen geht der Antrag weiter.
