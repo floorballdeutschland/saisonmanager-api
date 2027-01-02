@@ -38,6 +38,11 @@ class GfRoleAssignment
     requested_role = requested_role.presence
     return 'Ungültige Erst-/Zweitlizenz-Zuordnung.' if requested_role && ROLES.exclude?(requested_role)
 
+    # Vor dem Wettbewerb: Für vergangene Saisons gibt es keinen, die Ablehnung
+    # gilt trotzdem.
+    refused = refused_request_message(license)
+    return refused if refused
+
     context = competition_context(license)
     if context.nil?
       return requested_role ? 'Eine Erst-/Zweitlizenz gibt es nur im Ligenwettbewerb Großfeld-Erwachsene.' : nil
@@ -59,6 +64,10 @@ class GfRoleAssignment
     # Zweitlizenz-Antrag im SM (#1063): Die Rolle kommt aus dem Antrag und wird
     # wirksam, sobald beide Lizenzen erteilt sind, egal in welcher Reihenfolge.
     request = second_license_request(license)
+    # Bestand aus dem erteilten Antrag schon eine Kombination, ist er erledigt:
+    # Nach Tausch oder Korrektur nennt er die alten Rollen und sperrte die
+    # erneute Erteilung nach einem Transfer (wie #request_flags).
+    request = nil if request && !request.open? && request_paired?(request)
     # Übergeht der Admin beim Antrag die Sperren (`override_reason`), gilt das
     # auch für die Erteilung durch die SBK (Review 23.12.2026).
     override = request&.data.is_a?(Hash) && request.data['override_reason'].present?
@@ -218,13 +227,17 @@ class GfRoleAssignment
   # stand sonst an beiden Lizenzen „erteilt, beantragt als …“, an der
   # bestehenden mit der Rolle der neuen.
   def request_flags(license, pair)
+    refused = pair.nil? && GfLicenseRequest.refused_for(player.id, license)
+    return refused_request_flags(refused) if refused && player.gf_refusal_blocks?(license)
+
     request = pair.nil? && second_license_request(license)
     return {} unless request
     return {} if request.status == 'approved' && request_paired?(request)
 
     role = request.role_for(license_id(license))
     { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
-      gf_request: request.as_summary_json.slice(:id, :kind, :status, :status_label, :requested_role, :consents),
+      gf_request: request.as_summary_json
+                         .slice(:id, :number, :kind, :status, :status_label, :requested_role, :consents),
       # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent und
       # nur die neue Lizenz des Antrags (Review 23.12.2026).
       gf_free_rejection_allowed: if request.license_id.to_s == license_id(license).to_s
@@ -232,6 +245,16 @@ class GfRoleAssignment
                                  else
                                    admin?
                                  end }
+  end
+
+  # Abgelehnter Zweitlizenz-Antrag, Lizenz noch beantragt: Die SBK erteilt erst
+  # nach einem neuen Antrag, der Admin wählt die Rolle selbst.
+  def refused_request_flags(request)
+    flags = { gf_requested_role: request.requested_role,
+              gf_request: request.as_summary_json.slice(:id, :number, :kind, :status, :status_label, :requested_role,
+                                                        :consents, :awaiting_correction),
+              gf_free_rejection_allowed: GfLicenseRequestFlow.new(player, user:, ph:).free_rejection_allowed?(request) }
+    admin? ? flags : flags.merge(gf_role_required: false, gf_role_allowed: false)
   end
 
   # Grund, warum im Profil nicht getauscht werden kann, oder nil (Fund 1).
@@ -369,6 +392,16 @@ class GfRoleAssignment
     return nil if player.new_record?
 
     GfLicenseRequest.for_license(player.id, license_id(license))
+  end
+
+  # Nach einem abgelehnten Zweitlizenz-Antrag erteilt nur der Admin direkt,
+  # solange im Wettbewerb noch eine andere Lizenz besteht.
+  def refused_request_message(license)
+    request = !admin? && GfLicenseRequest.refused_for(player.id, license)
+    return nil unless request && player.gf_refusal_blocks?(license)
+
+    "Der Zweitlizenz-Antrag #{request.number} wurde abgelehnt. Die Lizenz lässt sich erst erteilen, wenn der Verein " \
+      'einen neuen Zweitlizenz-Antrag stellt und alle Zustimmungen vorliegen.'
   end
 
   # Die neue Lizenz erst erteilen, wenn alle Zustimmungen vorliegen; das

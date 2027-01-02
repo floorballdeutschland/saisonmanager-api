@@ -133,7 +133,7 @@ class Player < ApplicationRecord
 
         p[:licenses].map! do |lic|
           lic['history']&.map! do |lh|
-            lh[:created_by_name] = User.find_by(id: lh['created_by'])&.full_with_username
+            lh[:created_by_name] = User.find_by(id: lh['created_by'])&.full_with_username || License.consent_actor_label(lh)
             lh[:license_status] = License::NAMES[lh['license_status_id'].to_i]
 
             lh
@@ -448,7 +448,8 @@ class Player < ApplicationRecord
     status = LicenseEffectiveStatus.current_entry(license)
     return unless status
 
-    status[:created_by_name] = User.find_by(id: status['created_by'])&.full_with_username
+    status[:created_by_name] = User.find_by(id: status['created_by'])&.full_with_username ||
+                               License.consent_actor_label(status)
     status[:license_status] = License::NAMES[status['license_status_id'].to_i]
 
     status

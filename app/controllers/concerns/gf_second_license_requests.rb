@@ -63,7 +63,7 @@ module GfSecondLicenseRequests
 
     @gf_created_request = flow.create_second_license_request!(new_license, team, existing, role, guardian_email:,
                                                               explicit_email: gf_person_email_param,
-                                                              without_email: gf_person_consent_upload?)
+                                                              consent_form: gf_person_consent_form?)
     return GF_OPEN_REQUEST_REFUSAL unless @gf_created_request
 
     @gf_created_request.update!(data: { 'override_reason' => params[:gf_override_reason] }) if override && reasons.any?
@@ -97,13 +97,17 @@ module GfSecondLicenseRequests
   # zweite im Wettbewerb, entsteht ein neuer Zweitlizenz-Antrag mit
   # Zustimmungen, sonst liefe die Erteilung an Zustimmungen, Frist und
   # Kontingent vorbei. Rolle aus `gf_requested_role`, sonst aus dem letzten
-  # Antrag, sonst Zweitlizenz. Die Frist misst die erste Beantragung. Der Admin
+  # Antrag, sonst eine Absage (#1077). Die Frist misst die erste Beantragung. Der Admin
   # ist ausgenommen. Gibt eine Absage oder nil zurück; die Lizenz trägt den
   # neuen Status `beantragt` schon (im Speicher).
   #
   # Nicht für Kopien, Ausnahmen und vergangene Saisons: Dort gelten die
   # GF-Regeln nicht (wie GfRoleAssignment#competition_context).
-  def gf_reopened_second_license_refusal(player, license)
+  #
+  # `by_club`: Beantragt der Verein erneut, braucht die Zustimmung der Person
+  # wie beim ersten Antrag eine Adresse oder das Formular (#1087). Öffnet die
+  # SBK wieder, trägt der Verein sie in der Antragsliste nach.
+  def gf_reopened_second_license_refusal(player, license, by_club: false)
     return nil unless GfLicenseRequest.enabled? && license.is_a?(Hash)
 
     ph = current_user.permission_hash
@@ -124,7 +128,9 @@ module GfSecondLicenseRequests
     # Eine abgelehnte Reaktivierung nach Transfer bleibt eine Reaktivierung
     # (Festlegung 23.12.2026): dieselbe Kombination, keine neuen Zustimmungen,
     # nur die Frist, gemessen an der Reaktivierung (wie request_license).
-    return gf_reactivation_deadline_reason(flow, license) if License.pending_reactivation?(license)
+    if License.pending_reactivation?(license) && License.ever_approved?(license)
+      return gf_reactivation_deadline_reason(flow, license, team)
+    end
     # Direkt von abgelehnt/zurückgezogen/gelöscht auf erteilt liefe an
     # Zustimmungen und Frist vorbei (Review 23.12.2026).
     return GF_REOPEN_APPROVE_REFUSAL if target == License::APPROVED
@@ -139,16 +145,24 @@ module GfSecondLicenseRequests
                                    measured_on: applied && Setting.berlin_date(applied))
     return reasons.join(' ') if reasons.any?
 
-    @gf_created_request = flow.create_second_license_request!(license, team, existing, gf_reopened_role(player, lid),
-                                                              guardian_email: license['guardian_email'])
+    role = gf_reopened_role(player, lid)
+    return by_club ? GF_REOPEN_ROLE_REFUSAL : GF_REOPEN_ROLE_REFUSAL_SBK unless role
+
+    address = by_club && gf_person_email_refusal(flow, team, player.gf_team_of(existing), license['guardian_email'])
+    return address if address
+
+    @gf_created_request = flow.create_second_license_request!(license, team, existing, role,
+                                                              guardian_email: license['guardian_email'],
+                                                              explicit_email: gf_person_email_param,
+                                                              consent_form: gf_person_consent_form?)
     @gf_created_request ? nil : GF_OPEN_REQUEST_REFUSAL
   end
 
-  def gf_reactivation_deadline_reason(flow, license)
+  def gf_reactivation_deadline_reason(flow, license, team)
     entries = Array(license['history']).select { |h| h.is_a?(Hash) && h[License::REACTIVATION_KEY] }
     latest = entries.max_by { |h| LicenseEffectiveStatus.sort_key(h) }
     at = latest && latest['created_at'].presence && Time.zone.parse(latest['created_at'].to_s)
-    flow.deadline_reason(license['season_id'], measured_on: at && Setting.berlin_date(at))
+    flow.deadline_reason(license['season_id'], team:, measured_on: at && Setting.berlin_date(at))
   end
 
   # Die neue Lizenz eines schon erteilten Antrags lebt wieder auf (die
@@ -185,32 +199,26 @@ module GfSecondLicenseRequests
   end
 
   # Rolle des neuen Antrags: angegeben, sonst aus dem jüngsten Antrag, an dem
-  # die Lizenz beteiligt war – als neue oder als bestehende Lizenz –, sonst
-  # Zweitlizenz.
+  # die Lizenz beteiligt war – als neue oder als bestehende Lizenz –, sonst nil:
+  # Dann legt der Verein sie fest (#1077).
   def gf_reopened_role(player, lid)
     role = params[:gf_requested_role].presence
     return role if PlayerGfRoles::GF_ROLES.include?(role)
 
     GfLicenseRequest.second_licenses.where(player_id: player.id)
                     .where('license_id = :id OR existing_license_id = :id', id: lid)
-                    .order(:created_at).last&.role_for(lid) || 'zweitlizenz'
+                    .order(:created_at).last&.role_for(lid)
   end
 
-  # Reaktivierung nach Transfer (Festlegung 23.12.2026): dieselbe Kombination,
-  # keine neuen Zustimmungen, aber die Frist für Zweitlizenzen (§ 6.5),
-  # gemessen an der Reaktivierung. Admin ausgenommen.
-  def gf_reactivation_deadline!(player, license, team)
-    return unless GfLicenseRequest.enabled?
+  GF_REOPEN_ROLE_REFUSAL = 'Die Person hat im Wettbewerb bereits eine Ligalizenz. Beim erneuten Beantragen legt ' \
+                           'der Verein fest, ob die Lizenz Erst- oder Zweitlizenz sein soll.'.freeze
 
-    ph = current_user.permission_hash
-    return if ph[:admin].present?
-
-    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
-    return unless flow.existing_license(team, license['season_id'])
-
-    reason = flow.deadline_reason(license['season_id'])
-    raise Refused, reason if reason
-  end
+  # Die SBK hat dafür keine Auswahl: etwa eine Ablehnung aus der Zeit vor dem
+  # Einschalten, die sie widerrufen will.
+  GF_REOPEN_ROLE_REFUSAL_SBK = 'Die Person hat im Wettbewerb bereits eine Ligalizenz, und zu dieser Lizenz gibt es ' \
+                               'keinen Zweitlizenz-Antrag. Bitte den Verein, sie erneut zu beantragen und dabei ' \
+                               'Erst- oder Zweitlizenz zu wählen. War die Ablehnung ein Versehen, kann auch der ' \
+                               'Admin sie widerrufen.'.freeze
 
   # Express-Mail beim Antrag; beim Zweitlizenz-Antrag erst, wenn alle
   # Zustimmungen vorliegen (GfLicenseRequestNotifier.express_ready).
@@ -244,10 +252,9 @@ module GfSecondLicenseRequests
 
   GF_DENIAL_REASON_REFUSAL = 'Bitte einen Grund für die Ablehnung angeben.'.freeze
 
-  # Kostenfrei ablehnen: Admin immer, eine SBK nur beim offenen
-  # Zweitlizenz-Antrag mit vollem Kontingent (#1063).
-  # Absagetext oder nil: kostenfrei ablehnen darf der Admin, die SBK nur einen
-  # offenen Zweitlizenz-Antrag bei vollem Kontingent.
+  # Absagetext oder nil: kostenfrei ablehnen darf der Admin, die SBK nur eine
+  # Lizenz mit offenem oder abgelehntem Zweitlizenz-Antrag bei vollem Kontingent
+  # (#1063).
   def gf_free_rejection_refusal(free_of_charge, player, license)
     return nil unless free_of_charge
 
@@ -255,7 +262,8 @@ module GfSecondLicenseRequests
     return nil if ph[:admin].present?
 
     request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id,
-                                                            license_id: Player.license_entry_id(license).to_s)
+                                                            license_id: Player.license_entry_id(license).to_s) ||
+              GfLicenseRequest.refused_for(player.id, license)
     return 'Kostenfrei ablehnen darf nur ein Admin.' unless request
 
     GfLicenseRequestFlow.new(player, user: current_user, ph:).free_rejection_refusal(request)

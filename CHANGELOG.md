@@ -9,6 +9,54 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ## [Unreleased]
 
+## [2.19.0] - 2027-01-12
+
+### Neu
+
+- Eigene Zweitlizenz-Frist je Landesverband (#1063): `second_license_deadline` ("MM-DD") in der Verbandsmaske, im Verbund geerbt. Ein Antrag danach wird vor dem Anlegen abgewiesen, es entsteht keine Gebühr. Maßgeblich ist der Spielbetrieb der beantragten Lizenz; leer oder später als die bundesweite Frist heißt: es gilt § 6.5 LZO. **Migration.**
+- Zweitlizenz-Antrag und Lizenzantrag sind getrennt (#1063). Kostenpflichtig ist nur der Lizenzantrag:
+  - Lehnen Person, Verein, SBK oder Admin den Zweitlizenz-Antrag ab, bleibt die Lizenz beantragt und gesperrt. Die Ablehnung löst keine Kosten aus. Bisher wurde die Lizenz sofort kostenpflichtig abgelehnt. `free_of_charge` an `admin/gf_license_consents/:id/decide` und `admin/gf_license_requests/:id/close` entfällt.
+  - Neu: `POST user/gf_license_requests/:id/correct` stellt einen korrigierten Zweitlizenz-Antrag zum selben Lizenzantrag, auch solange der alte noch offen ist. Zustimmungen werden neu eingeholt, die Frist misst der Tag des Lizenzantrags, höchstens fünf Anträge je Lizenz in 24 Stunden.
+  - Nach einer Ablehnung erteilt nur der Admin direkt. Der Verein kann die Lizenz zurückziehen (Karenzzeit wie bisher), die SBK sie ablehnen (kostenpflichtig, bei vollem Kontingent auch kostenfrei).
+  - Die Abschluss-Mail nennt die nächsten Schritte. Beim Saisonwechsel endet die Lizenz wie bisher mit, auch wenn der Antrag schon abgelehnt war.
+  - Endet die bestehende Lizenz, wird die gesperrte nur dann ein normaler Lizenzantrag, wenn im Wettbewerb keine andere Lizenz besteht.
+  - Nach Transfer und Rückkehr braucht eine nie erteilte Lizenz wieder einen Zweitlizenz-Antrag.
+  - Neue Aufgabe `gf_correction` unter „Meine Aufgaben“ für den antragstellenden Verein.
+  - „Abgelehnt durch“ nennt den Verein, der abgelehnt hat, statt immer den antragstellenden.
+- Eine Maske für das Kontingent (#1063): Der Verband Floorball Deutschland zeigt und speichert die Werte, die für FD-Ligen gelten; pflegen kann sie auch die SBK FD. Der Schalter für den Zweitlizenz- und Tauschantrag steht ebenfalls dort, nur für den bundesweiten Admin. Die Werte werden nur mit `gf_national: true` übernommen, `gf_quota_writable` und `gf_switch_writable` nennen die Rechte des Kontos. `admin/settings/gf_requests` entfällt.
+- Zustimmung der Person im Zweitlizenz- und Tauschantrag (#1087), wirksam mit dem Schalter aus #1063. **Migration.**
+  - Eine Mail-Adresse der Person bzw. der Sorgeberechtigten ist Pflicht (angegeben oder hinterlegt), auch beim Tausch und beim erneuten Beantragen. Ohne Adresse wählt der Verein ausdrücklich das Formular (`gf_person_consent_form`, ersetzt `gf_person_consent_upload`).
+  - Link-Seite bei Minderjährigen: Name und Sorgerechts-Angabe sind Pflicht (`signer_name`, `custody`). Leben gemeinsam Sorgeberechtigte getrennt, bekommt die zweite Person einen eigenen Link (`second_guardian`); erst mit beiden Zustimmungen geht der Antrag weiter.
+  - Formular als Notweg: Der Upload gilt nicht mehr sofort als Zustimmung. Die SBK, die über den Antrag entscheidet (beim Tausch die der höheren Ligaklasse), oder der Admin bestätigt es oder weist es mit Grund zurück (`POST admin/gf_license_consents/:id/review_form`). Beim Zurückweisen wird die Datei gelöscht. Neue Mails „Formular zur Bestätigung“ und „Formular zurückgewiesen“; die Bestätigung zählt in „Meine Aufgaben“.
+  - Der antragstellende Verein kann eine Anfrage per Mail auf das Formular umstellen (`POST user/gf_license_consents/:id/use_form`), etwa bei toter Adresse oder wenn eine getrennt lebende sorgeberechtigte Person keine hat; bisherige Links gelten dann nicht mehr.
+  - Hinweis für SBK und Admin, wenn die Anfrage bei Minderjährigen an die Adresse der Person selbst ging (`player_address`).
+  - `GET user/gf_license_requests/:id/form` liefert die Angaben für die Druckansicht des Formulars.
+  - Die Namen der Unterzeichnenden sehen alle am Antrag Beteiligten, das Formular nur der antragstellende Verein, die beteiligten SBKs und der Admin.
+  - Sorgerechts-Angabe nur für den Kreis, der das Formular sieht. Lehnt die Person ab, steht im Antrag, im Lizenzverlauf und in den Mails nur „Keine Zustimmung der Person bzw. der Sorgeberechtigten“; der freiwillige Grund bleibt an der Zustimmung und fällt unter die Löschfrist.
+  - Wird die Person volljährig, bevor die Eltern über den Link entschieden haben, gilt der Link nicht mehr; der Verein sendet die Anfrage an die eigene Adresse der Person.
+  - Bestätigen und Zurückweisen gelten nur für das Formular, das die SBK vor sich hatte (`document_uploaded_at`).
+  - `rake gf:purge_consent_documents` löscht Formulare und Namen beendeter Anträge am 31.07. der Saison, in der die Person 18 wird, sonst am 31.07. der Saison des Antrags. Probelauf ist der Standard, `APPLY=1` schreibt. **Cron einrichten.**
+- Antragsnummer für Zweitlizenz- und Tauschanträge (#1087): eine fortlaufende Zählung (`ZLA-0042`) ohne Saison und Art, in der Antragsliste, an der Lizenz, auf dem Formular und in allen Mails zum Antrag.
+- Tausch: Die zuständige SBK kann das Formular bestätigen und dem Tausch im selben Schritt zustimmen, wenn sonst nur noch SBKs fehlen (#1063).
+- Ein offener Tauschantrag ist im Team-Lizenzwesen an beiden Lizenzen gekennzeichnet; ein schon genutzter Tausch der Saison wird gemeldet (#1063).
+- Antragsliste nennt die SBK, deren Bestätigung für ein hochgeladenes Formular noch fehlt (#1063).
+
+### Behoben
+
+- Zweitlizenz- und Tauschantrag (#1063), Korrekturen vor dem Einschalten:
+  - Zieht der Verein einen Antrag zurück, bekommen auch die schon um Zustimmung gebetenen Vereine die Abschluss-Mail, über die Antragsliste wie über die Lizenzliste.
+  - „Erneut senden“ geht je Zustimmung höchstens fünfmal in 24 Stunden, auch an wechselnde Adressen. Der Admin ist ausgenommen.
+  - Lehnt ein Verein seine Zustimmung ab, ist der Grund Pflicht (wie bisher bei der SBK). Die Person kann auf der Link-Seite einen Grund angeben (`reason` an `POST public/gf_consent`, freiwillig).
+  - Nach Tausch oder Korrektur und anschließendem Transfer lässt sich die Lizenz wieder erteilen. Bisher galt die Rolle aus dem längst erledigten Antrag weiter und die Erteilung wurde abgelehnt, auch für den Admin.
+  - Kontingent: Ob schon eine Kombination besteht, wird je Person geprüft.
+  - Erneut beantragen ohne früheren Zweitlizenz-Antrag verlangt die Rolle (`gf_requested_role`), statt still „Zweitlizenz“ anzunehmen (#1077). `GET user/players/:id/gf_second_license_check` meldet mit `license_id` dafür `role_required`.
+  - „Erneut senden“ an die SBK erst, wenn Person und Vereine zugestimmt haben.
+  - Leben Sorgeberechtigte getrennt, ist das nur noch für den antragstellenden Verein, die SBKs und den Admin erkennbar. Profil und die übrigen Vereine sehen eine Zustimmung der Person.
+  - Ohne hinterlegte SBK-Adresse gehen Anfragen zum Antrag an die SBK FD (`sbk@floorball.de`), statt auszubleiben.
+  - Kann die SBK eine Ablehnung nicht widerrufen, weil es keinen Zweitlizenz-Antrag gibt, nennt die Meldung den Weg über Verein oder Admin.
+  - Der Kasten zum Tauschantrag zeigt wie beim Zweitlizenz-Antrag, ob eine Adresse der Person hinterlegt ist (`GET user/players/:id/gf_swap_check`).
+  - Das Antragsdatum am Tausch gilt nach deutscher Zeit; kurz nach Mitternacht stand dort der Vortag.
+
 ## [2.18.0] - 2026-12-31
 
 ### Neu

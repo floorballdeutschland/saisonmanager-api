@@ -14,8 +14,24 @@ class GfLicenseRequestMailer < ApplicationMailer
     return if consent.email.blank? || consent.status != 'pending' || !consent.gf_license_request.open?
 
     # Hinter `#`: Der Browser schickt das Token nicht an den Server (Logs).
+    @consent = consent
+    @minor = GfLicenseRequestFlow.new(@player, user: nil, ph: {}).minor?
     @url = "#{FrontendUrl.base}/zweitlizenz-bestaetigung##{{ token: consent.issue_token! }.to_query}"
     templated_mail(to: consent.email, placeholders: placeholders.merge(url: @url))
+  end
+
+  # An die SBK, die über den Antrag entscheidet (#1087): Der Verein hat das
+  # unterschriebene Formular der Person hochgeladen, es wartet auf Bestätigung.
+  def form_review(consent, recipient)
+    setup(consent.gf_license_request)
+    templated_mail(to: recipient, placeholders: placeholders)
+  end
+
+  # An den antragstellenden Verein: Formular zurückgewiesen, mit Grund.
+  def form_rejected(consent, recipients)
+    setup(consent.gf_license_request)
+    @reason = consent.document_reject_reason
+    templated_mail(to: recipients, placeholders: placeholders.merge(reason: @reason.to_s))
   end
 
   # An den Verein (Stammverein bzw. Verein der anderen Lizenz).
@@ -45,11 +61,13 @@ class GfLicenseRequestMailer < ApplicationMailer
 
   # An den antragstellenden Verein und die um Zustimmung gebetenen Vereine,
   # bei Erteilung bzw. Tausch an alle beteiligten Vereine: Antrag beendet
-  # (erteilt, abgelehnt, zurückgezogen, getauscht). Bei Ablehnung und Rückzug eines Zweitlizenz-Antrags mit den
-  # Kosten der neuen Lizenz (Fund 33).
+  # (erteilt, abgelehnt, zurückgezogen, getauscht). Endet
+  # die neue Lizenz mit, stehen deren Kosten dabei (Fund 33); ist nur der
+  # Zweitlizenz-Antrag abgelehnt, die nächsten Schritte.
   def request_closed(request, recipients)
     setup(request)
     @fee_text, @express_waived = closing_costs(request)
+    @awaiting_correction = request.awaiting_correction?
     templated_mail(to: recipients, placeholders: placeholders.merge(status: @status_label))
   end
 

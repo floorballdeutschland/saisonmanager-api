@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_31_130000) do
+ActiveRecord::Schema[7.2].define(version: 2027_01_02_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -506,6 +506,14 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_31_130000) do
     t.datetime "updated_at", null: false
     t.datetime "email_changed_at"
     t.integer "email_changed_by"
+    t.string "signer_name"
+    t.string "second_signer_name"
+    t.string "custody"
+    t.string "document_status"
+    t.datetime "document_uploaded_at"
+    t.datetime "document_reviewed_at"
+    t.integer "document_reviewed_by"
+    t.string "document_reject_reason"
     t.index ["gf_license_request_id"], name: "index_gf_license_consents_on_gf_license_request_id"
     t.index ["party", "status"], name: "index_gf_license_consents_on_party_and_status"
     t.index ["token_digest"], name: "index_gf_license_consents_on_token_digest", unique: true
@@ -1424,6 +1432,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_31_130000) do
     t.string "gf_quota_top_classes", default: [], null: false, array: true
     t.boolean "gf_quota_u19_not_counted", default: true, null: false
     t.boolean "gf_quota_u19_second_allowed", default: true, null: false
+    t.string "second_license_deadline"
     t.index ["parent_id"], name: "index_state_associations_on_parent_id"
   end
 

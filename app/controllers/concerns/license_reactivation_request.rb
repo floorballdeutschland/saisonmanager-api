@@ -21,9 +21,30 @@ module LicenseReactivationRequest
     # Eilbearbeitung, die niemand ausloest.
     return :reactivation_express if express_requested
 
-    gf_reactivation_deadline!(player, license, team) # #1063
+    gf_reactivation_check!(player, license, team, guardian_email) # #1063
 
     player.request_reactivation!(license, current_user.id, guardian_email:, minor_consent_at:)
     player.save ? :ok : :save_failed
+  end
+
+  # Reaktivierung nach Transfer (Festlegung 23.12.2026): dieselbe Kombination,
+  # keine neuen Zustimmungen, aber die Frist für Zweitlizenzen (§ 6.5),
+  # gemessen an der Reaktivierung. Admin ausgenommen. War die Lizenz nie
+  # erteilt, gab es keine Kombination, der alle zugestimmt haben: Dann braucht
+  # es einen Zweitlizenz-Antrag (Review 02.01.2027).
+  def gf_reactivation_check!(player, license, team, guardian_email)
+    return unless GfLicenseRequest.enabled?
+    unless License.ever_approved?(license)
+      return gf_second_license_request!(player, license, team, team.league, guardian_email)
+    end
+
+    ph = current_user.permission_hash
+    return if ph[:admin].present?
+
+    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    return unless flow.existing_license(team, license['season_id'])
+
+    reason = flow.deadline_reason(license['season_id'], team:)
+    raise GfSecondLicenseRequests::Refused, reason if reason
   end
 end

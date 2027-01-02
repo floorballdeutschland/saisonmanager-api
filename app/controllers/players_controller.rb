@@ -740,7 +740,7 @@ class PlayersController < ApplicationController
     allowed = may_manage_team?(ph, team)
 
     if allowed
-      refusal = status == License::REQUESTED && gf_reopened_second_license_refusal(player, found_license) # #1063
+      refusal = status == License::REQUESTED && gf_reopened_second_license_refusal(player, found_license, by_club: true) # #1063
       return render json: { message: refusal }, status: :unprocessable_entity if refusal
 
       if player.save

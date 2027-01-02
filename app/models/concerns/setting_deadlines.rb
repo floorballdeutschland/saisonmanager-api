@@ -119,12 +119,16 @@ module SettingDeadlines
 
     # Termin innerhalb einer Saison (01.08. bis 31.07.): Monate ab August liegen
     # im Startjahr, Januar bis Juli im Folgejahr. Ohne lesbares Saisonjahr nil.
-    def deadline_in_season(key, season_id)
-      start_year = season_start_year(season_id)
-      return nil unless start_year
+    def deadline_in_season(key, season_id) = month_day_in_season(deadline(key), season_id)
 
-      month = deadline(key).split('-').first.to_i
-      deadline_date(key, month >= 8 ? start_year : start_year + 1)
+    # Dasselbe für einen Tag "MM-DD" (Fristen der Landesverbände). Der 29.02.
+    # fällt außerhalb von Schaltjahren auf den 28.02.
+    def month_day_in_season(month_day, season_id)
+      return nil unless (start_year = season_start_year(season_id))
+
+      month, day = month_day.split('-').map(&:to_i)
+      first = Date.new(month >= 8 ? start_year : start_year + 1, month, 1)
+      [first + (day - 1), first.end_of_month].min
     end
 
     def berlin_zone

@@ -770,6 +770,16 @@ class ClubsController < ApplicationController
                     GfLicenseRequest.second_licenses.open.where(player_id: all_players.map(&:id))
                                     .pluck(:license_id).to_set
                   end
+    # Lizenzen mit offenem Tauschantrag, von beiden Seiten: „Tauschantrag offen“
+    # statt „Tausch beantragen“ (Staging-Test 01.01.2027).
+    gf_swap_ids = GfLicenseRequest.swaps.open.where(player_id: all_players.map(&:id))
+                                  .pluck(:license_id, :existing_license_id).flatten.compact.to_set
+    # Abgelehnte Zweitlizenz-Anträge: Steht ihre Markierung noch an der
+    # beantragten Lizenz, zeigt die Zeile „bitte korrigieren“ statt „offen“.
+    gf_refused_ids = GfLicenseRequest.second_licenses.where(status: 'rejected', player_id: all_players.map(&:id))
+                                     .pluck(:id).to_set(&:to_s)
+    # Schon getauscht (einmal je Saison, § 6.5.a LZO): kein „Tausch beantragen“.
+    gf_swapped = GfLicensePair.swapped_player_ids(all_players.map(&:id), team.league&.season_id, team.league&.female)
 
     result[:current_requests] = []
     result[:other_players] = []
@@ -814,6 +824,10 @@ class ClubsController < ApplicationController
         item[:playability] = roster_playability(p, l, team)
         item[:can_withdraw] = cs['license_status_id'] == License::REQUESTED &&
                               gf_open_ids.exclude?(Player.license_entry_id(l).to_s)
+        item[:gf_swap_used] = gf_swapped.include?(p.id)
+        item[:gf_swap_requested] = gf_swap_ids.include?(Player.license_entry_id(l).to_s)
+        item[:gf_awaiting_correction] = cs['license_status_id'] == License::REQUESTED &&
+                                        gf_refused_ids.include?(l[GfLicenseRequest::LICENSE_KEY].to_s)
         # Der Rueckzug einer Reaktivierung kostet nichts und laesst sich
         # wiederholen (PlayersController#withdraw_license_request), der Dialog
         # soll das sagen statt vor einem kostenpflichtigen Rueckzug zu warnen.

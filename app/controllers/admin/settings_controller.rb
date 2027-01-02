@@ -88,7 +88,7 @@ module Admin
       candidates = forward ? ReleaseSeasonSwitch.candidates(new_id) : []
       closing = candidates.sum { |_, entries| entries.size }
       withdrawing = candidates.sum { |player, entries| ReleaseSeasonSwitch.dependent_licenses(player, entries, new_id).size }
-      gf_closing = forward ? GfLicenseRequest.open_before(new_id).size : 0
+      gf_closing = forward ? GfLicenseRequest.closing_before(new_id).size : 0
       expiring = forward ? ReleaseSeasonSwitch.open_release_requests(new_id).count : 0
       render json: { forward:, closing_releases: closing, expiring_release_requests: expiring,
                      closing_gf_requests: gf_closing, withdrawing_release_licenses: withdrawing }

@@ -10,7 +10,8 @@ module GfRequestClubFlags
   private
 
   # Anträge der Saison `season_id` (genau diese, Fund 31), ohne Angabe der
-  # laufenden und kommender Saisons; ohne `all=true` nur offene.
+  # laufenden und kommender Saisons; ohne `all=true` nur offene und abgelehnte,
+  # deren Lizenz noch beantragt ist (dort muss der Verein handeln).
   def gf_requests_scope
     requests = GfLicenseRequest.includes(:consents, :player)
     requests = if params[:season_id].present?
@@ -18,19 +19,43 @@ module GfRequestClubFlags
                else
                  requests.where(season_id: Setting.current_season_id.to_i..)
                end
-    requests = requests.where(status: GfLicenseRequest::OPEN_STATUSES) unless params[:all] == 'true'
-    requests.order(created_at: :desc)
+    requests = requests.order(created_at: :desc)
+    return requests if params[:all] == 'true'
+
+    requests.where(status: GfLicenseRequest::OPEN_STATUSES + ['rejected'])
+            .select { |r| r.open? || r.awaiting_correction? }
   end
 
-  # Flags der Vereinsseite: am Antrag `may_withdraw`, je Zustimmung
+  # Flags der Vereinsseite: am Antrag `may_withdraw` und `may_correct`, je Zustimmung
   # `may_upload`, `may_resend`, `may_download`.
   def club_request_flags(request)
-    { may_withdraw: request.open? && requester?(request) }
+    pending = request.open? || request.awaiting_correction?
+    mine = pending && requester?(request)
+    # Anträge vergangener Saisons lassen sich nicht mehr korrigieren.
+    current = request.season_id.to_i >= Setting.current_season_id.to_i
+    { may_withdraw: mine, may_correct: mine && current && request.second_license? }
   end
 
   def club_consent_flags(consent, request)
     { may_upload: may_upload?(consent, request), may_resend: may_resend?(consent, request),
-      may_download: consent.document.attached? && document_viewer?(consent) }
+      may_download: consent.document.attached? && document_viewer?(consent),
+      may_print_form: may_upload?(consent, request),
+      may_use_form: requester?(request) && GfConsentFormSwitch.possible?(consent, request),
+      # Beim Hochladen sind die Angaben der Sorgeberechtigten nötig.
+      person_minor: may_upload?(consent, request) &&
+        GfLicenseRequestFlow.new(request.player, user: current_user, ph:).minor? }.merge(form_flags(consent))
+  end
+
+  # Grund einer Zurückweisung nur für den Kreis, der das Formular sieht (#1087).
+  def form_flags(consent)
+    return {} unless consent.document_reject_reason.present? && document_viewer?(consent)
+
+    { document_reject_reason: consent.document_reject_reason }
+  end
+
+  # Hochgeladenes Formular bestätigen oder zurückweisen (GfConsentForm).
+  def may_review_form?(consent, request)
+    request.open? && consent.status == 'pending' && consent.document_pending? && GfConsentForm.reviewer?(ph, request)
   end
 
   def club_side?(team)
@@ -64,16 +89,16 @@ module GfRequestClubFlags
   # Hochladen nur ohne Adresse der Person (Admin ausgenommen); neu senden mit
   # neuer Adresse geht immer, solange die Zustimmung offen ist.
   def may_upload?(consent, request)
-    may_resend?(consent, request) && (consent.email.blank? || ph[:admin].present?)
+    consent.party == 'person' && may_resend?(consent, request) && (consent.email.blank? || ph[:admin].present?)
   end
 
   def may_resend?(consent, request)
-    request.open? && consent.status == 'pending' && consent.party == 'person' && requester?(request)
+    request.open? && consent.status == 'pending' && consent.person? && !consent.document_pending? && requester?(request)
   end
 
   def document_viewer?(consent)
     request = consent.gf_license_request
-    return true if ph[:admin].present? || requester?(request)
+    return true if ph[:admin].present? || requester?(request) || GfConsentForm.reviewer?(ph, request)
 
     sbk = Array(ph[:sbk]).flatten.map(&:to_i)
     return false if sbk.empty?

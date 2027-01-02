@@ -5,6 +5,8 @@
   (<%= @request.team&.name %> / <%= @request.existing_team&.name %>) ist beendet: <strong><%= @status_label %></strong>.
 </p>
 
+<p>Antragsnummer: <%= @request.number %></p>
+
 <% if @request.decision_reason.present? %>
   <p>Grund: <%= @request.decision_reason %></p>
 <% end %>
@@ -14,6 +16,18 @@
     Die beantragte Lizenz für <%= @request.team&.name %> wurde <strong><%= @fee_text %></strong>
     <%= @request.status == 'rejected' ? 'abgelehnt' : 'zurückgezogen' %>.<% if @express_waived %> Der Express-Zuschlag entfällt.<% end %>
   </p>
+<% end %>
+
+<% if @awaiting_correction %>
+  <p>
+    Abgelehnt ist nur der Zweitlizenz-Antrag, dafür entstehen keine Kosten. Der Lizenzantrag für
+    <%= @request.team&.name %> bleibt beantragt, die Lizenz ist aber noch nicht spielberechtigt. Der antragstellende Verein
+    kann jetzt:
+  </p>
+  <ul>
+    <li>einen korrigierten Zweitlizenz-Antrag stellen, ohne neue Lizenzgebühr, oder</li>
+    <li>den Lizenzantrag zurückziehen. Nach der Karenzzeit bleibt er kostenpflichtig.</li>
+  </ul>
 <% end %>
 
 <p>Alle Anträge eures Vereins findet ihr im Saisonmanager unter „Zweitlizenz-Anträge“:</p>

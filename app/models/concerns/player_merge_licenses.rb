@@ -62,6 +62,8 @@ module PlayerMergeLicenses
         master.gf_end_request_license!(request, user_id)
       elsif closed
         master.gf_drop_request_marker!(request)
+      elsif request.open? && request.second_license?
+        master.gf_mark_open_request!(request)
       end
     end
   end
@@ -100,7 +102,7 @@ module PlayerMergeLicenses
     entry = { 'license_status_id' => free ? License::DENIED : License::WITHDRAWN, 'created_by' => user_id,
               'created_at' => Time.current.iso8601, 'reason' => request.decision_reason }
     entry[License::FREE_REJECTION_KEY] = true if free
-    if license['express'].present? && !request.data['express_notified']
+    if license['express'].present? && !request.express_announced?
       license['express'] = false
       entry[License::EXPRESS_WAIVED_KEY] = true
     end

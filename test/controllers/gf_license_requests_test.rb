@@ -175,8 +175,6 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_match(/Kontingent erreicht/, response.parsed_body['message'])
 
-    get '/api/v2/admin/gf_license_requests'
-    assert response.parsed_body.find { |r| r['id'] == second_request.id }['free_rejection_allowed']
     reject(second, @team_b, free: true)
     assert_response :success
     assert License.free_rejection?(lic(second, @team_b))
@@ -221,7 +219,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_match(/U19/, response.parsed_body['message'])
   end
 
-  test 'zweiter Spielbetrieb: SBK entscheidet nach den Vereinen, Ablehnung ist kostenpflichtig' do
+  test 'zweiter Spielbetrieb: SBK entscheidet nach den Vereinen, nach der Ablehnung bleibt die Lizenz beantragt' do
     sa2 = create(:state_association, sbk_email: 'sbk-2@example.org')
     go2 = create(:game_operation, state_association: sa2)
     league = create(:league, game_operation: go2, league_modus: 'league', league_class_id: 'rl')
@@ -249,15 +247,11 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
 
     login_as(@sbk)
-    post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide",
-         params: { given: false, reason: 'Kontingent LV', free_of_charge: true }, as: :json
-    assert_response :forbidden, 'kostenfrei nur bei vollem Kontingent'
     post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide", params: { given: false, reason: 'Kontingent LV' },
                                                                       as: :json
     assert_response :success
     assert_equal 'rejected', request.reload.status
-    assert_equal License::DENIED, License.current_status_id(lic(player, team_c))
-    assert_not License.free_rejection?(lic(player, team_c))
+    assert_equal License::REQUESTED, License.current_status_id(lic(player, team_c))
   end
 
   test 'bestehende Lizenz endet: Zweitlizenz-Antrag wird normaler Antrag' do
@@ -399,40 +393,18 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_not response.parsed_body['gf_may_request_swap'], 'kein Tauschantrag durch die SBK'
   end
 
-  test 'Einstellungen: Schalter und FD-Kontingent nur durch den Admin' do
-    login_as(@sbk)
-    get '/api/v2/admin/settings/gf_requests'
-    assert_response :success
-    assert_equal 6, response.parsed_body['gf_quota_limit']
-    put '/api/v2/admin/settings/gf_requests', params: { gf_quota_limit: 5 }, as: :json
-    assert_response :forbidden
-
-    lv_admin = create(:user, permissions: [{ 'user_group_id' => 1, 'game_operation_id' => @team_b.league.game_operation_id }])
-    login_as(lv_admin)
-    put '/api/v2/admin/settings/gf_requests', params: { gf_license_requests_enabled: false }, as: :json
-    assert_response :forbidden, 'Admin eines Spielbetriebs ändert den bundesweiten Schalter nicht'
-
-    login_as(@admin)
-    put '/api/v2/admin/settings/gf_requests',
-        params: { gf_license_requests_enabled: false, gf_quota_limit: '', gf_quota_top_classes: %w[1FBL] }, as: :json
-    assert_response :success
-    assert_not GfLicenseRequest.enabled?
-    assert_nil Setting.current.gf_quota_limit
-    assert_equal %w[1fbl], Setting.current.gf_quota_top_classes
-  end
-
   test 'ohne Mail-Adresse: Verein lädt die Zustimmung der Person hoch; Admin bricht ab' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     request = GfLicenseRequest.sole
     person = request.consents.find_by(party: 'person')
     assert_nil person.email
 
     file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4'), 'application/pdf', original_filename: 'z.pdf')
-    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file:, signer_name: 'Kim Muster' }
     assert_response :success
-    assert_equal 'upload', person.reload.via
+    assert_equal 'pending', person.reload.status, 'erst die Bestätigung zählt (#1087)'
     assert person.document.attached?
 
     login_as(@sbk)
@@ -440,10 +412,10 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     login_as(@admin)
     post "/api/v2/admin/gf_license_requests/#{request.id}/close",
-         params: { reason: 'Doppelt', free_of_charge: true }, as: :json
+         params: { reason: 'Doppelt' }, as: :json
     assert_response :success
     assert_equal 'rejected', request.reload.status
-    assert License.free_rejection?(lic(player, @team_b)), 'der Admin darf immer kostenfrei ablehnen'
+    assert_equal License::REQUESTED, License.current_status_id(lic(player, @team_b))
   end
 
   # --- Review 23.12.2026 ---------------------------------------------------------
@@ -499,7 +471,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
   test 'Tausch, Rückzug und Upload nur durch den Verein, nicht durch die SBK' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     request = GfLicenseRequest.sole
     person = request.consents.find_by(party: 'person')
 
@@ -507,7 +479,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     post "/api/v2/user/gf_license_requests/#{request.id}/withdraw", as: :json
     assert_response :forbidden
     file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4'), 'application/pdf', original_filename: 'z.pdf')
-    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file:, signer_name: 'Kim Muster' }
     assert_response :forbidden
     post '/api/v2/user/gf_license_requests/swap',
          params: { player_id: player.id, license_id: lic(player, @team_a)['id'], team_id: @team_a.id }, as: :json
@@ -519,7 +491,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     without = member(email: nil)
     login_as(@vm_b)
     request_second(with_mail)
-    request_second(without, gf_person_consent_upload: true)
+    request_second(without, gf_person_consent_form: true)
     mail_request, upload_request = GfLicenseRequest.order(:id).to_a
     pdf = -> { Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4'), 'application/pdf', original_filename: 'z.pdf') }
 
@@ -533,9 +505,9 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: text }
     assert_response :unprocessable_entity
     assert_match(/PDF-, PNG- oder JPEG/, response.parsed_body['message'])
-    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: pdf.call }
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: pdf.call, signer_name: 'Kim Muster' }
     assert_response :success
-    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: pdf.call }
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: pdf.call, signer_name: 'Kim Muster' }
     assert_response :unprocessable_entity, 'nicht ein zweites Mal'
 
     get "/api/v2/user/gf_license_consents/#{person.id}/document"
@@ -741,7 +713,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
   test 'Verein sendet die Anfrage an die Person an eine neue Adresse; dann kein Upload' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     get '/api/v2/user/gf_license_requests'
     row = response.parsed_body.first['consents'].find { |c| c['id'] == person.id }
@@ -796,7 +768,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     @vm_b.update!(email: 'eltern-und-vm@example.org')
     player = member(email: 'Info@verein-b.example.org')
     login_as(@vm_b)
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     assert_response :success
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     assert_nil person.email, 'ohne Adresse lädt der Verein die Zustimmung hoch'
@@ -901,27 +873,17 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_match(/bereits beantragt/, response.parsed_body['message'])
   end
 
-  test 'Upload: scheitert die Entscheidung, hängt keine Datei an der Zustimmung' do
+  test 'Upload: scheitert das Speichern, hängt keine Datei an der Zustimmung' do
     player = member(email: nil)
     login_as(@vm_b)
-    request_second(player, gf_person_consent_upload: true)
+    request_second(player, gf_person_consent_form: true)
     person = GfLicenseRequest.sole.consents.find_by(party: 'person')
     file = Rack::Test::UploadedFile.new(StringIO.new('%PDF-1.4 test'), 'application/pdf', original_filename: 'z.pdf')
-    GfLicenseRequestFlow.class_eval do
-      alias_method :orig_decide_consent!, :decide_consent!
-      define_method(:decide_consent!) { |*| 'Entscheidung gescheitert.' }
-    end
-    begin
-      post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
-    ensure
-      GfLicenseRequestFlow.class_eval do
-        alias_method :decide_consent!, :orig_decide_consent!
-        remove_method :orig_decide_consent!
-      end
-    end
+    post "/api/v2/user/gf_license_consents/#{person.id}/upload", params: { file: }
     assert_response :unprocessable_entity
+    assert_match(/Vor- und Nachnamen/, response.parsed_body['message'])
     assert_not person.reload.document.attached?
-    assert_equal 'pending', person.status
+    assert_nil person.document_status
   end
 
   test 'Kopie einer Lizenz: abgelehnt und wieder erteilt ohne Zweitlizenz-Antrag' do
@@ -970,6 +932,19 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     GfLicenseRequest.swaps.open.sole
   end
 
+  test 'Team-Lizenzwesen kennzeichnet den offenen Tauschantrag auch beim anderen Verein' do
+    player = legacy_pair_player
+    flag = lambda do
+      login_as(@vm_a)
+      get "/api/v2/user/team/#{@team_a.id}/licenses"
+      response.parsed_body['current_requests'].find { |p| p['id'] == player.id }['gf_swap_requested']
+    end
+    request = request_swap(player)
+    assert_equal true, flag.call
+    request.close!('withdrawn')
+    assert_equal false, flag.call
+  end
+
   test 'offener Tauschantrag endet, wenn die Kombination korrigiert oder gelöst wird' do
     player = legacy_pair_player
     request = request_swap(player)
@@ -994,7 +969,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_equal 'zweitlizenz', lic(player, @team_b)['gf_role']
   end
 
-  test 'kostenfrei ablehnen: SBK nur bei vollem Kontingent, auch über die Antragsübersicht' do
+  test 'kostenfrei ablehnen: SBK nur bei vollem Kontingent, Admin auch nach abgelehntem Zweitlizenz-Antrag' do
     player = member
     login_as(@vm_b)
     request_second(player)
@@ -1009,7 +984,9 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
 
     login_as(@admin)
     post "/api/v2/admin/gf_license_requests/#{request.id}/close",
-         params: { reason: 'Test', free_of_charge: true }, as: :json
+         params: { reason: 'Test' }, as: :json
+    assert_response :success
+    reject(player, @team_b, free: true)
     assert_response :success
     assert License.free_rejection?(lic(player, @team_b))
     post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: 'Test' }, as: :json

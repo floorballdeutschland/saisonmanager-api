@@ -230,8 +230,9 @@ class GfQuota
     return false unless player.gf_base_status(granted) == License::APPROVED &&
                         player.gf_base_status(existing) == License::REQUESTED
 
+    # Mit Person: Altbestände teilen sich vereinzelt Lizenz-IDs.
     ids = [request.license_id, request.existing_license_id]
-    !GfLicensePair.exists?(erst_license_id: ids, zweit_license_id: ids)
+    !GfLicensePair.exists?(player_id: player.id, erst_license_id: ids, zweit_license_id: ids)
   end
 
   def not_counted?(entry)

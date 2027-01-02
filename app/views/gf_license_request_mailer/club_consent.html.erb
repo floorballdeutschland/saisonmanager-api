@@ -10,6 +10,7 @@
   <% if @request.second_license? %>
     <li>Neue Lizenz als <%= @request.requested_role == 'erstlizenz' ? 'Erstlizenz' : 'Zweitlizenz' %>: <%= @request.team&.name %></li>
   <% end %>
+  <li>Antragsnummer: <%= @request.number %></li>
 </ul>
 
 <p>Zustimmen oder ablehnen könnt ihr im Saisonmanager unter „Zweitlizenz-Anträge“:</p>

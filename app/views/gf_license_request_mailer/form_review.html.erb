@@ -1,0 +1,23 @@
+<h2><%= @kind_label %>: Formular zur Bestätigung</h2>
+
+<p>
+  Für <strong><%= @player.first_name %> <%= @player.last_name %></strong> hat der antragstellende Verein die
+  unterschriebene Zustimmung zum <%= @kind_label %> hochgeladen, weil keine E-Mail-Adresse vorhanden ist.
+</p>
+
+<ul>
+  <li>Mannschaften: <%= @request.team&.name %> (<%= @request.team&.league&.name %>) und <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
+  <li>Antragsnummer: <%= @request.number %></li>
+</ul>
+
+<p>
+  Bitte prüft, ob es das richtige Formular zum richtigen Antrag ist und Namen und Unterschriften vorhanden sind. Erst
+  mit eurer Bestätigung gilt die Zustimmung.
+</p>
+
+<%= render 'gf_license_request_mailer/button', url: @requests_url, label: 'Zu den Zweitlizenz-Anträgen' %>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

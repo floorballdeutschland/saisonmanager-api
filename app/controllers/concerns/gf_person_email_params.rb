@@ -4,20 +4,18 @@
 module GfPersonEmailParams
   extend ActiveSupport::Concern
 
-  GF_PERSON_EMAIL_REFUSAL = 'Bitte eine Adresse der Person bzw. der Erziehungsberechtigten angeben oder die ' \
-                            'Zustimmung hochladen.'.freeze
+  GF_PERSON_EMAIL_REFUSAL = 'Bitte eine E-Mail-Adresse der Person bzw. der Erziehungsberechtigten angeben. Gibt es ' \
+                            'keine, bitte das Formular verwenden.'.freeze
 
   private
 
   # Adresse der Person bzw. der Erziehungsberechtigten (Fund 3): angegeben
-  # (`gf_person_email`), hinterlegt oder die Zustimmung wird gleich hochgeladen
-  # (`gf_person_consent_upload`). Absagetext oder nil.
-  #
-  # Mit `gf_person_consent_upload` entsteht die Zustimmung der Person ohne
-  # Adresse und ohne Mail, auch wenn eine hinterlegt ist: Sonst scheiterte der
-  # anschließende Upload (nur ohne Adresse).
+  # (`gf_person_email`) oder hinterlegt. Sie ist Pflicht (#1087), außer der
+  # Verein wählt ausdrücklich das Formular (`gf_person_consent_form`): Dann
+  # entsteht die Zustimmung ohne Adresse und ohne Mail, auch wenn eine
+  # hinterlegt ist. Absagetext oder nil.
   def gf_person_email_refusal(flow, team, existing_team, guardian_email)
-    return nil if gf_person_consent_upload?
+    return nil if gf_person_consent_form?
 
     email = gf_person_email_param
     return 'Bitte eine gültige E-Mail-Adresse der Person angeben.' if email && !email.match?(URI::MailTo::EMAIL_REGEXP)
@@ -29,8 +27,8 @@ module GfPersonEmailParams
     GF_PERSON_EMAIL_REFUSAL
   end
 
-  def gf_person_consent_upload?
-    [true, 'true'].include?(params[:gf_person_consent_upload])
+  def gf_person_consent_form?
+    [true, 'true'].include?(params[:gf_person_consent_form])
   end
 
   def gf_person_email_param

@@ -42,6 +42,13 @@ class GfLicensePair < ApplicationRecord
     competition_events(player_id, season_id, female).merge(GfLicensePairEvent.counted_swaps).count
   end
 
+  # Wer von `player_ids` in dieser Saison und diesem Wettbewerb schon getauscht
+  # hat, mit einer Abfrage für die Liste im Team-Lizenzwesen.
+  def self.swapped_player_ids(player_ids, season_id, female)
+    for_competition(player_ids, season_id, female).joins(:events).merge(GfLicensePairEvent.counted_swaps)
+                                                  .distinct.pluck(:player_id).to_set
+  end
+
   # Korrekturen der Saison im Wettbewerb (#1061, höchstens eine durch die SBK).
   # Die nachträgliche Kennzeichnung durch den Admin zählt nicht.
   def self.corrections(player_id, season_id, female)

@@ -926,7 +926,7 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
       mailer_class: 'GfLicenseRequestMailer',
       action_name: 'person_consent',
       description: 'Zweitlizenz-/Tauschantrag (#1063): Link zur Zustimmung an die Person, bei ' \
-                   'Minderjährigen an die Erziehungsberechtigten.',
+                   'Minderjährigen an die Sorgeberechtigten (leben sie getrennt, an beide).',
       default_subject: '{{kind}}: Deine Zustimmung wird benötigt – {{player_name}}',
       default_from: nil,
       default_reply_to: nil,
@@ -934,6 +934,34 @@ module EmailTemplateCatalog # rubocop:disable Metrics/ModuleLength -- reine Date
         { key: 'player_name', description: 'Vor- und Nachname der Person' },
         { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
         { key: 'url', description: 'Link zur Bestätigungsseite (persönlich, gilt bis zur Entscheidung)' }
+      ]
+    },
+    'GfLicenseRequestMailer#form_review' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'form_review',
+      description: 'Zweitlizenz-/Tauschantrag (#1087): Der Verein hat das unterschriebene Formular der Person ' \
+                   'hochgeladen. An die SBK, die es bestätigt (Spielbetrieb der neuen Lizenz, beim Tausch der ' \
+                   'mit der höheren Ligaklasse).',
+      default_subject: '{{kind}}: Formular zur Bestätigung – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' }
+      ]
+    },
+    'GfLicenseRequestMailer#form_rejected' => {
+      mailer_class: 'GfLicenseRequestMailer',
+      action_name: 'form_rejected',
+      description: 'Zweitlizenz-/Tauschantrag (#1087): Die SBK hat das hochgeladene Formular zurückgewiesen. An den ' \
+                   'antragstellenden Verein.',
+      default_subject: '{{kind}}: Formular zurückgewiesen – {{player_name}}',
+      default_from: nil,
+      default_reply_to: nil,
+      placeholders: [
+        { key: 'player_name', description: 'Vor- und Nachname der Person' },
+        { key: 'kind', description: '„Zweitlizenz-Antrag“ oder „Tauschantrag Erst-/Zweitlizenz“' },
+        { key: 'reason', description: 'Grund der Zurückweisung' }
       ]
     },
     'GfLicenseRequestMailer#club_consent' => {

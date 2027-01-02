@@ -1,0 +1,25 @@
+<h2><%= @kind_label %>: Formular zurückgewiesen</h2>
+
+<p>
+  Das hochgeladene Formular zur Zustimmung von <strong><%= @player.first_name %> <%= @player.last_name %></strong>
+  wurde zurückgewiesen.
+</p>
+
+<p>Grund: <%= @reason %></p>
+
+<ul>
+  <li>Mannschaften: <%= @request.team&.name %> (<%= @request.team&.league&.name %>) und <%= @request.existing_team&.name %> (<%= @request.existing_team&.league&.name %>)</li>
+  <li>Antragsnummer: <%= @request.number %></li>
+</ul>
+
+<p>
+  Die Datei ist gelöscht, der Antrag bleibt offen. Bitte ladet das Formular korrigiert neu hoch oder tragt eine
+  E-Mail-Adresse der Person bzw. der Sorgeberechtigten nach:
+</p>
+
+<%= render 'gf_license_request_mailer/button', url: @requests_url, label: 'Zu den Zweitlizenz-Anträgen' %>
+
+<p>
+  Das Saisonmanager-Team<br>
+  <a href="<%= frontend_base_url %>"><%= frontend_host %></a>
+</p>

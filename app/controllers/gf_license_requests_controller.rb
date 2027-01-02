@@ -2,6 +2,7 @@
 # Teamseite (#1063).
 class GfLicenseRequestsController < ApplicationController
   include GfRequestClubFlags
+  include GfPersonEmailParams
 
   # Schalter aus: Neue Anträge entstehen nicht mehr, offene laufen weiter
   # (Liste, Zustimmungen, Rückzug, Upload; Festlegung 23.12.2026).
@@ -48,10 +49,30 @@ class GfLicenseRequestsController < ApplicationController
     if params[:license_id].present? && GfLicenseRequest.for_license(player.id, params[:license_id].to_s)
       result = result.merge(request_exists: true)
     end
+    # Ohne früheren Antrag fragt die Seite beim erneuten Beantragen die Rolle ab (#1077).
+    result = result.merge(role_required: reopen_role_unknown?(player)) if params[:license_id].present?
     render json: result
   end
 
-  # POST user/gf_license_requests/swap { player_id, license_id, team_id }
+  # GET user/players/:id/gf_swap_check?team_id=&license_id=
+  # Vor dem Tauschantrag: Ist eine Adresse der Person hinterlegt? Nur ja oder
+  # nein, nie die Adresse. Ohne Recht am Team oder ohne möglichen Tausch ein
+  # leeres Ergebnis statt 403; die Absage begründet der Antrag selbst.
+  def swap_check
+    team = Team.find(params[:team_id])
+    return render json: {} unless GfLicenseRequest.enabled? && club_side?(team)
+
+    player = Player.find(params[:id])
+    license = player.license_by_id(params[:license_id])
+    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
+    return render json: {} if license.nil? || flow.swap_blocked_reason(license, team.main_round_team)
+
+    render json: { person_email_on_file: flow.planned_person_email(*swap_teams(player, license), nil).present? }
+  end
+
+  # POST user/gf_license_requests/swap { player_id, license_id, team_id,
+  #   gf_person_email, gf_person_consent_form }
+  # Die Zustimmung der Person braucht eine Adresse oder das Formular (#1087).
   # Nur Verein (VM/TM) und Admin, nicht die SBK (Festlegung 23.12.2026).
   def create_swap
     team = Team.find(params[:team_id])
@@ -67,8 +88,16 @@ class GfLicenseRequestsController < ApplicationController
       license = player.license_by_id(params[:license_id])
       flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
       error = license ? flow.swap_blocked_reason(license, team.main_round_team) : 'Lizenz nicht gefunden.'
-      error ||= flow.guardian_email_refusal(params[:guardian_email], swap_teams(player, license))
-      request = flow.create_swap_request!(license, team.main_round_team, guardian_email: params[:guardian_email]) unless error
+      unless error
+        teams = swap_teams(player, license)
+        error = flow.guardian_email_refusal(params[:guardian_email], teams) ||
+                gf_person_email_refusal(flow, teams.first, teams.second, params[:guardian_email])
+      end
+      unless error
+        request = flow.create_swap_request!(license, team.main_round_team, guardian_email: params[:guardian_email],
+                                                                           explicit_email: gf_person_email_param,
+                                                                           consent_form: gf_person_consent_form?)
+      end
       error ||= 'Für diese Person ist bereits ein Tauschantrag offen.' unless request
     end
     return render json: { message: error }, status: :unprocessable_entity if error
@@ -81,13 +110,36 @@ class GfLicenseRequestsController < ApplicationController
   def withdraw
     request = GfLicenseRequest.find(params[:id])
     return render json: { message: 'Keine Berechtigung.' }, status: :forbidden unless requester?(request)
-    return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless request.open?
+    unless request.open? || request.awaiting_correction?
+      return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity
+    end
 
     flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
     done = ActiveRecord::Base.transaction { flow.withdraw!(request) }
     return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless done
 
     render json: request_json(request.reload)
+  end
+
+  # POST user/gf_license_requests/:id/correct { gf_requested_role,
+  #   gf_person_email, gf_person_consent_form }
+  # Korrigierter Zweitlizenz-Antrag zum selben Lizenzantrag (Festlegung
+  # 02.01.2027): ersetzt den abgelehnten oder noch offenen, ohne neue
+  # Lizenzgebühr, mit neuen Zustimmungen. Auch bei ausgeschaltetem Ablauf,
+  # sonst käme eine schon beantragte Lizenz nicht weiter.
+  def correct
+    previous = GfLicenseRequest.find(params[:id])
+    unless previous.second_license? && requester?(previous)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+
+    correction = GfSecondLicenseCorrection.new(previous, user: current_user, ph:, role: params[:gf_requested_role],
+                                                         email: gf_person_email_param,
+                                                         consent_form: gf_person_consent_form?)
+    error = correction.call { |flow, *args| gf_person_email_refusal(flow, *args) }
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    render json: request_json(correction.request.reload)
   end
 
   # POST user/gf_license_consents/:id/decide { given: true|false, reason }
@@ -107,13 +159,13 @@ class GfLicenseRequestsController < ApplicationController
   # Der antragstellende Verein schickt die Anfrage an die Person erneut, an die
   # hinterlegte oder an eine neue Adresse (etwa eine falsch eingegebene Adresse
   # der Erziehungsberechtigten): Die Adresse der Person pflegt ohnehin der
-  # Verein. Nur für die Zustimmung der Person; der alte Link gilt danach nicht
+  # Verein. Nur für die Zustimmung der Person bzw. der Sorgeberechtigten; der alte Link gilt danach nicht
   # mehr. Wartezeit und Adressprüfung in GfConsentResend (Festlegung
   # 23.12.2026).
   def resend_person_consent
     consent = GfLicenseConsent.find(params[:id])
     request = consent.gf_license_request
-    unless consent.party == 'person' && requester?(request)
+    unless consent.person? && requester?(request)
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
@@ -123,11 +175,28 @@ class GfLicenseRequestsController < ApplicationController
     render json: request_json(request.reload)
   end
 
-  # POST user/gf_license_consents/:id/upload (multipart: file)
-  # Rückfallweg ohne Mail-Adresse: Der antragstellende Verein lädt die
-  # unterschriebene Zustimmung der Person hoch. Mit Adresse entscheidet die
-  # Person selbst über den Link (Admin ausgenommen). PDF, PNG oder JPEG bis
-  # 10 MB.
+  # POST user/gf_license_consents/:id/use_form – vom Link auf das Formular
+  # umstellen (GfConsentFormSwitch): antragstellender Verein und Admin.
+  def use_consent_form
+    consent = GfLicenseConsent.find(params[:id])
+    request = consent.gf_license_request
+    unless consent.party == 'person' && requester?(request)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+
+    error = GfConsentFormSwitch.new(consent).call
+    return render json: { message: error }, status: :unprocessable_entity if error
+
+    render json: request_json(request.reload)
+  end
+
+  # POST user/gf_license_consents/:id/upload (multipart: file, signer_name,
+  # custody, second_name)
+  # Notweg ohne Mail-Adresse (#1087): Der antragstellende Verein lädt das
+  # unterschriebene Formular hoch, mit den Namen und bei Minderjährigen der
+  # Sorgerechts-Angabe. Die Zustimmung bleibt ausstehend, bis die SBK es
+  # bestätigt (GfConsentForm). Mit Adresse entscheidet die Person selbst über
+  # den Link (Admin ausgenommen). PDF, PNG oder JPEG bis 10 MB.
   def upload_person_consent
     consent = GfLicenseConsent.find(params[:id])
     request = consent.gf_license_request
@@ -135,35 +204,50 @@ class GfLicenseRequestsController < ApplicationController
       return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
     end
 
-    # Unter Sperre der Zustimmung: Ein zweiter, gleichzeitiger Upload sieht sie
-    # danach entschieden und ersetzt den Beleg nicht. Scheitert die
-    # Entscheidung (Text oder Exception), rollt auch das Anhängen zurück; die
-    # Datei lädt Active Storage erst nach dem Commit hoch, eine Datei mit
-    # Personendaten bleibt so nicht liegen (Review 23.12.2026).
+    # Unter Sperre der Zustimmung: Ein zweiter, gleichzeitiger Upload ersetzt den
+    # Beleg nicht. Scheitert das Speichern, rollt auch das Anhängen zurück; die
+    # Datei lädt Active Storage erst nach dem Commit hoch (Review 23.12.2026).
     # Sperrfolge wie in GfLicenseRequestFlow (Person, dann Antrag/Zustimmung),
     # sonst Deadlock mit einer gleichzeitigen Entscheidung über den Link.
     error = nil
     ActiveRecord::Base.transaction do
       player_id = GfLicenseRequest.where(id: request.id).pick(:player_id)
       Player.lock.where(id: player_id).pick(:id)
+      request.lock!
       consent.with_lock do
         # Inzwischen zusammengeführt: dann neu laden lassen statt mit der
         # falschen Person zu sperren.
-        if request.reload.player_id != player_id
+        if request.player_id != player_id
           error = 'Der Antrag wurde inzwischen geändert. Bitte die Seite neu laden.'
           next
         end
-        error = upload_error(consent, request.reload, params[:file])
-        next if error
-
-        consent.document.attach(params[:file])
-        error = decide_error(consent, true, via: 'upload')
+        error = upload_error(consent, request, params[:file]) || attach_form(consent, request)
       end
       raise ActiveRecord::Rollback if error
     end
     return render json: { message: error }, status: :unprocessable_entity if error
 
+    GfLicenseRequestNotifier.form_review(consent.reload)
     render json: request_json(request.reload)
+  end
+
+  # GET user/gf_license_requests/:id/form – Angaben für die Druckansicht des
+  # Formulars (#1087), gleicher Kreis wie beim hochgeladenen Dokument.
+  def form
+    request = GfLicenseRequest.find(params[:id])
+    consent = request.consents.find_by(party: 'person')
+    unless consent && document_viewer?(consent)
+      return render json: { message: 'Keine Berechtigung.' }, status: :forbidden
+    end
+
+    player = request.player
+    team, existing = [request.team, request.existing_team].map { |t| form_team_json(t) }
+    render json: {
+      id: request.id, number: request.number, kind: request.kind, female: request.female, season_name: Setting.season_name(request.season_id),
+      player: { id: player.id, name: "#{player.first_name} #{player.last_name}", birthdate: player.birthdate&.iso8601 },
+      minor: GfLicenseRequestFlow.new(player, user: current_user, ph:).minor?,
+      requested_role: request.requested_role, team:, existing_team: existing, open: request.open?
+    }
   end
 
   # GET user/gf_license_consents/:id/document – die hochgeladene Zustimmung:
@@ -212,12 +296,28 @@ class GfLicenseRequestsController < ApplicationController
   def upload_error(consent, request, file)
     return 'Der Antrag ist nicht mehr offen.' unless request.open? && consent.status == 'pending'
     if consent.email.present? && ph[:admin].blank?
-      return 'Die Person stimmt über den Link in ihrer E-Mail zu. Hochladen ist nur ohne E-Mail-Adresse möglich.'
+      return 'Die Person stimmt über den Link in ihrer E-Mail zu. Zum Hochladen bitte ' \
+             'zuerst auf das Formular umstellen.'
     end
-    return 'Bitte die unterschriebene Zustimmung hochladen.' unless file.respond_to?(:read)
+    return 'Das Formular liegt der SBK schon zur Bestätigung vor.' if consent.document_pending?
+    return 'Bitte das unterschriebene Formular hochladen.' unless file.respond_to?(:read)
     return 'Bitte eine PDF-, PNG- oder JPEG-Datei hochladen.' unless UPLOAD_TYPES.include?(Marcel::MimeType.for(file))
     return 'Die Datei ist größer als 10 MB.' if file.size > UPLOAD_MAX_BYTES
 
+    nil
+  end
+
+  # Angaben und Datei an die Zustimmung; Absagetext oder nil.
+  def attach_form(consent, request)
+    minor = GfLicenseRequestFlow.new(request.player, user: current_user, ph:).minor?
+    signer = GfConsentSigner.new(consent, params, minor:)
+    error = signer.refusal(form: true)
+    return error if error
+
+    signer.apply!(form: true)
+    consent.update!(document_status: 'pending', document_uploaded_at: Time.current, document_reviewed_at: nil,
+                    document_reviewed_by: nil, document_reject_reason: nil)
+    consent.document.attach(params[:file])
     nil
   end
 
@@ -240,6 +340,12 @@ class GfLicenseRequestsController < ApplicationController
                         .decide_consent!(consent, given, via:, reason: params[:reason])
   end
 
+  def reopen_role_unknown?(player)
+    lid = params[:license_id].to_s
+    GfLicenseRequest.second_licenses.where(player_id: player.id)
+                    .where('license_id = :id OR existing_license_id = :id', id: lid).none?
+  end
+
   def license_request_target(team)
     main = team.stored_main_round_team
     [main, main.league]
@@ -257,11 +363,21 @@ class GfLicenseRequestsController < ApplicationController
     request.consents.any? { |c| %w[home_club other_club].include?(c.party) && club_consent_allowed?(c) }
   end
 
+  # Mannschaft für die Übersicht „Erstlizenz | Zweitlizenz“ auf dem Formular.
+  def form_team_json(team)
+    return { name: nil, league_name: nil } unless team
+
+    { id: team.id, name: team.name, club_name: team.club&.name, league_id: team.league_id,
+      league_name: team.league&.name, game_operation_name: team.main_round_league&.game_operation&.name }
+  end
+
   # Zustimmen/Ablehnen nur, solange der Antrag offen ist (Fund 14).
   def request_json(request)
+    with_custody = request.consents.select(&:person?).all? { |c| document_viewer?(c) }
+    consents = with_custody ? request.consents.sort_by(&:id) : request.neutral_consents
     request.as_summary_json.merge(club_request_flags(request)).merge(
-      consents: request.consents.sort_by(&:id).map do |c|
-        c.as_summary_json.merge(
+      consents: consents.map do |c|
+        c.as_summary_json(with_signers: true, with_custody:).merge(
           may_decide: request.open? && c.status == 'pending' && %w[home_club other_club].include?(c.party) &&
                       club_consent_allowed?(c)
         ).merge(club_consent_flags(c, request))
