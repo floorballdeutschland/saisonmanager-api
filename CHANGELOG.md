@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 
 ### Neu
 
+- Eigene Zweitlizenz-Frist je Landesverband (#1063): `second_license_deadline` ("MM-DD") in der Verbandsmaske, im Verbund geerbt. Ein Antrag danach wird vor dem Anlegen abgewiesen, es entsteht keine Gebühr. Maßgeblich ist der Spielbetrieb der beantragten Lizenz; leer oder später als die bundesweite Frist heißt: es gilt § 6.5 LZO. **Migration.**
 - Zustimmung der Person im Zweitlizenz- und Tauschantrag (#1087), wirksam mit dem Schalter aus #1063. **Migration.**
   - Eine Mail-Adresse der Person bzw. der Sorgeberechtigten ist Pflicht (angegeben oder hinterlegt), auch beim Tausch und beim erneuten Beantragen. Ohne Adresse wählt der Verein ausdrücklich das Formular (`gf_person_consent_form`, ersetzt `gf_person_consent_upload`).
   - Link-Seite bei Minderjährigen: Name und Sorgerechts-Angabe sind Pflicht (`signer_name`, `custody`). Leben gemeinsam Sorgeberechtigte getrennt, bekommt die zweite Person einen eigenen Link (`second_guardian`); erst mit beiden Zustimmungen geht der Antrag weiter.

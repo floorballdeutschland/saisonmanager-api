@@ -25,6 +25,7 @@ class StateAssociation < ApplicationRecord
     license_deadline
     license_request_cutoff
     express_request_cutoff
+    second_license_deadline
     gf_quota_limit
     gf_quota_top_limit
     gf_quota_top_classes
@@ -52,6 +53,8 @@ class StateAssociation < ApplicationRecord
   validate :parent_must_not_create_cycle
   validate :states_must_be_known
   validate :license_deadline_must_exist
+  validates :second_license_deadline, format: { with: /\A(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/,
+                                                message: 'als MM-TT angeben' }, allow_blank: true
   validates :license_deadline, format: { with: /\A(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/,
                                          message: 'als MM-TT angeben' }, allow_blank: true
   validates :license_request_cutoff, format: { with: LicenseRequestCutoffs::WEEKDAY_TIME,
@@ -63,6 +66,7 @@ class StateAssociation < ApplicationRecord
                                      allow_blank: true
   before_validation do
     self.license_deadline = license_deadline.presence
+    self.second_license_deadline = second_license_deadline.presence
     self.license_request_cutoff = license_request_cutoff.presence
     self.express_request_cutoff = express_request_cutoff.presence
   end
@@ -244,6 +248,12 @@ class StateAssociation < ApplicationRecord
   # keine Frist, beim Express: bis Spielbeginn.
   def effective_license_deadline
     effective_setting(:license_deadline).presence
+  end
+
+  # Frist für Zweitlizenz-Anträge in Ligen dieses Verbands ("MM-DD"); leer =
+  # nur die bundesweite Frist (GfLicenseRequestFlow#request_deadline).
+  def effective_second_license_deadline
+    effective_setting(:second_license_deadline).presence
   end
 
   def effective_license_request_cutoff
@@ -472,9 +482,11 @@ class StateAssociation < ApplicationRecord
       requested_license_playable:,
       team_info_editable_during_season:,
       license_deadline:,
+      second_license_deadline:,
       license_request_cutoff:,
       express_request_cutoff:,
       effective_license_deadline:,
+      effective_second_license_deadline:,
       effective_license_request_cutoff:,
       effective_express_request_cutoff:,
       # Doppellizenz-Kontingent (#1063): eigener und geerbter Stand.
@@ -565,11 +577,12 @@ class StateAssociation < ApplicationRecord
   # weg (LicenseDeadlineChecks#lv_license_period_end). Der 29.02. bleibt
   # erlaubt, er wird dort auf den 28.02. gelegt (Review 30.12.2026).
   def license_deadline_must_exist
-    return if license_deadline.blank? || errors.include?(:license_deadline)
+    %i[license_deadline second_license_deadline].each do |key|
+      value = public_send(key)
+      next if value.blank? || errors.include?(key)
 
-    month, day = license_deadline.split('-').map(&:to_i)
-    return if Date.valid_date?(2024, month, day)
-
-    errors.add(:license_deadline, 'ist kein gültiger Tag')
+      month, day = value.split('-').map(&:to_i)
+      errors.add(key, 'ist kein gültiger Tag') unless Date.valid_date?(2024, month, day)
+    end
   end
 end

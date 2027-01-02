@@ -68,7 +68,7 @@ class GfLicenseRequestFlow
       blocked: third ? [third] : blocked_reasons(team, existing, season_id),
       consents: planned_consents(team, existing_team, guardian_email).map { |c| GfLicenseConsent.new(c).label },
       open_requests: open_requests_hint(team, existing_team, season_id),
-      deadline: Setting.deadline_in_season('second_license_request_end', season_id)&.iso8601,
+      deadline: request_deadline(team, season_id).first&.iso8601,
       # Der Admin darf die Sperren mit Begründung übergehen (`gf_override_reason`).
       override_allowed: admin? && third.nil?
     }
@@ -94,7 +94,7 @@ class GfLicenseRequestFlow
   def blocked_reasons(team, existing, season_id, exclude_request_id: nil, measured_on: nil)
     season_id, female = self.class.competition_key(team, season_id)
     existing_team = player.gf_team_of(existing)
-    reasons = [deadline_reason(season_id, measured_on:)].compact
+    reasons = [deadline_reason(season_id, team:, measured_on:)].compact
     open = GfLicenseRequest.second_licenses.open.where(player_id: player.id, season_id:, female:)
     open = open.where.not(id: exclude_request_id) if exclude_request_id
     reasons << 'Für diese Person ist im Wettbewerb bereits ein Zweitlizenz-Antrag offen.' if open.exists?
@@ -105,12 +105,26 @@ class GfLicenseRequestFlow
 
   # Frist für Zweitlizenz-Anträge (§ 6.5), gemessen am Tag `measured_on`
   # (Vorgabe heute). Absagetext oder nil.
-  # Die Fundstelle nur einmal (Fund 13, Staging-Test 28.12.2026).
-  def deadline_reason(season_id, measured_on: nil)
-    deadline = Setting.deadline_in_season('second_license_request_end', season_id)
+  # Die Fundstelle nur einmal (Fund 13, Staging-Test 28.12.2026). `team`: die
+  # Mannschaft der beantragten Lizenz.
+  def deadline_reason(season_id, team:, measured_on: nil)
+    deadline, source = request_deadline(team, season_id)
     return nil unless deadline && (measured_on || Setting.berlin_today) > deadline
 
-    "Die Frist für Zweitlizenz-Anträge ist am #{deadline.strftime('%d.%m.%Y')} abgelaufen (§ 6.5 LZO)."
+    "Die Frist für Zweitlizenz-Anträge ist am #{deadline.strftime('%d.%m.%Y')} abgelaufen (#{source})."
+  end
+
+  # Frist für die beantragte Lizenz samt Fundstelle: bundesweit § 6.5 LZO, in
+  # Ligen eines Landesverbands dessen eigene, wenn sie früher endet (SBK Ost:
+  # 15.01.). Verlängern kann ein Verband die bundesweite Frist nicht.
+  def request_deadline(team, season_id)
+    national = [Setting.deadline_in_season('second_license_request_end', season_id), '§ 6.5 LZO']
+    go = team&.main_round_team&.league&.game_operation
+    month_day = go && !go.national? && go.state_association&.effective_second_license_deadline
+    own = month_day.presence && Setting.month_day_in_season(month_day, season_id)
+    return national unless own && (national.first.nil? || own < national.first)
+
+    [own, 'Ordnung des Landesverbands']
   end
 
   def quota_reasons(team, existing_team, season_id)

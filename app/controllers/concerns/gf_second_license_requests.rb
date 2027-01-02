@@ -128,7 +128,7 @@ module GfSecondLicenseRequests
     # Eine abgelehnte Reaktivierung nach Transfer bleibt eine Reaktivierung
     # (Festlegung 23.12.2026): dieselbe Kombination, keine neuen Zustimmungen,
     # nur die Frist, gemessen an der Reaktivierung (wie request_license).
-    return gf_reactivation_deadline_reason(flow, license) if License.pending_reactivation?(license)
+    return gf_reactivation_deadline_reason(flow, license, team) if License.pending_reactivation?(license)
     # Direkt von abgelehnt/zurückgezogen/gelöscht auf erteilt liefe an
     # Zustimmungen und Frist vorbei (Review 23.12.2026).
     return GF_REOPEN_APPROVE_REFUSAL if target == License::APPROVED
@@ -156,11 +156,11 @@ module GfSecondLicenseRequests
     @gf_created_request ? nil : GF_OPEN_REQUEST_REFUSAL
   end
 
-  def gf_reactivation_deadline_reason(flow, license)
+  def gf_reactivation_deadline_reason(flow, license, team)
     entries = Array(license['history']).select { |h| h.is_a?(Hash) && h[License::REACTIVATION_KEY] }
     latest = entries.max_by { |h| LicenseEffectiveStatus.sort_key(h) }
     at = latest && latest['created_at'].presence && Time.zone.parse(latest['created_at'].to_s)
-    flow.deadline_reason(license['season_id'], measured_on: at && Setting.berlin_date(at))
+    flow.deadline_reason(license['season_id'], team:, measured_on: at && Setting.berlin_date(at))
   end
 
   # Die neue Lizenz eines schon erteilten Antrags lebt wieder auf (die
@@ -230,7 +230,7 @@ module GfSecondLicenseRequests
     flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
     return unless flow.existing_license(team, license['season_id'])
 
-    reason = flow.deadline_reason(license['season_id'])
+    reason = flow.deadline_reason(license['season_id'], team:)
     raise Refused, reason if reason
   end
 
