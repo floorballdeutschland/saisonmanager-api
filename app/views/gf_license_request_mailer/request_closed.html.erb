@@ -18,6 +18,18 @@
   </p>
 <% end %>
 
+<% if @awaiting_correction %>
+  <p>
+    Abgelehnt ist nur der Zweitlizenz-Antrag, dafür entstehen keine Kosten. Der Lizenzantrag für
+    <%= @request.team&.name %> bleibt beantragt, die Lizenz ist aber noch nicht spielberechtigt. Der antragstellende Verein
+    kann jetzt:
+  </p>
+  <ul>
+    <li>einen korrigierten Zweitlizenz-Antrag stellen, ohne neue Lizenzgebühr, oder</li>
+    <li>den Lizenzantrag zurückziehen. Nach der Karenzzeit bleibt er kostenpflichtig.</li>
+  </ul>
+<% end %>
+
 <p>Alle Anträge eures Vereins findet ihr im Saisonmanager unter „Zweitlizenz-Anträge“:</p>
 
 <%= render 'gf_license_request_mailer/button', url: @requests_url, label: 'Zu den Zweitlizenz-Anträgen' %>

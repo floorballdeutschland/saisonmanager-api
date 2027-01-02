@@ -196,7 +196,7 @@ class UserTasks
   end
 
   def open_gf_consents
-    @open_gf_consents ||= gf_requests_scope.to_a.flat_map(&:pending_consents)
+    @open_gf_consents ||= gf_requests_scope.select(&:open?).flat_map(&:pending_consents)
   end
 
   # GfRequestClubFlags#gf_requests_scope liest Saison und „alle“ aus der
@@ -243,10 +243,13 @@ class UserTasks
     entry && LicenseEffectiveStatus.parse_time(entry['created_at'])
   end
 
-  # Zweitlizenz-Anträge, denen noch Zustimmungen fehlen: Über die Lizenz kann
+  # Zweitlizenz-Anträge, denen noch Zustimmungen fehlen oder die abgelehnt und
+  # noch nicht ersetzt sind: Über die Lizenz kann
   # der Verband noch nicht entscheiden.
   def waiting_license_ids
-    GfLicenseRequest.second_licenses.where(status: 'pending_consents').pluck(:license_id).to_set(&:to_s)
+    requests = GfLicenseRequest.second_licenses
+    (requests.where(status: 'pending_consents').pluck(:license_id) +
+      requests.where(status: 'rejected').includes(:player).select(&:awaiting_correction?).map(&:license_id)).to_set(&:to_s)
   end
 
   def player_change_requests

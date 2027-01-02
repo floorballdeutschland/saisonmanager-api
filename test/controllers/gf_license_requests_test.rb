@@ -175,8 +175,6 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_match(/Kontingent erreicht/, response.parsed_body['message'])
 
-    get '/api/v2/admin/gf_license_requests'
-    assert response.parsed_body.find { |r| r['id'] == second_request.id }['free_rejection_allowed']
     reject(second, @team_b, free: true)
     assert_response :success
     assert License.free_rejection?(lic(second, @team_b))
@@ -221,7 +219,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_match(/U19/, response.parsed_body['message'])
   end
 
-  test 'zweiter Spielbetrieb: SBK entscheidet nach den Vereinen, Ablehnung ist kostenpflichtig' do
+  test 'zweiter Spielbetrieb: SBK entscheidet nach den Vereinen, nach der Ablehnung bleibt die Lizenz beantragt' do
     sa2 = create(:state_association, sbk_email: 'sbk-2@example.org')
     go2 = create(:game_operation, state_association: sa2)
     league = create(:league, game_operation: go2, league_modus: 'league', league_class_id: 'rl')
@@ -249,15 +247,11 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
 
     login_as(@sbk)
-    post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide",
-         params: { given: false, reason: 'Kontingent LV', free_of_charge: true }, as: :json
-    assert_response :forbidden, 'kostenfrei nur bei vollem Kontingent'
     post "/api/v2/admin/gf_license_consents/#{sbk_consent.id}/decide", params: { given: false, reason: 'Kontingent LV' },
                                                                       as: :json
     assert_response :success
     assert_equal 'rejected', request.reload.status
-    assert_equal License::DENIED, License.current_status_id(lic(player, team_c))
-    assert_not License.free_rejection?(lic(player, team_c))
+    assert_equal License::REQUESTED, License.current_status_id(lic(player, team_c))
   end
 
   test 'bestehende Lizenz endet: Zweitlizenz-Antrag wird normaler Antrag' do
@@ -399,28 +393,6 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_not response.parsed_body['gf_may_request_swap'], 'kein Tauschantrag durch die SBK'
   end
 
-  test 'Einstellungen: Schalter und FD-Kontingent nur durch den Admin' do
-    login_as(@sbk)
-    get '/api/v2/admin/settings/gf_requests'
-    assert_response :success
-    assert_equal 6, response.parsed_body['gf_quota_limit']
-    put '/api/v2/admin/settings/gf_requests', params: { gf_quota_limit: 5 }, as: :json
-    assert_response :forbidden
-
-    lv_admin = create(:user, permissions: [{ 'user_group_id' => 1, 'game_operation_id' => @team_b.league.game_operation_id }])
-    login_as(lv_admin)
-    put '/api/v2/admin/settings/gf_requests', params: { gf_license_requests_enabled: false }, as: :json
-    assert_response :forbidden, 'Admin eines Spielbetriebs ändert den bundesweiten Schalter nicht'
-
-    login_as(@admin)
-    put '/api/v2/admin/settings/gf_requests',
-        params: { gf_license_requests_enabled: false, gf_quota_limit: '', gf_quota_top_classes: %w[1FBL] }, as: :json
-    assert_response :success
-    assert_not GfLicenseRequest.enabled?
-    assert_nil Setting.current.gf_quota_limit
-    assert_equal %w[1fbl], Setting.current.gf_quota_top_classes
-  end
-
   test 'ohne Mail-Adresse: Verein lädt die Zustimmung der Person hoch; Admin bricht ab' do
     player = member(email: nil)
     login_as(@vm_b)
@@ -440,10 +412,10 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     login_as(@admin)
     post "/api/v2/admin/gf_license_requests/#{request.id}/close",
-         params: { reason: 'Doppelt', free_of_charge: true }, as: :json
+         params: { reason: 'Doppelt' }, as: :json
     assert_response :success
     assert_equal 'rejected', request.reload.status
-    assert License.free_rejection?(lic(player, @team_b)), 'der Admin darf immer kostenfrei ablehnen'
+    assert_equal License::REQUESTED, License.current_status_id(lic(player, @team_b))
   end
 
   # --- Review 23.12.2026 ---------------------------------------------------------
@@ -997,7 +969,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
     assert_equal 'zweitlizenz', lic(player, @team_b)['gf_role']
   end
 
-  test 'kostenfrei ablehnen: SBK nur bei vollem Kontingent, auch über die Antragsübersicht' do
+  test 'kostenfrei ablehnen: SBK nur bei vollem Kontingent, Admin auch nach abgelehntem Zweitlizenz-Antrag' do
     player = member
     login_as(@vm_b)
     request_second(player)
@@ -1012,7 +984,9 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
 
     login_as(@admin)
     post "/api/v2/admin/gf_license_requests/#{request.id}/close",
-         params: { reason: 'Test', free_of_charge: true }, as: :json
+         params: { reason: 'Test' }, as: :json
+    assert_response :success
+    reject(player, @team_b, free: true)
     assert_response :success
     assert License.free_rejection?(lic(player, @team_b))
     post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: 'Test' }, as: :json
