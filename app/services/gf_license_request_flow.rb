@@ -292,6 +292,36 @@ class GfLicenseRequestFlow
     true
   end
 
+  # Wer den Antrag als Ganzes ablehnen darf, unabhängig vom Stand: der Admin
+  # und beim Zweitlizenz-Antrag die SBK, die die neue Lizenz erteilt. Sie gibt
+  # keine eigene Zustimmung ab und könnte sonst nur den Lizenzantrag
+  # kostenpflichtig ablehnen (Staging-Test 02.01.2027). Beim Tausch lehnt jede
+  # SBK über ihre Zustimmung ab.
+  def closing_party?(request)
+    admin? || (request.second_license? && GfConsentForm.reviewer?(ph, request))
+  end
+
+  # Die SBK entscheidet wie sonst erst, wenn alle Zustimmungen vorliegen.
+  def may_close?(request)
+    closing_party?(request) && (admin? ? request.open? : request.status == 'ready')
+  end
+
+  # Antrag durch Admin oder erteilende SBK ablehnen (#refuse!). Absagetext oder
+  # nil. Der Stand wird unter Sperre geprüft.
+  def close_by_authority!(request, reason)
+    return 'Bitte einen Grund angeben.' if reason.blank?
+
+    ActiveRecord::Base.transaction do
+      player.lock!
+      request.lock!
+      next 'Der Antrag ist nicht mehr offen.' unless request.open?
+      next 'Es fehlen noch Zustimmungen. Die SBK entscheidet, sobald alle vorliegen.' unless may_close?(request)
+
+      refuse!(request, "#{closing_party_label(request)}: #{reason.to_s.strip}")
+      nil
+    end
+  end
+
   # Die Lizenz eines schon abgelehnten Antrags beenden (Saisonwechsel): Zu
   # korrigieren ist nichts mehr, und ohne Entscheidung ließe sie sich in der
   # alten Saison erteilen.
@@ -555,6 +585,13 @@ class GfLicenseRequestFlow
 
     license['express'] = false
     entry[License::EXPRESS_WAIVED_KEY] = true
+  end
+
+  def closing_party_label(request)
+    return 'FD-Administration' if admin?
+
+    go = GfConsentForm.authority(request)
+    "SBK #{go.short_name.presence || go.name}"
   end
 
   # Der Grund steht dauerhaft im Lizenzverlauf und in den Mails an die Vereine.

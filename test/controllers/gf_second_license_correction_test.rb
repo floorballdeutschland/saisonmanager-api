@@ -62,7 +62,9 @@ class GfSecondLicenseCorrectionTest < ActionDispatch::IntegrationTest
   end
 
   def consent_all(request)
-    request.consents.reload.each { |c| assert_nil flow.decide_consent!(c, true) }
+    # Die SBK ist erst nach Person und Vereinen dran.
+    consents = request.consents.reload.sort_by { |c| [c.party == 'game_operation' ? 1 : 0, c.id] }
+    consents.each { |c| assert_nil flow.decide_consent!(c, true) }
   end
 
   def handle(status, **extra)
@@ -98,6 +100,67 @@ class GfSecondLicenseCorrectionTest < ActionDispatch::IntegrationTest
     post "/api/v2/admin/gf_license_requests/#{GfLicenseRequest.order(:id).last.id}/close", params: { reason: 'x' }, as: :json
     assert_response :success
     assert_equal License::REQUESTED, License.current_status_id(license)
+  end
+
+  # --- Die erteilende SBK lehnt nur den Zweitlizenz-Antrag ab (02.01.2027) -------
+
+  def close(request, reason: 'Kombination nicht zulässig')
+    post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: }, as: :json
+  end
+
+  test 'erteilende SBK lehnt nur den Zweitlizenz-Antrag ab: kostenfrei, Lizenz bleibt beantragt, Verein korrigiert' do
+    request = apply
+    login_as(@sbk)
+    close(request)
+    assert_response :unprocessable_entity
+    assert_match(/fehlen noch Zustimmungen/, response.parsed_body['message'])
+    assert request.reload.open?
+
+    consent_all(request)
+    assert_equal 'ready', request.reload.status
+    close(request, reason: ' ')
+    assert_response :unprocessable_entity
+    assert request.reload.open?
+
+    @club_b.update!(contact_email: 'verein-b@example.org')
+    clear_enqueued_jobs
+    close(request)
+    assert_response :success
+    assert_equal false, response.parsed_body['may_close']
+    assert_equal 'rejected', request.reload.status
+    assert_equal "SBK #{@go.short_name.presence || @go.name}: Kombination nicht zulässig", request.decision_reason
+    assert_match(/\ASBK /, request.decided_by_label)
+    assert_equal License::REQUESTED, License.current_status_id(license)
+    assert_equal 1, license['history'].size, 'keine kostenpflichtige Ablehnung'
+    assert_equal 'gf_second_license_pending', playability.code
+    assert_equal(1, enqueued_jobs.count { |j| j[:args][1] == 'request_closed' })
+    close(request)
+    assert_response :unprocessable_entity, 'nicht zweimal'
+
+    login_as(@vm_b)
+    correct(request)
+    assert_response :success
+  end
+
+  test 'nur die SBK der neuen Lizenz und der Admin: fremde SBK, SBK der bestehenden Lizenz und Verein nicht' do
+    other_go = create(:game_operation, state_association: create(:state_association))
+    @rl.update!(game_operation: other_go)
+    sbk_existing = create(:user, :sbk_scoped, game_operation_id: other_go.id)
+    request = apply
+    consent_all(request)
+    assert_equal 'ready', request.reload.status
+    [sbk_existing, @vm_b].each do |user|
+      login_as(user)
+      close(request)
+      assert_response :forbidden
+    end
+    assert request.reload.open?
+    flags = lambda do |user, ph, lic = license|
+      GfRoleAssignment.new(@player.reload, user:, ph:).flags(lic, with_correction: false)[:gf_request]
+    end
+    assert flags.call(@sbk, { sbk: [@go.id] })[:may_close]
+    assert_not flags.call(sbk_existing, { sbk: [other_go.id] })[:may_close]
+    assert_not flags.call(@sbk, { sbk: [@go.id] }, license(@team_a))[:may_close], 'nicht an der bestehenden Lizenz'
   end
 
   test 'die SBK erteilt nach der Ablehnung nicht, auch nicht mit selbst gewählter Rolle; der Admin darf' do

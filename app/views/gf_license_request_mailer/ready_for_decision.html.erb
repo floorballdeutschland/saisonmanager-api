@@ -11,7 +11,13 @@
   <li>Antragsnummer: <%= @request.number %></li>
 </ul>
 
-<p>Erteilen oder ablehnen könnt ihr die Lizenz in der Lizenzverwaltung der Liga:</p>
+<p>In der Lizenzverwaltung der Liga könnt ihr:</p>
+
+<ul>
+  <li>die Lizenz erteilen,</li>
+  <li>nur den Zweitlizenz-Antrag ablehnen: Das kostet nichts, der Verein kann ihn korrigieren oder den Lizenzantrag zurückziehen,</li>
+  <li>den Lizenzantrag ablehnen: Das ist kostenpflichtig wie jede Ablehnung.</li>
+</ul>
 
 <%= render 'gf_license_request_mailer/button', url: @decision_url, label: 'Zur Lizenzverwaltung' %>
 

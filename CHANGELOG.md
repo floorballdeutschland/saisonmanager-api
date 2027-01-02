@@ -20,6 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 - Zweitlizenz-Antrag und Lizenzantrag sind getrennt (#1063). Kostenpflichtig ist nur der Lizenzantrag:
   - Lehnen Person, Verein, SBK oder Admin den Zweitlizenz-Antrag ab, bleibt die Lizenz beantragt und gesperrt. Die Ablehnung löst keine Kosten aus. Bisher wurde die Lizenz sofort kostenpflichtig abgelehnt. `free_of_charge` an `admin/gf_license_consents/:id/decide` und `admin/gf_license_requests/:id/close` entfällt.
   - Neu: `POST user/gf_license_requests/:id/correct` stellt einen korrigierten Zweitlizenz-Antrag zum selben Lizenzantrag, auch solange der alte noch offen ist. Zustimmungen werden neu eingeholt, die Frist misst der Tag des Lizenzantrags, höchstens fünf Anträge je Lizenz in 24 Stunden.
+  - Die SBK, die die neue Lizenz erteilt, kann den Zweitlizenz-Antrag allein ablehnen, sobald alle Zustimmungen vorliegen (`POST admin/gf_license_requests/:id/close`, bisher nur Admin). `may_close` steht dafür auch am Antrag in der Lizenzliste.
   - Nach einer Ablehnung erteilt nur der Admin direkt. Der Verein kann die Lizenz zurückziehen (Karenzzeit wie bisher), die SBK sie ablehnen (kostenpflichtig, bei vollem Kontingent auch kostenfrei).
   - Die Abschluss-Mail nennt die nächsten Schritte. Beim Saisonwechsel endet die Lizenz wie bisher mit, auch wenn der Antrag schon abgelehnt war.
   - Endet die bestehende Lizenz, wird die gesperrte nur dann ein normaler Lizenzantrag, wenn im Wettbewerb keine andere Lizenz besteht.
@@ -52,7 +53,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Leben Sorgeberechtigte getrennt, ist das nur noch für den antragstellenden Verein, die SBKs und den Admin erkennbar. Profil und die übrigen Vereine sehen eine Zustimmung der Person.
   - Ohne hinterlegte SBK-Adresse gehen Anfragen zum Antrag an die SBK FD (`sbk@floorball.de`), statt auszubleiben.
   - Kann die SBK eine Ablehnung nicht widerrufen, weil es keinen Zweitlizenz-Antrag gibt, nennt die Meldung den Weg über Verein oder Admin.
-  - Der Kasten zum Tauschantrag zeigt wie beim Zweitlizenz-Antrag, ob eine Adresse der Person hinterlegt ist (`GET user/players/:id/gf_swap_check`).
+  - Der Kasten zum Tauschantrag zeigt wie beim Zweitlizenz-Antrag, ob eine Adresse der Person hinterlegt ist (`GET user/players/:id/gf_swap_check`). Ist kein Tausch möglich, nennt `blocked` den Grund schon vor dem Ausfüllen.
   - Das Antragsdatum am Tausch gilt nach deutscher Zeit; kurz nach Mitternacht stand dort der Vortag.
 
 ## [2.18.0] - 2026-12-31

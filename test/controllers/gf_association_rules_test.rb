@@ -77,6 +77,12 @@ class GfAssociationRulesTest < ActionDispatch::IntegrationTest
     assert_match(/bei LV Ost nicht möglich, dafür ist ein Transfer nötig/, swap_reason(player, @lv_team))
 
     login_as(@vm_a)
+    get "/api/v2/user/players/#{player.id}/gf_swap_check",
+        params: { license_id: license(player, @fd_team)['id'], team_id: @fd_team.id }
+    assert_match(/dafür ist ein Transfer nötig/, response.parsed_body['blocked'].sole)
+    get "/api/v2/user/players/#{player.id}/gf_swap_check",
+        params: { license_id: license(player, @fd_team)['id'], team_id: @lv_team.id }
+    assert_equal({}, response.parsed_body, 'fremde Mannschaft: kein Grund')
     post '/api/v2/user/gf_license_requests/swap',
          params: { player_id: player.id, license_id: license(player, @fd_team)['id'], team_id: @fd_team.id }, as: :json
     assert_response :unprocessable_entity

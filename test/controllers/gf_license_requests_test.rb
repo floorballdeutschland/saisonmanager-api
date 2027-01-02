@@ -409,7 +409,7 @@ class GfLicenseRequestsTest < ActionDispatch::IntegrationTest
 
     login_as(@sbk)
     post "/api/v2/admin/gf_license_requests/#{request.id}/close", params: { reason: 'x' }, as: :json
-    assert_response :forbidden
+    assert_response :unprocessable_entity, 'die SBK erst, wenn alle Zustimmungen vorliegen'
     login_as(@admin)
     post "/api/v2/admin/gf_license_requests/#{request.id}/close",
          params: { reason: 'Doppelt' }, as: :json
