@@ -7,8 +7,12 @@ class GfSecondLicenseCorrection
   GONE = 'Der Antrag lässt sich nicht mehr korrigieren. Bitte die Seite neu laden.'.freeze
   REPLACED_REASON = 'Durch einen korrigierten Zweitlizenz-Antrag ersetzt'.freeze
   # Jeder neue Antrag fragt Person und Vereine erneut per Mail; die Grenze von
-  # „Erneut senden“ (GfConsentResend) soll sich so nicht umgehen lassen.
+  # „Erneut senden“ (GfConsentResend) soll sich so nicht umgehen lassen: Deren
+  # Vermerke ziehen mit, und jede Korrektur mit Mail zählt als ein Versand.
   DAILY_LIMIT = 5
+  NOT_NEEDED = 'Ein Zweitlizenz-Antrag ist nicht mehr nötig: Im Wettbewerb besteht keine andere Lizenz mehr. ' \
+               'Über den Lizenzantrag entscheidet jetzt die SBK.'.freeze
+  ADMIN_OVERRIDE = 'Korrektur durch die Administration'.freeze
 
   # Der neue Antrag nach erfolgreichem #call.
   attr_reader :request
@@ -68,10 +72,28 @@ class GfSecondLicenseCorrection
 
     @team = Team.find_by(id: license['team_id'])
     @existing = @team && flow.existing_license(@team, season_id)
-    return GONE unless @existing
+    return @previous.open? ? GONE : NOT_NEEDED unless @existing
 
-    flow.third_license_reason(@team, season_id) || blocked_reason ||
+    flow.third_license_reason(@team, season_id) || blocked_reason || carry_email ||
       yield(flow, @team, @player.gf_team_of(@existing), license['guardian_email'])
+  end
+
+  # Ohne neue Adresse gilt die bisherige weiter, auch wenn sie nicht die aus dem
+  # Profil ist. Nicht mehr, wenn sie einer sorgeberechtigten Person gehört und
+  # die Person inzwischen volljährig ist. Gibt immer nil zurück.
+  def carry_email
+    return if @email.present? || @consent_form
+
+    consent = previous_person_consent
+    email = consent&.email.presence
+    return if email.nil? || consent.outgrown_guardian_link?
+
+    @email = email unless flow.person_email_refusal(email, @team, @player.gf_team_of(@existing))
+    nil
+  end
+
+  def previous_person_consent
+    @previous.consents.find { |c| c.party == 'person' }
   end
 
   # Nur solange die Lizenz beantragt ist und an diesem Antrag hängt; eine
@@ -85,19 +107,30 @@ class GfSecondLicenseCorrection
   end
 
   def too_many?
-    !admin? && GfLicenseRequest.second_licenses.where(player_id: @player.id, license_id: @previous.license_id)
-                               .where(created_at: 24.hours.ago..).count >= DAILY_LIMIT
+    return false if admin?
+
+    GfLicenseRequest.second_licenses.where(player_id: @player.id, license_id: @previous.license_id)
+                    .where(created_at: 24.hours.ago..).count >= DAILY_LIMIT ||
+      (!@consent_form && previous_sendings.size >= GfConsentResend::LIMIT)
+  end
+
+  def previous_sendings
+    GfConsentResend.recent(@previous, previous_person_consent)
   end
 
   # Wie beim ersten Antrag; die Frist misst der Tag des Lizenzantrags. Hatte der
   # Admin die Sperren für diese Lizenz schon übergangen, gilt das weiter.
   def blocked_reason
-    return nil if admin? || @previous.data['override_reason'].present?
+    return nil if @previous.data['override_reason'].present?
 
     applied = License.application_time(license, licenses: @player.licenses)
-    flow.blocked_reasons(@team, @existing, season_id, exclude_request_id: @previous.id,
-                                                      measured_on: applied && Setting.berlin_date(applied))
-        .join(' ').presence
+    reason = flow.blocked_reasons(@team, @existing, season_id, exclude_request_id: @previous.id,
+                                                               measured_on: applied && Setting.berlin_date(applied))
+                 .join(' ').presence
+    return reason unless reason && admin?
+
+    @override = ADMIN_OVERRIDE
+    nil
   end
 
   def replace!
@@ -114,7 +147,17 @@ class GfSecondLicenseCorrection
 
   def carried_data
     data = @previous.data.slice('express_league_id', 'override_reason')
+    data['override_reason'] ||= @override if @override
     data['express_notified_before'] = true if @previous.express_announced?
-    data
+    data.merge('resends' => carried_sendings).compact_blank
+  end
+
+  def carried_sendings
+    return {} if admin?
+
+    sendings = previous_sendings
+    sendings += [Time.current.iso8601] unless @consent_form
+    consent = @request.consents.find { |c| c.party == 'person' }
+    consent && sendings.any? ? { consent.id.to_s => sendings } : {}
   end
 end

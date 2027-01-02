@@ -746,8 +746,9 @@ module PlayerUnmerging
         request.update!(player_id: id)
         # Ein beim Zusammenführen beendeter Antrag: Die Lizenz der Dublette
         # kommt mit ihrem Stand von vorher zurück, also wieder „beantragt“
-        # mit Antragsverweis. Sie endet wie beim Zusammenführen.
-        ended << [request, true] if request.second_license? && !request.open?
+        # mit Antragsverweis. Sie endet wie beim Zusammenführen. War der Antrag
+        # schon abgelehnt, bleibt es beim Lizenzantrag.
+        ended << [request, true] if request.second_license? && !request.open? && request.status != 'rejected'
       elsif request.open?
         request.close!('withdrawn', by: user_id, reason: 'Profile getrennt')
         if own.include?(request.license_id.to_s)

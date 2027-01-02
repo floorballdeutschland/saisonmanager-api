@@ -38,13 +38,15 @@ class GfRoleAssignment
     requested_role = requested_role.presence
     return 'Ungültige Erst-/Zweitlizenz-Zuordnung.' if requested_role && ROLES.exclude?(requested_role)
 
+    # Vor dem Wettbewerb: Für vergangene Saisons gibt es keinen, die Ablehnung
+    # gilt trotzdem.
+    refused = refused_request_message(license)
+    return refused if refused
+
     context = competition_context(license)
     if context.nil?
       return requested_role ? 'Eine Erst-/Zweitlizenz gibt es nur im Ligenwettbewerb Großfeld-Erwachsene.' : nil
     end
-
-    refused = refused_request_message(license)
-    return refused if refused
 
     season_id, female = context
     others = player.gf_league_licenses(season_id, female) - [license]
@@ -226,7 +228,7 @@ class GfRoleAssignment
   # bestehenden mit der Rolle der neuen.
   def request_flags(license, pair)
     refused = pair.nil? && GfLicenseRequest.refused_for(player.id, license)
-    return refused_request_flags(refused) if refused
+    return refused_request_flags(refused) if refused && player.gf_refusal_blocks?(license)
 
     request = pair.nil? && second_license_request(license)
     return {} unless request
@@ -392,10 +394,11 @@ class GfRoleAssignment
     GfLicenseRequest.for_license(player.id, license_id(license))
   end
 
-  # Nach einem abgelehnten Zweitlizenz-Antrag erteilt nur der Admin direkt.
+  # Nach einem abgelehnten Zweitlizenz-Antrag erteilt nur der Admin direkt,
+  # solange im Wettbewerb noch eine andere Lizenz besteht.
   def refused_request_message(license)
     request = !admin? && GfLicenseRequest.refused_for(player.id, license)
-    return nil unless request
+    return nil unless request && player.gf_refusal_blocks?(license)
 
     "Der Zweitlizenz-Antrag #{request.number} wurde abgelehnt. Die Lizenz lässt sich erst erteilen, wenn der Verein " \
       'einen neuen Zweitlizenz-Antrag stellt und alle Zustimmungen vorliegen.'

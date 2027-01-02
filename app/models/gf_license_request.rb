@@ -63,21 +63,39 @@ class GfLicenseRequest < ApplicationRecord
   # der Lizenz steht er mit dem Präfix „Zweitlizenz-Antrag: “.
   SEASON_END_REASON = 'Der Antrag wurde bis zum Saisonwechsel nicht abgeschlossen.'.freeze
 
-  # Offene Anträge älterer Saisons als `to_season_id` (Saisonwechsel nach vorn).
-  def self.open_before(to_season_id)
-    open.select { |r| ReleaseSeasonSwitch.forward?(r.season_id, to_season_id) }
+  # Anträge älterer Saisons als `to_season_id`, die der Saisonwechsel nach vorn
+  # beendet: offene und abgelehnte, die noch auf eine Korrektur warten.
+  def self.closing_before(to_season_id)
+    open.or(second_licenses.where(status: 'rejected')).includes(:player)
+        .select { |r| ReleaseSeasonSwitch.forward?(r.season_id, to_season_id) && (r.open? || r.awaiting_correction?) }
   end
 
-  # Beim Saisonwechsel nach vorn enden offene Anträge der alten Saison
-  # (Festlegung 23.12.2026): abgelehnt, hier samt der neuen Lizenz eines
-  # Zweitlizenz-Antrags, denn korrigieren lässt sich nichts mehr. Gibt die
-  # geschlossenen Anträge zurück; die Mails verschickt der Aufrufer nach dem
-  # Commit.
+  # Beim Saisonwechsel nach vorn enden diese Anträge (Festlegung 23.12.2026):
+  # abgelehnt, hier samt der neuen Lizenz eines Zweitlizenz-Antrags, denn
+  # korrigieren lässt sich nichts mehr. Gibt die geschlossenen Anträge zurück;
+  # die Mails verschickt der Aufrufer nach dem Commit.
   def self.close_season_end!(to_season_id, user:)
-    open_before(to_season_id).each do |request|
-      GfLicenseRequestFlow.new(request.player, user:, ph: {})
-                          .refuse!(request, SEASON_END_REASON, end_license: true)
+    closing_before(to_season_id).each do |request|
+      # Frisch: Eine Person kann an mehreren Anträgen hängen.
+      flow = GfLicenseRequestFlow.new(Player.find(request.player_id), user:, ph: {})
+      if request.open?
+        flow.refuse!(request, SEASON_END_REASON, end_license: true)
+      else
+        flow.end_refused!(request, SEASON_END_REASON)
+      end
     end
+  end
+
+  # Muss der Verein oder die SBK noch etwas tun? Für den Menüpunkt bei
+  # ausgeschaltetem Ablauf: offene Anträge und abgelehnte ab der laufenden
+  # Saison, deren Lizenz noch beantragt ist.
+  def self.pending_any?
+    open.exists? || awaiting_correction_now.any?
+  end
+
+  def self.awaiting_correction_now
+    second_licenses.where(status: 'rejected', season_id: Setting.current_season_id.to_i..)
+                   .includes(:player).select(&:awaiting_correction?)
   end
 
   # Offener oder erteilter Zweitlizenz-Antrag, an dem die Lizenz beteiligt ist.

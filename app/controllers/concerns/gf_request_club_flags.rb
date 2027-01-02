@@ -31,7 +31,9 @@ module GfRequestClubFlags
   def club_request_flags(request)
     pending = request.open? || request.awaiting_correction?
     mine = pending && requester?(request)
-    { may_withdraw: mine, may_correct: mine && request.second_license? }
+    # Anträge vergangener Saisons lassen sich nicht mehr korrigieren.
+    current = request.season_id.to_i >= Setting.current_season_id.to_i
+    { may_withdraw: mine, may_correct: mine && current && request.second_license? }
   end
 
   def club_consent_flags(consent, request)
