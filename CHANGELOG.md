@@ -22,6 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
   - Endet die bestehende Lizenz, wird die gesperrte nur dann ein normaler Lizenzantrag, wenn im Wettbewerb keine andere Lizenz besteht.
   - Nach Transfer und Rückkehr braucht eine nie erteilte Lizenz wieder einen Zweitlizenz-Antrag.
   - Neue Aufgabe `gf_correction` unter „Meine Aufgaben“ für den antragstellenden Verein.
+  - „Abgelehnt durch“ nennt den Verein, der abgelehnt hat, statt immer den antragstellenden.
 - Eine Maske für das Kontingent (#1063): Der Verband Floorball Deutschland zeigt und speichert die Werte, die für FD-Ligen gelten; pflegen kann sie auch die SBK FD. Der Schalter für den Zweitlizenz- und Tauschantrag steht ebenfalls dort, nur für den bundesweiten Admin. Die Werte werden nur mit `gf_national: true` übernommen, `gf_quota_writable` und `gf_switch_writable` nennen die Rechte des Kontos. `admin/settings/gf_requests` entfällt.
 - Zustimmung der Person im Zweitlizenz- und Tauschantrag (#1087), wirksam mit dem Schalter aus #1063. **Migration.**
   - Eine Mail-Adresse der Person bzw. der Sorgeberechtigten ist Pflicht (angegeben oder hinterlegt), auch beim Tausch und beim erneuten Beantragen. Ohne Adresse wählt der Verein ausdrücklich das Formular (`gf_person_consent_form`, ersetzt `gf_person_consent_upload`).
