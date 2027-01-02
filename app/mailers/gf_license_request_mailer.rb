@@ -1,6 +1,7 @@
 # Mails zum Zweitlizenz- und Tauschantrag im SM (#1063), verschickt über
-# GfLicenseRequestNotifier. Keine Mail an lizenzdokumente@: FD ist nur
-# beteiligt, wo die SBK FD selbst zustimmt oder entscheidet.
+# GfLicenseRequestNotifier. Mails an eine SBK gehen an das Postfach für
+# Zweitlizenz-Anträge ihres Verbands, sonst an dessen SBK-Adresse
+# (StateAssociation.second_license_email_for).
 class GfLicenseRequestMailer < ApplicationMailer
   KIND_LABELS = { 'second_license' => 'Zweitlizenz-Antrag', 'swap' => 'Tauschantrag Erst-/Zweitlizenz' }.freeze
 

@@ -24,12 +24,13 @@ module NationalGfSettings
     errors
   end
 
-  # Nimmt die Werte für das Setting aus `attrs`. Die eigene Zweitlizenz-Frist
-  # entfällt an diesem Verband: Für FD-Ligen gilt die bundesweite Frist (§ 6.5).
+  # Nimmt die Werte für das Setting aus `attrs`. Die eigenen Regeln eines
+  # Landesverbands (Zweitlizenz-Frist, Altersgrenze, Tausch nur im Verein)
+  # entfallen an diesem Verband: Für FD-Ligen gilt die LZO.
   def national_gf_attributes!(attrs)
     return {} unless @state_association.national_gf_settings?
 
-    attrs.delete(:second_license_deadline)
+    %i[second_license_deadline second_license_men_max_class gf_swap_within_club_only].each { |key| attrs.delete(key) }
     national = StateAssociation::QUOTA_SETTINGS.select { |key| attrs.key?(key) }.to_h { |key| [key, attrs.delete(key)] }
     # Nur, wenn die Maske die FD-Werte auch zeigt (`gf_national`): Eine vor dem
     # Ausrollen geöffnete schickt die ungenutzten, leeren Spalten mit und würde

@@ -35,6 +35,7 @@ class StateAssociationInheritedSettingsTest < ActiveSupport::TestCase
                      course_club_confirmation_required: true,
                      license_deadline: '03-31',
                      second_license_deadline: '01-15',
+                     second_license_men_max_class: 'U21', gf_swap_within_club_only: true,
                      license_request_cutoff: '3-23:59',
                      express_request_cutoff: '5-12:00',
                      gf_quota_limit: 5, gf_quota_top_limit: 1, gf_quota_top_classes: %w[1fbl])
