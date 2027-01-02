@@ -471,4 +471,13 @@ class GfSecondLicenseCorrectionTest < ActionDispatch::IntegrationTest
       assert_equal count, tasks.find { |t| t['key'] == 'gf_correction' }['count']
     end
   end
+
+  test 'Ablehnung durch den anderen Verein nennt diesen, nicht den antragstellenden' do
+    request = apply
+    consent = request.consents.find_by(club_id: @club_a.id)
+    login_as(@vm_a)
+    post "/api/v2/user/gf_license_consents/#{consent.id}/decide", params: { given: false, reason: 'Nein' }, as: :json
+    assert_response :success, response.body
+    assert_equal @club_a.name, request.reload.decided_by_label
+  end
 end

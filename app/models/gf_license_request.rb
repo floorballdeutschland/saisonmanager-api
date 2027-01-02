@@ -208,8 +208,8 @@ class GfLicenseRequest < ApplicationRecord
   end
 
   # Wer entschieden hat, als Stelle (Fund 35, Nachtest 30.12.2026):
-  # „FD-Administration“, „SBK <Spielbetrieb>“ oder der antragstellende Verein
-  # (Rückzug). nil ohne Person, etwa beim Abschluss zum Saisonwechsel. Den Namen
+  # „FD-Administration“, „SBK <Spielbetrieb>“ oder der Verein (der ablehnende,
+  # beim Rückzug der antragstellende). nil ohne Person, etwa beim Abschluss zum Saisonwechsel. Den Namen
   # der Person sehen nur SBK und Admin (decided_by_name).
   def decided_by_label
     user = decider
@@ -219,7 +219,7 @@ class GfLicenseRequest < ApplicationRecord
     return 'FD-Administration' if perms[:admin].present?
 
     sbk_ids = Array(perms[:sbk]).flatten.map(&:to_i)
-    return Club.find_by(id: requesting_club_id)&.name if sbk_ids.empty?
+    return Club.find_by(id: deciding_club_id(user))&.name if sbk_ids.empty?
 
     go = decider_game_operation(sbk_ids)
     go ? "SBK #{go.short_name.presence || go.name}" : 'SBK'
@@ -262,6 +262,13 @@ class GfLicenseRequest < ApplicationRecord
 
     @decider_for = decided_by
     @decider = decided_by && User.find_by(id: decided_by)
+  end
+
+  # Der Verein, der seine Zustimmung verweigert hat, sonst der antragstellende
+  # (Rückzug, Formular der Person).
+  def deciding_club_id(user)
+    refused = consents.find { |c| c.status == 'refused' && c.club_id && c.decided_by == user.id }
+    refused&.club_id || requesting_club_id
   end
 
   # Spielbetrieb, für den die SBK entschieden hat: der der neuen Lizenz, sonst
