@@ -22,23 +22,18 @@ module Admin
       render json: visible_requests.map { |r| request_json(r) }
     end
 
-    # POST admin/gf_license_consents/:id/decide { given, reason, free_of_charge }
-    # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent.
+    # POST admin/gf_license_consents/:id/decide { given, reason }
+    # Eine Ablehnung kostet nichts, die Lizenz bleibt beantragt.
     def decide
       consent = GfLicenseConsent.find(params[:id])
       return forbidden unless consent.party == 'game_operation' && go_permitted?(consent.game_operation_id)
 
       request = consent.gf_license_request
       flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
-      free = free_of_charge?
-      if free && (refusal = flow.free_rejection_refusal(request))
-        return render json: { message: refusal }, status: :forbidden
-      end
-
       given = { true => true, 'true' => true, false => false, 'false' => false }[params[:given]]
       return render json: { message: 'Bitte zustimmen oder ablehnen.' }, status: :unprocessable_entity if given.nil?
 
-      error = flow.decide_consent!(consent, given, reason: params[:reason], free:)
+      error = flow.decide_consent!(consent, given, reason: params[:reason])
       return render json: { message: error }, status: :unprocessable_entity if error
 
       render json: request_json(request.reload)
@@ -64,7 +59,7 @@ module Admin
       render json: request_json(request.reload)
     end
 
-    # POST admin/gf_license_requests/:id/close { reason, free_of_charge } – nur Admin.
+    # POST admin/gf_license_requests/:id/close { reason } – nur Admin. Die Lizenz bleibt beantragt.
     def close
       return forbidden if ph[:admin].blank?
 
@@ -73,12 +68,8 @@ module Admin
       return render json: { message: 'Bitte einen Grund angeben.' }, status: :unprocessable_entity if params[:reason].blank?
 
       flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
-      if free_of_charge? && (refusal = flow.free_rejection_refusal(request))
-        return render json: { message: refusal }, status: :unprocessable_entity
-      end
-
       done = ActiveRecord::Base.transaction do
-        flow.refuse!(request, "FD-Administration: #{params[:reason]}", free: free_of_charge?)
+        flow.refuse!(request, "FD-Administration: #{params[:reason]}")
       end
       return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless done
 
@@ -119,10 +110,6 @@ module Admin
 
     def forbidden
       render json: { message: 'Keine Berechtigung.' }, status: :forbidden
-    end
-
-    def free_of_charge?
-      [true, 'true'].include?(params[:free_of_charge])
     end
 
     # Erteilende SBK: Spielbetrieb der neuen Lizenz, beim Tausch einer der
@@ -174,8 +161,6 @@ module Admin
       json = request.as_summary_json.merge(
         # Name der entscheidenden Person nur für SBK und Admin (Fund 35).
         decided_by_name: request.decided_by_name,
-        free_rejection_allowed: request.open? &&
-          GfLicenseRequestFlow.new(request.player, user: current_user, ph:).free_rejection_allowed?(request),
         consents: request.consents.sort_by(&:id).map do |c|
           consent = c.as_summary_json(with_recipients: true, with_signers: true,
                                       with_custody: document_viewer?(c)).merge(

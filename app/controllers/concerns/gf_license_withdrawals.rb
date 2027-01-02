@@ -11,7 +11,9 @@ module GfLicenseWithdrawals
   # Rückzug des Antrags (Status „zurückgezogen“, Karenzzeit wie beim normalen
   # Antrag), nur Verein und Admin (C2). Gibt true zurück, wenn behandelt.
   def gf_withdraw_via_request(player, license_id, team)
-    request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id, license_id: license_id.to_s)
+    license = player.license_by_id(license_id)
+    request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id, license_id: license_id.to_s) ||
+              GfLicenseRequest.refused_for(player.id, license)
     return false unless request
 
     ph = current_user.permission_hash
@@ -22,8 +24,12 @@ module GfLicenseWithdrawals
       return true
     end
 
-    license = player.license_by_id(license_id)
+    # Nach einer Ablehnung gibt es keinen Antrag mehr zu schließen.
+    return false unless request.open? || request.awaiting_correction?
+
     if license && License.pending_reactivation?(license)
+      return false unless request.open?
+
       gf_withdraw_reactivation(player, license_id, request)
     else
       done = ActiveRecord::Base.transaction { GfLicenseRequestFlow.new(player, user: current_user, ph:).withdraw!(request) }

@@ -1,6 +1,7 @@
 module Admin
   class StateAssociationsController < ApplicationController
     include StateAssociationWritable
+    include NationalGfSettings
 
     # Eigene Grenze statt des geteilten LOGO_MAX_SIZE: Verbandslogos werden in
     # höherer Auflösung gepflegt als Vereinslogos. Entspricht dem Wert, der hier
@@ -35,7 +36,7 @@ module Admin
         return render json: { error: 'Nicht berechtigt' }, status: :forbidden
       end
 
-      render json: @state_association.full_hash(season_id: params[:season_id])
+      render json: @state_association.full_hash(season_id: params[:season_id]).merge(national_gf_rights)
     end
 
     # POST /api/v2/admin/state_associations
@@ -54,11 +55,11 @@ module Admin
         return render json: { errors: [meldung] }, status: :unprocessable_entity
       end
 
-      if @state_association.update(state_association_params)
-        render json: @state_association.full_hash
-      else
-        render json: { errors: @state_association.errors.full_messages }, status: :unprocessable_entity
-      end
+      attrs = state_association_params
+      errors = update_with_national_gf_settings(attrs)
+      return render json: { errors: }, status: :unprocessable_entity if errors.any?
+
+      render json: @state_association.full_hash.merge(national_gf_rights)
     end
 
     # DELETE /api/v2/admin/state_associations/:id

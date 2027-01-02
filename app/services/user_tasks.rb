@@ -75,7 +75,7 @@ class UserTasks
   def club_keys
     list = []
     list << :transfer_club if club_ids.any?
-    list += %i[gf_club_consent gf_person_consent] if club_role? && gf_in_use?
+    list += %i[gf_club_consent gf_person_consent gf_correction] if club_role? && gf_in_use?
     list << :course_club_confirmation if club_ids.any? && Setting.referee_courses_enabled?
     list
   end
@@ -106,7 +106,7 @@ class UserTasks
   def gf_in_use?
     return @gf_in_use if defined?(@gf_in_use)
 
-    @gf_in_use = GfLicenseRequest.enabled? || GfLicenseRequest.open.exists?
+    @gf_in_use = GfLicenseRequest.enabled? || GfLicenseRequest.pending_any?
   end
 
   # Ein Fehler in einer Quelle darf nicht die ganze Übersicht kosten. Die Kachel
@@ -168,6 +168,15 @@ class UserTasks
     [consents.map { |c| Entry.new(nil, c.created_at) }]
   end
 
+  # Abgelehnte Zweitlizenz-Anträge, deren Lizenz noch beantragt ist: korrigieren
+  # oder zurückziehen kann nur der antragstellende Verein.
+  def gf_correction
+    requests = gf_requests_scope.select do |request|
+      request.awaiting_correction? && own_club?(request.requesting_club_id) && requester?(request)
+    end
+    [requests.map { |r| Entry.new(nil, r.decided_at || r.created_at) }]
+  end
+
   # Erst wenn Person und Vereine zugestimmt haben, wie der Knopf in der Liste.
   def gf_association_consent
     consents = open_gf_consents.select do |consent|
@@ -196,7 +205,7 @@ class UserTasks
   end
 
   def open_gf_consents
-    @open_gf_consents ||= gf_requests_scope.to_a.flat_map(&:pending_consents)
+    @open_gf_consents ||= gf_requests_scope.select(&:open?).flat_map(&:pending_consents)
   end
 
   # GfRequestClubFlags#gf_requests_scope liest Saison und „alle“ aus der
@@ -243,10 +252,12 @@ class UserTasks
     entry && LicenseEffectiveStatus.parse_time(entry['created_at'])
   end
 
-  # Zweitlizenz-Anträge, denen noch Zustimmungen fehlen: Über die Lizenz kann
-  # der Verband noch nicht entscheiden.
+  # Zweitlizenz-Anträge, denen noch Zustimmungen fehlen oder die abgelehnt und
+  # noch nicht ersetzt sind: Über die Lizenz kann der Verband noch nicht
+  # entscheiden.
   def waiting_license_ids
-    GfLicenseRequest.second_licenses.where(status: 'pending_consents').pluck(:license_id).to_set(&:to_s)
+    (GfLicenseRequest.second_licenses.where(status: 'pending_consents').pluck(:license_id) +
+      GfLicenseRequest.awaiting_correction_now.map(&:license_id)).to_set(&:to_s)
   end
 
   def player_change_requests

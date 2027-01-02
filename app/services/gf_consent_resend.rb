@@ -24,6 +24,13 @@ class GfConsentResend
 
   Result = Struct.new(:message, :status)
 
+  # Zeitpunkte der erneuten Anfragen in LIMIT_WINDOW.
+  def self.recent(request, consent)
+    return [] unless consent
+
+    Array(request.data['resends'].to_h[consent.id.to_s]).select { |at| Time.zone.parse(at.to_s) > LIMIT_WINDOW.ago }
+  end
+
   def initialize(consent, user:, ph:)
     @consent = consent
     @request = consent.gf_license_request
@@ -101,7 +108,7 @@ class GfConsentResend
   end
 
   def recent_resends
-    Array(@request.data['resends'].to_h[@consent.id.to_s]).select { |at| Time.zone.parse(at.to_s) > LIMIT_WINDOW.ago }
+    self.class.recent(@request, @consent)
   end
 
   # Versand vermerken (der Admin ist vom Limit ausgenommen); bei der Person

@@ -128,7 +128,9 @@ module GfSecondLicenseRequests
     # Eine abgelehnte Reaktivierung nach Transfer bleibt eine Reaktivierung
     # (Festlegung 23.12.2026): dieselbe Kombination, keine neuen Zustimmungen,
     # nur die Frist, gemessen an der Reaktivierung (wie request_license).
-    return gf_reactivation_deadline_reason(flow, license, team) if License.pending_reactivation?(license)
+    if License.pending_reactivation?(license) && License.ever_approved?(license)
+      return gf_reactivation_deadline_reason(flow, license, team)
+    end
     # Direkt von abgelehnt/zurückgezogen/gelöscht auf erteilt liefe an
     # Zustimmungen und Frist vorbei (Review 23.12.2026).
     return GF_REOPEN_APPROVE_REFUSAL if target == License::APPROVED
@@ -218,22 +220,6 @@ module GfSecondLicenseRequests
                                'Erst- oder Zweitlizenz zu wählen. War die Ablehnung ein Versehen, kann auch der ' \
                                'Admin sie widerrufen.'.freeze
 
-  # Reaktivierung nach Transfer (Festlegung 23.12.2026): dieselbe Kombination,
-  # keine neuen Zustimmungen, aber die Frist für Zweitlizenzen (§ 6.5),
-  # gemessen an der Reaktivierung. Admin ausgenommen.
-  def gf_reactivation_deadline!(player, license, team)
-    return unless GfLicenseRequest.enabled?
-
-    ph = current_user.permission_hash
-    return if ph[:admin].present?
-
-    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
-    return unless flow.existing_license(team, license['season_id'])
-
-    reason = flow.deadline_reason(license['season_id'], team:)
-    raise Refused, reason if reason
-  end
-
   # Express-Mail beim Antrag; beim Zweitlizenz-Antrag erst, wenn alle
   # Zustimmungen vorliegen (GfLicenseRequestNotifier.express_ready).
   # Die Express-Liga stammt aus dem Antrag (bei Fortführungen aus dem Team, an
@@ -266,10 +252,9 @@ module GfSecondLicenseRequests
 
   GF_DENIAL_REASON_REFUSAL = 'Bitte einen Grund für die Ablehnung angeben.'.freeze
 
-  # Kostenfrei ablehnen: Admin immer, eine SBK nur beim offenen
-  # Zweitlizenz-Antrag mit vollem Kontingent (#1063).
-  # Absagetext oder nil: kostenfrei ablehnen darf der Admin, die SBK nur einen
-  # offenen Zweitlizenz-Antrag bei vollem Kontingent.
+  # Absagetext oder nil: kostenfrei ablehnen darf der Admin, die SBK nur eine
+  # Lizenz mit offenem oder abgelehntem Zweitlizenz-Antrag bei vollem Kontingent
+  # (#1063).
   def gf_free_rejection_refusal(free_of_charge, player, license)
     return nil unless free_of_charge
 
@@ -277,7 +262,8 @@ module GfSecondLicenseRequests
     return nil if ph[:admin].present?
 
     request = GfLicenseRequest.second_licenses.open.find_by(player_id: player.id,
-                                                            license_id: Player.license_entry_id(license).to_s)
+                                                            license_id: Player.license_entry_id(license).to_s) ||
+              GfLicenseRequest.refused_for(player.id, license)
     return 'Kostenfrei ablehnen darf nur ein Admin.' unless request
 
     GfLicenseRequestFlow.new(player, user: current_user, ph:).free_rejection_refusal(request)
