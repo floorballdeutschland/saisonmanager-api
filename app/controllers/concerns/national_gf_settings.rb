@@ -31,6 +31,10 @@ module NationalGfSettings
 
     attrs.delete(:second_license_deadline)
     national = StateAssociation::QUOTA_SETTINGS.select { |key| attrs.key?(key) }.to_h { |key| [key, attrs.delete(key)] }
+    # Nur, wenn die Maske die FD-Werte auch zeigt (`gf_national`): Eine vor dem
+    # Ausrollen geöffnete schickt die ungenutzten, leeren Spalten mit und würde
+    # das Kontingent still löschen.
+    return {} unless params[:state_association][:gf_national] == true
     # Ein auf einen Spielbetrieb beschränkter Admin ändert das FD-Kontingent nicht.
     return {} unless nationwide_state_association_manager?
 
@@ -39,11 +43,21 @@ module NationalGfSettings
       national[:gf_quota_top_classes] = Array(national[:gf_quota_top_classes]).map { |c| c.to_s.strip.downcase }.compact_blank.uniq
     end
     # Fehlende Haken heißen beim Setting nicht „unbekannt“ (NOT NULL).
-    %i[gf_quota_u19_not_counted gf_quota_u19_second_allowed].each { |key| national.delete(key) if national[key].nil? }
+    %i[gf_quota_u19_not_counted gf_quota_u19_second_allowed].each do |key|
+      value = ActiveModel::Type::Boolean.new.cast(national.delete(key))
+      national[key] = value unless value.nil?
+    end
 
     enabled = params[:state_association][:gf_license_requests_enabled]
     national[:gf_license_requests_enabled] = enabled if [true, false].include?(enabled) && nationwide_admin?
     national
+  end
+
+  # Was das Konto an diesem Verband ändern darf; die Maske sperrt den Rest.
+  def national_gf_rights
+    return {} unless @state_association.national_gf_settings?
+
+    { gf_quota_writable: nationwide_state_association_manager?, gf_switch_writable: nationwide_admin? }
   end
 
   # Dieselbe Grenze wie am Verband (StateAssociationGfQuota).

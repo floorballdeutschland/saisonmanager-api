@@ -290,6 +290,19 @@ class GfLicenseRequestFlow
     true
   end
 
+  # Die Lizenz eines schon abgelehnten Antrags beenden (Saisonwechsel): Zu
+  # korrigieren ist nichts mehr, und ohne Entscheidung ließe sie sich in der
+  # alten Saison erteilen.
+  def end_refused!(request, reason)
+    player.lock!
+    request.lock!
+    return false unless request.awaiting_correction?
+
+    request.update!(decision_reason: [request.decision_reason.presence, reason].compact.join(' – '))
+    end_second_license!(request, reason)
+    true
+  end
+
   # Rückzug durch den Verein wie beim normalen Lizenzantrag: in der Karenzzeit
   # kostenfrei gelöscht, danach `zurückgezogen` (kostenpflichtig). Unter Sperre
   # und nur, solange Antrag und Lizenz offen sind; sonst false. Auch nach einer
@@ -310,6 +323,14 @@ class GfLicenseRequestFlow
       GfLicenseRequestNotifier.after_commit { GfLicenseRequestNotifier.closed(request.reload) }
     end
     return true unless license
+
+    # Reaktivierung nach Transfer: kostenfrei zurück, nicht löschen.
+    if License.pending_reactivation?(license)
+      license.delete(GfLicenseRequest::LICENSE_KEY)
+      player.withdraw_reactivation!(license, user&.id)
+      player.save!(validate: false)
+      return true
+    end
 
     anchor = License.grace_period_anchor(license['history'])
     if anchor && (Time.current - anchor['created_at'].to_time) < License.grace_period
@@ -573,7 +594,7 @@ class GfLicenseRequestFlow
       return 'Die SBK entscheidet, sobald Person und Vereine zugestimmt haben.'
     end
     # Vereine und SBK begründen eine Ablehnung, für die Person ist der Grund
-    # freiwillig: Sie beendet den Antrag kostenpflichtig.
+    # freiwillig.
     return 'Bitte einen Grund für die Ablehnung angeben.' if !given && !consent.person? && reason.blank?
 
     nil

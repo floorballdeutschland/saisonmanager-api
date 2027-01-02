@@ -22,7 +22,7 @@ module Admin
     end
 
     def save(association, **attrs)
-      put "/api/v2/admin/state_associations/#{association.id}", params: { state_association: attrs }, as: :json
+      put "/api/v2/admin/state_associations/#{association.id}", params: { state_association: { gf_national: true }.merge(attrs) }, as: :json
     end
 
     test 'die Maske zeigt die wirksamen FD-Werte, nicht die ungenutzten Spalten' do
@@ -93,6 +93,31 @@ module Admin
       assert_response :success
       assert_equal([6, '01-15'], @lv.reload.then { |a| [a.gf_quota_limit, a.second_license_deadline] })
       assert_equal 6, GfQuota.rules_for(create(:team, league: create(:league, game_operation: @go_lv))).limit
+    end
+
+    test 'eine alte Maske ohne Kennzeichen löscht das FD-Kontingent nicht' do
+      login_as(@admin)
+      save(@fd, gf_national: nil, name: 'Alt', gf_quota_limit: nil, gf_quota_top_classes: [], gf_license_requests_enabled: true)
+      assert_response :success
+      assert_equal ['Alt', 6], [@fd.reload.name, Setting.current.gf_quota_limit]
+      assert_not GfLicenseRequest.enabled?
+    end
+
+    test 'die Maske erfährt, was das Konto ändern darf' do
+      regional = create(:user, permissions: [{ 'user_group_id' => 1, 'game_operation_id' => @go_lv.id }])
+      { @admin => [true, true], @sbk_fd => [true, false], regional => [false, false] }.each do |user, rights|
+        login_as(user)
+        get "/api/v2/admin/state_associations/#{@fd.id}"
+        assert_equal rights, response.parsed_body.values_at('gf_quota_writable', 'gf_switch_writable')
+      end
+      get "/api/v2/admin/state_associations/#{@lv.id}"
+      assert_not response.parsed_body.key?('gf_quota_writable')
+    end
+
+    test 'leerer Haken führt nicht zu einem Serverfehler' do
+      login_as(@admin)
+      save(@fd, gf_quota_u19_not_counted: '')
+      assert_response :success
     end
   end
 end

@@ -62,6 +62,8 @@ module PlayerMergeLicenses
         master.gf_end_request_license!(request, user_id)
       elsif closed
         master.gf_drop_request_marker!(request)
+      elsif request.open? && request.second_license?
+        master.gf_mark_open_request!(request)
       end
     end
   end

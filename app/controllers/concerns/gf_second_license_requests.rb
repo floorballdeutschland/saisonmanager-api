@@ -128,7 +128,9 @@ module GfSecondLicenseRequests
     # Eine abgelehnte Reaktivierung nach Transfer bleibt eine Reaktivierung
     # (Festlegung 23.12.2026): dieselbe Kombination, keine neuen Zustimmungen,
     # nur die Frist, gemessen an der Reaktivierung (wie request_license).
-    return gf_reactivation_deadline_reason(flow, license, team) if License.pending_reactivation?(license)
+    if License.pending_reactivation?(license) && License.ever_approved?(license)
+      return gf_reactivation_deadline_reason(flow, license, team)
+    end
     # Direkt von abgelehnt/zurückgezogen/gelöscht auf erteilt liefe an
     # Zustimmungen und Frist vorbei (Review 23.12.2026).
     return GF_REOPEN_APPROVE_REFUSAL if target == License::APPROVED
@@ -217,22 +219,6 @@ module GfSecondLicenseRequests
                                'keinen Zweitlizenz-Antrag. Bitte den Verein, sie erneut zu beantragen und dabei ' \
                                'Erst- oder Zweitlizenz zu wählen. War die Ablehnung ein Versehen, kann auch der ' \
                                'Admin sie widerrufen.'.freeze
-
-  # Reaktivierung nach Transfer (Festlegung 23.12.2026): dieselbe Kombination,
-  # keine neuen Zustimmungen, aber die Frist für Zweitlizenzen (§ 6.5),
-  # gemessen an der Reaktivierung. Admin ausgenommen.
-  def gf_reactivation_deadline!(player, license, team)
-    return unless GfLicenseRequest.enabled?
-
-    ph = current_user.permission_hash
-    return if ph[:admin].present?
-
-    flow = GfLicenseRequestFlow.new(player, user: current_user, ph:)
-    return unless flow.existing_license(team, license['season_id'])
-
-    reason = flow.deadline_reason(license['season_id'], team:)
-    raise Refused, reason if reason
-  end
 
   # Express-Mail beim Antrag; beim Zweitlizenz-Antrag erst, wenn alle
   # Zustimmungen vorliegen (GfLicenseRequestNotifier.express_ready).

@@ -278,4 +278,197 @@ class GfSecondLicenseCorrectionTest < ActionDispatch::IntegrationTest
     assert_match(/korrigierten Zweitlizenz-Antrag/, body)
     assert_no_match(/wurde <strong>kostenpflichtig/, body)
   end
+
+  # --- Review 02.01.2027 ---------------------------------------------------------
+
+  def finish(team, status = License::DELETED)
+    @player.reload
+    @player.licenses.find { |l| l['team_id'].to_i == team.id }['history'] <<
+      { 'license_status_id' => status, 'created_at' => 1.second.from_now.iso8601 }
+    @player.save!(validate: false)
+    travel 2.seconds
+  end
+
+  def third_team
+    club = create(:club, game_operation: @go)
+    create(:team, league: create(:league, game_operation: @go, league_modus: 'league', league_class_id: 'll'),
+                  club:, name: 'Team C')
+  end
+
+  test 'Saisonwechsel beendet auch abgelehnte Anträge samt Lizenz' do
+    Setting.current.update!(seasons: Setting.current.seasons.merge('19' => { 'name' => 'Saison 2026/27' }))
+    request = refuse(apply)
+    login_as(@admin)
+    get '/api/v2/admin/settings/season_switch_preview', params: { season_id: 19 }
+    assert_equal 1, response.parsed_body['closing_gf_requests']
+    patch '/api/v2/admin/settings/current_season', params: { season_id: 19 }, as: :json
+    assert_response :success, response.body
+    assert_equal 1, response.parsed_body['closed_gf_requests']
+    assert_equal License::DENIED, License.current_status_id(license)
+    assert_match(/Saisonwechsel/, request.reload.decision_reason)
+    assert_not request.awaiting_correction?
+  end
+
+  test 'vergangene Saison: keine Korrektur angeboten, die SBK erteilt nicht' do
+    Setting.current.update!(seasons: Setting.current.seasons.merge('19' => { 'name' => 'Saison 2026/27' }))
+    refuse(apply)
+    setting = Setting.first
+    setting.update!(systems: { '1' => { 'current_season_id' => 19 } })
+    Setting.flush_current_cache
+    login_as(@vm_b)
+    get '/api/v2/user/gf_license_requests', params: { season_id: 18 }
+    assert_equal false, response.parsed_body.sole['may_correct']
+    login_as(@sbk)
+    handle(License::APPROVED)
+    assert_response :unprocessable_entity
+    assert_equal License::REQUESTED, License.current_status_id(license)
+  end
+
+  test 'endet die bestehende Lizenz neben einem weiteren Antrag, bleibt die abgelehnte gesperrt' do
+    first = refuse(apply)
+    team_c = third_team
+    login_as(@admin)
+    post "/api/v2/user/players/#{@player.id}/request_license",
+         params: { team_id: team_c.id, gf_requested_role: 'zweitlizenz' }, as: :json
+    assert_response :success
+    second = GfLicenseRequest.order(:id).last
+    finish(@team_a)
+    assert_equal 'converted', second.reload.status
+    assert first.reload.awaiting_correction?
+    login_as(@sbk)
+    handle(License::APPROVED, gf_role: 'zweitlizenz')
+    assert_response :unprocessable_entity
+    login_as(@vm_b)
+    correct(first)
+    assert_response :success
+    assert_equal license(team_c)['id'], GfLicenseRequest.order(:id).last.existing_license_id
+  end
+
+  test 'zwei abgelehnte Anträge: Nach dem Ende der bestehenden Lizenz wird nur einer frei' do
+    refuse(apply)
+    team_c = third_team
+    login_as(@admin)
+    post "/api/v2/user/players/#{@player.id}/request_license",
+         params: { team_id: team_c.id, gf_requested_role: 'zweitlizenz' }, as: :json
+    refuse(GfLicenseRequest.order(:id).last)
+    finish(@team_a)
+    assert_not license.key?(GfLicenseRequest::LICENSE_KEY)
+    assert license(team_c).key?(GfLicenseRequest::LICENSE_KEY)
+  end
+
+  test 'fällt die bestehende Lizenz aus dem Wettbewerb, darf die SBK erteilen' do
+    request = refuse(apply)
+    @rl.update_columns(league_modus: 'cup')
+    login_as(@vm_b)
+    correct(request)
+    assert_response :unprocessable_entity
+    assert_match(/nicht mehr nötig/, response.parsed_body['message'])
+    login_as(@sbk)
+    handle(License::APPROVED)
+    assert_response :success, response.body
+  end
+
+  test 'nie erteilte Lizenz nach Transfer und Rückkehr: wieder mit Zweitlizenz-Antrag' do
+    refuse(apply)
+    finish(@team_b, License::TRANSFER)
+    assert_not license.key?(GfLicenseRequest::LICENSE_KEY)
+    @player.reload.clubs << { 'club_id' => @club_b.id, 'home_club' => false, 'created_at' => 1.minute.from_now.iso8601 }
+    @player.save!(validate: false)
+    travel 2.minutes
+    request = apply
+    assert request.open?
+    assert_equal license['id'], request.license_id
+    login_as(@sbk)
+    handle(License::APPROVED, gf_role: 'zweitlizenz')
+    assert_response :unprocessable_entity
+
+    login_as(@vm_b)
+    post "/api/v2/user/gf_license_requests/#{request.id}/withdraw", as: :json
+    assert_response :success
+    assert_equal License::TRANSFER, License.current_status_id(license)
+  end
+
+  test 'Zusammenführen: Der offene Antrag geht dem abgelehnten vor; Trennen lässt den Lizenzantrag stehen' do
+    refused = refuse(apply)
+    dup = create(:player, email: 'dup@example.org', with_licenses: [{ team: @team_a, status: License::APPROVED }],
+                          clubs: [{ 'club_id' => @club_b.id, 'home_club' => true, 'created_at' => '2025-08-01' }])
+    login_as(@vm_b)
+    post "/api/v2/user/players/#{dup.id}/request_license",
+         params: { team_id: @team_b.id, gf_requested_role: 'zweitlizenz' }, as: :json
+    assert_response :success
+    open_request = GfLicenseRequest.order(:id).last
+    dup.reload.merge_into!(@player.reload, @admin.id)
+    assert_equal open_request.id, license[GfLicenseRequest::LICENSE_KEY].to_i
+    assert_not refused.reload.awaiting_correction?
+  end
+
+  test 'Trennen nach dem Zusammenführen: abgelehnter Antrag, der Lizenzantrag bleibt' do
+    request = refuse(apply)
+    master = create(:player, clubs: [{ 'club_id' => @club_a.id, 'home_club' => true, 'created_at' => '2025-08-01' }])
+    @player.reload.merge_into!(master, @admin.id)
+    @player.reload.unmerge_from!(@admin.id)
+    assert_equal License::REQUESTED, License.current_status_id(license)
+    assert request.reload.awaiting_correction?
+  end
+
+  test 'die SBK zieht auch nach der Ablehnung nicht über die Lizenzliste zurück, der Verein schon' do
+    refuse(apply)
+    login_as(@sbk)
+    post "/api/v2/user/players/#{@player.id}/withdraw_license", params: { license_id: license['id'] }, as: :json
+    assert_response :unprocessable_entity
+    assert_equal License::REQUESTED, License.current_status_id(license)
+    login_as(@vm_b)
+    post "/api/v2/user/players/#{@player.id}/withdraw_license", params: { license_id: license['id'] }, as: :json
+    assert_response :success
+    assert_nil license
+  end
+
+  test 'Menüpunkt bleibt bei ausgeschaltetem Ablauf, solange eine Korrektur aussteht' do
+    refuse(apply)
+    Setting.current.update!(gf_license_requests_enabled: false)
+    Setting.flush_current_cache
+    assert @vm_b.reload.permissions_items[:menu_item_gf_requests]
+    login_as(@vm_b)
+    post "/api/v2/user/gf_license_requests/#{GfLicenseRequest.last.id}/withdraw", as: :json
+    assert_not @vm_b.reload.permissions_items[:menu_item_gf_requests]
+  end
+
+  test 'Korrektur behält die angegebene Adresse und zählt als Versand' do
+    request = apply(gf_person_email: 'neu@example.org')
+    correct(request)
+    second = GfLicenseRequest.order(:id).last
+    person = second.consents.find_by(party: 'person')
+    assert_equal 'neu@example.org', person.email
+    4.times do
+      travel 11.minutes
+      post "/api/v2/user/gf_license_consents/#{person.id}/resend", as: :json
+      assert_response :success, response.body
+    end
+    travel 11.minutes
+    post "/api/v2/user/gf_license_consents/#{person.id}/resend", as: :json
+    assert_response :too_many_requests
+    correct(second)
+    assert_response :unprocessable_entity
+    correct(second, gf_person_consent_form: true)
+    assert_response :success, 'mit Formular geht keine Mail raus'
+  end
+
+  test 'Korrektur durch den Admin trotz Sperre wird vermerkt' do
+    request = refuse(apply)
+    @sa.update!(gf_quota_limit: 0)
+    login_as(@admin)
+    correct(request)
+    assert_response :success
+    assert_equal GfSecondLicenseCorrection::ADMIN_OVERRIDE, GfLicenseRequest.order(:id).last.data['override_reason']
+  end
+
+  test 'Aufgabe für den antragstellenden Verein' do
+    refuse(apply)
+    { @vm_b => 1, @vm_a => 0 }.each do |user, count|
+      login_as(user)
+      get '/api/v2/user/tasks'
+      tasks = response.parsed_body.then { |b| b.is_a?(Hash) ? b['tasks'] : b }
+      assert_equal count, tasks.find { |t| t['key'] == 'gf_correction' }['count']
+    end
+  end
 end
