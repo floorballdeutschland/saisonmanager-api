@@ -137,6 +137,8 @@ class GfLicenseRequestFlow
       reasons << 'Eine Zweitlizenz für U19-Spielberechtigte ist in einem der beteiligten Spielbetriebe ' \
                  'nicht erlaubt.'
     end
+    reasons << GfAssociationRules.new(teams).age_reason(player, season_id)
+    reasons.compact!
     teams.each do |t|
       reasons.concat(GfQuota.new(t, season_id:).blocked_reasons(player, teams.map(&:id)))
     end
@@ -207,7 +209,7 @@ class GfLicenseRequestFlow
       return 'Für diese Person ist bereits ein Tauschantrag offen.'
     end
 
-    nil
+    GfAssociationRules.new(Team.where(id: [pair.erst_team_id, pair.zweit_team_id])).swap_reason
   end
 
   def create_swap_request!(license, requesting_team, guardian_email: nil, explicit_email: nil, consent_form: false)

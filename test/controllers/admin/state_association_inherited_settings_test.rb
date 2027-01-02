@@ -168,7 +168,8 @@ module Admin
 
     # Bis auf die Fristen (Texte, #1062 Teil B) sind alle Einstellungen
     # Schalter.
-    STRING_SETTINGS = { license_deadline: '03-31', second_license_deadline: '01-15', license_request_cutoff: '3-23:59',
+    STRING_SETTINGS = { license_deadline: '03-31', second_license_deadline: '01-15',
+                        second_license_men_max_class: 'U21', license_request_cutoff: '3-23:59',
                         express_request_cutoff: '5-12:00', gf_quota_limit: 5, gf_quota_top_limit: 1,
                         gf_quota_top_classes: %w[1fbl rl] }.freeze
 

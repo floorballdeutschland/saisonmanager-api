@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2027_01_02_130000) do
+ActiveRecord::Schema[7.2].define(version: 2027_01_02_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -1433,6 +1433,9 @@ ActiveRecord::Schema[7.2].define(version: 2027_01_02_130000) do
     t.boolean "gf_quota_u19_not_counted", default: true, null: false
     t.boolean "gf_quota_u19_second_allowed", default: true, null: false
     t.string "second_license_deadline"
+    t.string "second_license_email"
+    t.string "second_license_men_max_class"
+    t.boolean "gf_swap_within_club_only", default: false, null: false
     t.index ["parent_id"], name: "index_state_associations_on_parent_id"
   end
 

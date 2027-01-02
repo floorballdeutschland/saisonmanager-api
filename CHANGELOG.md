@@ -12,6 +12,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), Versioning: [S
 ### Neu
 
 - Eigene Zweitlizenz-Frist je Landesverband (#1063): `second_license_deadline` ("MM-DD") in der Verbandsmaske, im Verbund geerbt. Ein Antrag danach wird vor dem Anlegen abgewiesen, es entsteht keine Gebühr. Maßgeblich ist der Spielbetrieb der beantragten Lizenz; leer oder später als die bundesweite Frist heißt: es gilt § 6.5 LZO. **Migration.**
+- Weitere Regeln je Landesverband für Zweitlizenz und Tausch (#1063). **Migration.**
+  - `second_license_email`: eigenes Postfach für Mails zu Zweitlizenz- und Tauschanträgen, auch für Floorball Deutschland; leer = SBK-Adresse.
+  - `second_license_men_max_class` (U17 bis U23): Zweitlizenz in Herrenligen nur bis zu dieser Altersklasse. Der Antrag wird vor dem Anlegen abgewiesen, es entsteht keine Gebühr. Damenligen haben keine Grenze; der Admin kann mit Begründung übergehen.
+  - `gf_swap_within_club_only`: Tauschanträge nur zwischen Mannschaften desselben Vereins, sonst ist ein Transfer nötig.
+  - Altersgrenze und Tausch gelten, sobald eine beteiligte Mannschaft in einer Liga des Verbands spielt, und werden im Verbund geerbt.
 - Zweitlizenz-Antrag und Lizenzantrag sind getrennt (#1063). Kostenpflichtig ist nur der Lizenzantrag:
   - Lehnen Person, Verein, SBK oder Admin den Zweitlizenz-Antrag ab, bleibt die Lizenz beantragt und gesperrt. Die Ablehnung löst keine Kosten aus. Bisher wurde die Lizenz sofort kostenpflichtig abgelehnt. `free_of_charge` an `admin/gf_license_consents/:id/decide` und `admin/gf_license_requests/:id/close` entfällt.
   - Neu: `POST user/gf_license_requests/:id/correct` stellt einen korrigierten Zweitlizenz-Antrag zum selben Lizenzantrag, auch solange der alte noch offen ist. Zustimmungen werden neu eingeholt, die Frist misst der Tag des Lizenzantrags, höchstens fünf Anträge je Lizenz in 24 Stunden.

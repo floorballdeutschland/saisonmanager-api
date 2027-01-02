@@ -26,12 +26,17 @@ class StateAssociation < ApplicationRecord
     license_request_cutoff
     express_request_cutoff
     second_license_deadline
+    second_license_men_max_class
+    gf_swap_within_club_only
     gf_quota_limit
     gf_quota_top_limit
     gf_quota_top_classes
     gf_quota_u19_not_counted
     gf_quota_u19_second_allowed
   ].freeze
+
+  # Auswahl für die Altersgrenze der Zweitlizenz in Herrenligen (GfAssociationRules).
+  SECOND_LICENSE_MAX_CLASSES = %w[U17 U18 U19 U20 U21 U22 U23].freeze
 
   include StateAssociationGfQuota
 
@@ -55,6 +60,9 @@ class StateAssociation < ApplicationRecord
   validate :license_deadline_must_exist
   validates :second_license_deadline, format: { with: /\A(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/,
                                                 message: 'als MM-TT angeben' }, allow_blank: true
+  validates :second_license_men_max_class, inclusion: { in: SECOND_LICENSE_MAX_CLASSES }, allow_nil: true
+  validates :second_license_email, format: { with: URI::MailTo::EMAIL_REGEXP, message: 'ist keine gültige Adresse' },
+                                   allow_nil: true
   validates :license_deadline, format: { with: /\A(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\z/,
                                          message: 'als MM-TT angeben' }, allow_blank: true
   validates :license_request_cutoff, format: { with: LicenseRequestCutoffs::WEEKDAY_TIME,
@@ -67,6 +75,8 @@ class StateAssociation < ApplicationRecord
   before_validation do
     self.license_deadline = license_deadline.presence
     self.second_license_deadline = second_license_deadline.presence
+    self.second_license_men_max_class = second_license_men_max_class.presence
+    self.second_license_email = second_license_email.to_s.strip.presence
     self.license_request_cutoff = license_request_cutoff.presence
     self.express_request_cutoff = express_request_cutoff.presence
   end
@@ -256,6 +266,16 @@ class StateAssociation < ApplicationRecord
     effective_setting(:second_license_deadline).presence
   end
 
+  # Zweitlizenz in Herrenligen nur bis zu dieser Altersklasse ("U21"), leer =
+  # keine Grenze; Tausch nur innerhalb eines Vereins (GfAssociationRules).
+  def effective_second_license_men_max_class
+    effective_setting(:second_license_men_max_class).presence
+  end
+
+  def effective_gf_swap_within_club_only
+    effective_setting(:gf_swap_within_club_only)
+  end
+
   def effective_license_request_cutoff
     effective_setting(:license_request_cutoff).presence
   end
@@ -357,6 +377,20 @@ class StateAssociation < ApplicationRecord
     sbk_email.presence || parent&.effective_sbk_email
   end
 
+  # Postfach für Zweitlizenz- und Tauschanträge (#1063), ohne Eintrag das der
+  # SBK. Erbt wie die anderen Postfächer, aber nicht von Floorball Deutschland:
+  # Dort steht die Adresse für die FD-Ligen.
+  def effective_second_license_email
+    return second_license_email if second_license_email.present?
+
+    parent.effective_second_license_email if parent && !parent.national_gf_settings?
+  end
+
+  # Empfänger der Mails zu Zweitlizenz- und Tauschanträgen.
+  def self.second_license_email_for(state_association)
+    state_association&.effective_second_license_email.presence || sbk_email_for(state_association)
+  end
+
   # SBK-Adresse für Mails aus dem Spielbetrieb: die des Landesverbands (auch
   # geerbt), sonst die SBK von Floorball Deutschland. Nimmt auch nil, weil ein
   # Spiel oder eine Liga ohne ermittelbaren Landesverband vorkommen kann.
@@ -439,6 +473,7 @@ class StateAssociation < ApplicationRecord
       vsk_email:,
       sbk_email:,
       rsk_email:,
+      second_license_email:,
       parent_id:,
       parent_name: parent&.name,
       states:,
@@ -478,15 +513,20 @@ class StateAssociation < ApplicationRecord
       effective_vsk_email:,
       effective_sbk_email:,
       effective_rsk_email:,
+      effective_second_license_email:,
       manual_proceeding_creation:,
       requested_license_playable:,
       team_info_editable_during_season:,
       license_deadline:,
       second_license_deadline:,
+      second_license_men_max_class:,
+      gf_swap_within_club_only:,
       license_request_cutoff:,
       express_request_cutoff:,
       effective_license_deadline:,
       effective_second_license_deadline:,
+      effective_second_license_men_max_class:,
+      effective_gf_swap_within_club_only:,
       effective_license_request_cutoff:,
       effective_express_request_cutoff:,
       # Doppellizenz-Kontingent (#1063): eigener und geerbter Stand.

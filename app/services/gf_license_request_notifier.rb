@@ -80,11 +80,12 @@ class GfLicenseRequestNotifier
     request.update_columns(data: request.data.merge('ready_notified' => true))
   end
 
-  # SBK des Spielbetriebs der neuen Lizenz (Liga der Hauptrunde). Ohne
+  # SBK des Spielbetriebs der neuen Lizenz (Liga der Hauptrunde), an das Postfach
+  # für Zweitlizenz-Anträge, wenn der Verband eines eingetragen hat. Ohne
   # hinterlegte Adresse geht es wie überall an die SBK FD, sonst läge der Antrag
   # unbemerkt.
   def self.decision_sbk_email(request)
-    StateAssociation.sbk_email_for(request.team&.main_round_league&.state_association)
+    StateAssociation.second_license_email_for(request.team&.main_round_league&.state_association)
   end
 
   # Abschluss an den antragstellenden Verein; bei Erteilung bzw. Tausch an alle
@@ -125,7 +126,7 @@ class GfLicenseRequestNotifier
       GfLicenseRequestMailer.club_consent(consent, recipients).deliver_later
       consent.mark_sent!(recipients)
     when 'game_operation'
-      recipient = to.presence || StateAssociation.sbk_email_for(consent.game_operation&.state_association)
+      recipient = to.presence || StateAssociation.second_license_email_for(consent.game_operation&.state_association)
 
       GfLicenseRequestMailer.sbk_consent(consent, recipient).deliver_later
       consent.mark_sent!(recipient)
@@ -145,7 +146,7 @@ class GfLicenseRequestNotifier
 
   # Hochgeladenes Formular (#1087): an die SBK, die es bestätigt ...
   def self.form_review(consent)
-    recipient = StateAssociation.sbk_email_for(GfConsentForm.authority(consent.gf_license_request)&.state_association)
+    recipient = StateAssociation.second_license_email_for(GfConsentForm.authority(consent.gf_license_request)&.state_association)
     GfLicenseRequestMailer.form_review(consent, recipient).deliver_later
   end
 

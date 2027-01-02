@@ -217,7 +217,7 @@ module Admin
     end
 
     def state_association_params
-      permitted = %i[name short_name vsk_email sbk_email rsk_email scan_required
+      permitted = %i[name short_name vsk_email sbk_email rsk_email second_license_email scan_required
                      express_license_enabled referee_license_review_enabled
                      manual_proceeding_creation referee_assignment_enabled
                      referee_assignment_external_enabled person_level_assignment_default
@@ -225,6 +225,7 @@ module Admin
                      report_form_email_enabled requested_license_playable
                      team_info_editable_during_season
                      license_deadline second_license_deadline license_request_cutoff express_request_cutoff
+                     second_license_men_max_class gf_swap_within_club_only
                      gf_quota_limit gf_quota_top_limit gf_quota_u19_not_counted gf_quota_u19_second_allowed
                      logo banner_link_url] + [{ gf_quota_top_classes: [] }]
       # Den übergeordneten Verband darf nur die Bundesebene (um-)hängen, und zwar
