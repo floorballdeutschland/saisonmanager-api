@@ -1,7 +1,7 @@
 module Admin
   # Zweitlizenz- und Tauschanträge für SBK und Admin (#1063): Liste der Anträge
-  # im eigenen Spielbetrieb, Zustimmung bzw. Entscheidung der SBK, Abbruch durch
-  # den Admin.
+  # im eigenen Spielbetrieb, Zustimmung bzw. Entscheidung der SBK, Ablehnung des
+  # Antrags durch die erteilende SBK oder den Admin.
   class GfLicenseRequestsController < ApplicationController
     include GfRequestClubFlags
 
@@ -59,19 +59,16 @@ module Admin
       render json: request_json(request.reload)
     end
 
-    # POST admin/gf_license_requests/:id/close { reason } – nur Admin. Die Lizenz bleibt beantragt.
+    # POST admin/gf_license_requests/:id/close { reason } – nur den Antrag
+    # ablehnen, kostenfrei; die Lizenz bleibt beantragt. Admin jederzeit, die
+    # erteilende SBK beim Zweitlizenz-Antrag mit allen Zustimmungen.
     def close
-      return forbidden if ph[:admin].blank?
-
       request = GfLicenseRequest.find(params[:id])
-      return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless request.open?
-      return render json: { message: 'Bitte einen Grund angeben.' }, status: :unprocessable_entity if params[:reason].blank?
-
       flow = GfLicenseRequestFlow.new(request.player, user: current_user, ph:)
-      done = ActiveRecord::Base.transaction do
-        flow.refuse!(request, "FD-Administration: #{params[:reason]}")
-      end
-      return render json: { message: 'Der Antrag ist nicht mehr offen.' }, status: :unprocessable_entity unless done
+      return forbidden unless flow.closing_party?(request)
+
+      error = flow.close_by_authority!(request, params[:reason])
+      return render json: { message: error }, status: :unprocessable_entity if error
 
       GfLicenseRequestNotifier.closed(request.reload)
       render json: request_json(request)
@@ -181,7 +178,7 @@ module Admin
           consent.merge(club_consent_flags(c, request).slice(:may_upload, :may_download, :may_print_form, :may_use_form,
                                                              :person_minor))
         end,
-        may_close: admin && request.open?
+        may_close: GfLicenseRequestFlow.new(request.player, user: current_user, ph:).may_close?(request)
       )
       admin ? json.merge(club_request_flags(request)) : json
     end

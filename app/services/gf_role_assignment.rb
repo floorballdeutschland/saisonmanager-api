@@ -237,7 +237,8 @@ class GfRoleAssignment
     role = request.role_for(license_id(license))
     { gf_role_required: false, gf_role_allowed: false, gf_requested_role: role,
       gf_request: request.as_summary_json
-                         .slice(:id, :number, :kind, :status, :status_label, :requested_role, :consents),
+                         .slice(:id, :number, :kind, :status, :status_label, :requested_role, :consents)
+                         .merge(may_close: may_close_request?(request, license)),
       # Kostenfrei ablehnen: Admin immer, die SBK nur bei vollem Kontingent und
       # nur die neue Lizenz des Antrags (Review 23.12.2026).
       gf_free_rejection_allowed: if request.license_id.to_s == license_id(license).to_s
@@ -245,6 +246,13 @@ class GfRoleAssignment
                                  else
                                    admin?
                                  end }
+  end
+
+  # „Nur Zweitlizenz-Antrag ablehnen“ steht an der neuen Lizenz, nicht an der
+  # bestehenden.
+  def may_close_request?(request, license)
+    request.license_id.to_s == license_id(license).to_s &&
+      GfLicenseRequestFlow.new(player, user:, ph:).may_close?(request)
   end
 
   # Abgelehnter Zweitlizenz-Antrag, Lizenz noch beantragt: Die SBK erteilt erst
